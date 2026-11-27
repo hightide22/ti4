@@ -49,6 +49,9 @@ from leader_effects import (clear_round_hero_effects, use_cabal_hero,
                             use_nomad_hero, use_saar_agent, l1z1x_agent_mech_available,
                             use_hacan_agent, use_muaat_agent, use_titans_hero)
 from pok_factions import keleres_council_patronage, naaz_fabrication
+from mecatol_mode import (MODE_ID as MECATOL_MODE_ID, generate_mecatol_map,
+                          randomize_bot_home_slots, award_status_point,
+                          VICTORY_POINTS_TO_WIN)
 
 ROOT = Path(__file__).resolve().parent
 DIRECTIONS = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)]
@@ -101,8 +104,12 @@ class BoardWindow(arcade.Window):
     def configure_game(self, map_path, factions):
         self.immediate_command_allocation = False
         self.agent_production_owner = None
-        map_config = json.loads(Path(map_path).read_text(encoding='utf-8'))
-        slot_count = sum(bool(entry.get('faction')) for entry in map_config['tiles'])
+        map_config = (dict(map_path) if isinstance(map_path, dict) else
+                      json.loads(Path(map_path).read_text(encoding='utf-8')))
+        self.conquest_mode = map_config.get('mode') == MECATOL_MODE_ID
+        self.conquest_winner = None
+        slot_count = (len(map_config.get('player_slots', ())) or
+                      sum(bool(entry.get('faction')) for entry in map_config['tiles']))
         self.map_config, self.board = load_board(
             map_path, factions if len(factions) == slot_count else None)
         self.tile_sprites = {tile: TileSprite(tile) for tile in self.board.values()}
@@ -135,15 +142,18 @@ class BoardWindow(arcade.Window):
         self.ai_speed_hit = None
         self.action_card_button_hit = None
         self.movement = MovementController(self.board, self.player_panel.players)
+        self.movement.conquest_mode = self.conquest_mode
         self.movement.turn_order = self.turn_order
         self.technology_actions = TechnologyActions(self.board, self.movement, self.turn_order)
         self.action_cards = ActionCardController(self.player_panel.players, self.movement,
                                                  deck=self.action_card_deck.cards,
                                                  turn=self.turn_order)
         self.action_card_panel = ActionCardPanel()
-        self.exploration = ExplorationController(self.board, self.player_panel.players,
-                                                 action_cards=self.action_cards)
-        self.exploration.secret_objectives.deal_starting_hands()
+        self.exploration = ExplorationController(
+            self.board, self.player_panel.players, action_cards=self.action_cards,
+            secret_objective_deck=[] if self.conquest_mode else None)
+        if not self.conquest_mode:
+            self.exploration.secret_objectives.deal_starting_hands()
         self.exploration_panel = ExplorationPanel()
         self.relic_action_panel = RelicActionPanel()
         self.leader_panel = LeaderPanel()
@@ -191,12 +201,18 @@ class BoardWindow(arcade.Window):
 
     def start_from_menu(self):
         count = self.main_menu.player_count
-        map_path = ROOT / ('maps/three_player.json' if count == 3 else 'maps/four_player.json')
-        self.configure_game(map_path, self.main_menu.active_factions)
-        if self.main_menu.vs_ai:
-            human = self.main_menu.active_factions[self.main_menu.human_slot]
-            self.ai.bot_factions = {faction for faction in self.main_menu.active_factions
-                                    if faction != human}
+        factions = self.main_menu.active_factions
+        if count == 6:
+            factions = randomize_bot_home_slots(factions, self.main_menu.human_slot)
+            self.configure_game(generate_mecatol_map(factions=factions), factions)
+            human = factions[self.main_menu.human_slot]
+            self.ai.bot_factions = {faction for faction in factions if faction != human}
+        else:
+            map_path = ROOT / ('maps/three_player.json' if count == 3 else 'maps/four_player.json')
+            self.configure_game(map_path, factions)
+            if self.main_menu.vs_ai:
+                human = factions[self.main_menu.human_slot]
+                self.ai.bot_factions = {faction for faction in factions if faction != human}
         self.main_menu_visible = False
 
     @property
@@ -991,7 +1007,8 @@ class BoardWindow(arcade.Window):
             return
         if command[0] == 'record_objective':
             player = self.turn_order.active_player
-            if player is None or self.ai.is_bot(player) or self.movement.session:
+            if (self.conquest_mode or player is None or self.ai.is_bot(player) or
+                    self.movement.session):
                 self.movement_error = 'Record an already scored objective for the active human player.'
                 return
             snapshot = Snapshot.capture(self.board, player, self.player_panel.players,
@@ -1448,6 +1465,11 @@ class BoardWindow(arcade.Window):
         self.movement_panel.reset()
 
     def finish_status_phase(self):
+        if getattr(self, 'conquest_mode', False):
+            self.conquest_winner = award_status_point(self.board, self.turn_order.players)
+            if self.conquest_winner:
+                self.strategy_view = False
+                return
         for player in self.turn_order.players:
             player.receive_round_commands()
         self.turn_order.begin_command_allocation()
@@ -1554,7 +1576,10 @@ class BoardWindow(arcade.Window):
             toggle_glyph = '‹'
         arcade.draw_lrbt_rectangle_filled(0, left, self.height - 80, self.height, SHELL)
         self.text('title', 'TWILIGHT / IV', 22, self.height - 31, 18)
-        self.text('subtitle', f'{VARIANT}  /  {len(self.board.home_tiles)} players', 22, self.height - 55, 10, MUTED)
+        subtitle = (f'MECATOL · FIRST TO {VICTORY_POINTS_TO_WIN} VP'
+                    if self.conquest_mode else
+                    f'{VARIANT}  /  {len(self.board.home_tiles)} players')
+        self.text('subtitle', subtitle, 22, self.height - 55, 10, MUTED)
         self.text('zoom', f'{self.focus_zoom if self.focus_view else self.zoom:.1f}×', left - 62, self.height - 75, 11, ACCENT)
         turn_left, turn_right = left - 250, left - 115
         control_left, control_right = turn_right + 8, turn_right + 46
@@ -1800,6 +1825,28 @@ class BoardWindow(arcade.Window):
             self.draw_naaz_hero_secondary_modal()
         if self.legendary_modal:
             self.draw_legendary_modal()
+        if self.conquest_winner:
+            self.draw_conquest_victory()
+
+    def draw_conquest_victory(self):
+        from ui_theme import modal
+        width, height = min(560, self.width - 40), 236
+        left, bottom = (self.width - width) / 2, (self.height - height) / 2
+        modal(left, left + width, bottom, bottom + height)
+        player = self.conquest_winner
+        self.text('conquest_victory_title', 'MECATOL CONQUEST', left + 28,
+                  bottom + height - 48, 19, ACCENT)
+        self.text('conquest_victory_winner',
+                  f'{player.faction.upper()} WINS', left + 28,
+                  bottom + height - 93, 25, GOLD)
+        self.text('conquest_victory_score',
+                  f'{player.conquest_victory_points}/{VICTORY_POINTS_TO_WIN} victory points · Mecatol Rex held through Status',
+                  left + 28, bottom + height - 126, 10, INK)
+        button_left, button_bottom = left + width - 190, bottom + 20
+        button(self, 'conquest_return_menu', 'NEW GAME', button_left, button_bottom,
+               162, 38, primary=True)
+        self.conquest_menu_hit = (button_left, button_left + 162,
+                                  button_bottom, button_bottom + 38)
 
     def draw_naaz_hero_secondary_modal(self):
         from ui_theme import modal
@@ -1947,6 +1994,44 @@ class BoardWindow(arcade.Window):
                 preview_dir = ROOT / 'previews'
                 preview_dir.mkdir(exist_ok=True)
                 arcade.get_image().save(preview_dir / 'main-menu-preview.png')
+                hit = next(hit for hit in self.main_menu.hits if hit[0] == ('map', 6))
+                self.on_mouse_press((hit[1] + hit[2]) / 2, (hit[3] + hit[4]) / 2,
+                                    arcade.MOUSE_BUTTON_LEFT, 0)
+                assert self.main_menu.player_count == 6 and self.main_menu.vs_ai
+                assert len(self.main_menu.active_factions) == 6
+                self.on_draw()
+                arcade.get_image().save(preview_dir / 'mecatol-menu-preview.png')
+                hit = next(hit for hit in self.main_menu.hits if hit[0] == ('start',))
+                self.on_mouse_press((hit[1] + hit[2]) / 2, (hit[3] + hit[4]) / 2,
+                                    arcade.MOUSE_BUTTON_LEFT, 0)
+                assert self.conquest_mode
+                assert sum(max(abs(q), abs(r), abs(q + r)) <= 5
+                           for q, r in self.board) == 91
+                assert sum(tile.number == 18 for tile in self.board.values()) == 1
+                assert sum(tile.number == 82 for tile in self.board.values()) == 1
+                assert sum(tile.number == 51 for tile in self.board.values()) == 1
+                assert len(self.player_panel.players) == 6 and len(self.ai.bot_factions) == 5
+                assert self.ai.bot_factions == {
+                    player.faction for player in self.player_panel.players
+                    if player.faction != self.main_menu.active_factions[self.main_menu.human_slot]}
+                self.on_draw()
+                arcade.get_image().save(preview_dir / 'mecatol-conquest-preview.png')
+                human = next(player for player in self.player_panel.players
+                             if player.faction not in self.ai.bot_factions)
+                center = next(tile for tile in self.board.values() if tile.number == 18)
+                center.planet_owners['mr'] = human.faction
+                self.finish_status_phase()
+                assert human.conquest_victory_points == 1
+                human.conquest_victory_points = 9
+                self.finish_status_phase()
+                assert self.conquest_winner is human
+                self.on_draw()
+                arcade.get_image().save(preview_dir / 'mecatol-victory-preview.png')
+                self.conquest_winner = None
+                self.main_menu_visible = True
+                self.main_menu.player_count = 4
+                self.main_menu.vs_ai = False
+                self.on_draw()
                 hit = next(hit for hit in self.main_menu.hits if hit[0] == ('map', 4))
                 self.on_mouse_press((hit[1] + hit[2]) / 2, (hit[3] + hit[4]) / 2,
                                     arcade.MOUSE_BUTTON_LEFT, 0)
@@ -2014,6 +2099,8 @@ class BoardWindow(arcade.Window):
                 assert battle.combat_rolls['letnev'][0]['value'] == 10
                 print('PASS: main menu, four-player start, long-range trade, Orbital Drop and Letnev rerolls checked')
                 self.close()
+            return
+        if self.conquest_winner:
             return
         self.unit_renderer.update(delta_time)
         self.sync_turn_action()
@@ -3064,6 +3151,14 @@ class BoardWindow(arcade.Window):
                     elif action[0] == 'start':
                         self.start_from_menu()
             return
+        if self.conquest_winner:
+            hit = getattr(self, 'conquest_menu_hit', None)
+            if (button == arcade.MOUSE_BUTTON_LEFT and hit and
+                    hit[0] <= x <= hit[1] and hit[2] <= y <= hit[3]):
+                self.main_menu_visible = True
+                self.main_menu.player_count = 6
+                self.conquest_winner = None
+            return
         if self.strategy.pending_cabal_replenishments:
             self.sync_cabal_agent_reaction()
             if not self.leader_panel.reaction_owner_faction:
@@ -3918,6 +4013,8 @@ class BoardWindow(arcade.Window):
             y /= mouse_scale
         if self.main_menu_visible:
             return
+        if self.conquest_winner:
+            return
         if self.exploration_panel.is_visible(self.exploration):
             self.exploration_panel.scroll_by(-scroll_y)
             return
@@ -3996,6 +4093,8 @@ class BoardWindow(arcade.Window):
         if self.main_menu_visible:
             if symbol in (arcade.key.ENTER, arcade.key.RETURN):
                 self.start_from_menu()
+            return
+        if self.conquest_winner:
             return
         if self.bot_actor:
             return

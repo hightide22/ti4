@@ -103,6 +103,10 @@ class PlayerRoster:
             if w.ai.bot_factions:
                 tag += ' · AI' if player.faction in w.ai.bot_factions else ' · YOU'
             w.text(('roster_name', index), player.faction.upper() + tag, 17, row_top - 17, 10, INK)
+            if getattr(w, 'conquest_mode', False):
+                w.text(('roster_conquest_score', index),
+                       f'VP {player.conquest_victory_points}/10', 16,
+                       row_bottom + 4, 8, GOLD)
             w.player_panel.image(f'factions/{player.faction}.png', 34, row_top - 55, 35)
             self.hits.append((('player', index), 8, self.WIDTH - 8, row_bottom, row_top))
             w.player_panel.controls.append(Control(('player', index), 10, row_bottom + 4, 49, 80))
@@ -128,6 +132,8 @@ class PlayerRoster:
                  (f'On board: {on_board}   Reinforcements: {command_tokens_in_reinforcements(player, w.board)}   Unallocated: {player.pending_commands}', INK),
                  (f'Planets: {len(player.planets)}   Ready resources / influence: {player.available_values[0]} / {player.available_values[1]}', INK),
                  ('FACTION ABILITIES', MUTED)]
+        if getattr(w, 'conquest_mode', False):
+            lines.insert(2, (f'Mecatol Conquest score: {player.conquest_victory_points}/10 VP', GOLD))
         for ability_id in faction.get('abilities', []):
             ability = abilities.get(ability_id, {})
             description = ' '.join(ability.get(k, '') for k in ('permanentEffect', 'window', 'windowEffect')).strip()

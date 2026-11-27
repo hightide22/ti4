@@ -6,13 +6,14 @@ It only previews choices; payment, production and upgrades use the controllers.
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from math import ceil
 
 from movement import capital_ship
 from technology import (COLOR_CODES, available_technologies, is_unit_upgrade,
                         production_allowed, technology_catalog, unit_stats)
 from units import Region, UNIT_TYPES, unit_profile, unit_profiles
+from unit_supply import can_place_infantry
 
 
 BUILD_KINDS = ('carrier', 'infantry', 'mech', 'fighter', 'destroyer', 'cruiser',
@@ -211,6 +212,20 @@ def production_frontier(controller, tile, player):
     return objective_systems, supply_distance
 
 
+def _system_distance(controller, start, goal, faction):
+    distances = {start.position: 0}
+    queue = deque([start])
+    while queue:
+        tile = queue.popleft()
+        if tile is goal:
+            return distances[tile.position]
+        for other in controller.neighbors(tile, faction):
+            if other.position not in distances:
+                distances[other.position] = distances[tile.position] + 1
+                queue.append(other)
+    return 99
+
+
 def build_plan(controller, session, round_number):
     """Find a useful, affordable mix with no fleet/capacity waste after building."""
     player, tile = session.player, session.target
@@ -237,6 +252,18 @@ def build_plan(controller, session, round_number):
     objective_systems, supply_distance = production_frontier(controller, tile, player)
     objectives = [p for other in objective_systems for p in other.planets
                   if other.planet_owners.get(p.planet_id) != player.faction]
+    center_goal = None
+    center_focus = False
+    if getattr(controller, 'conquest_mode', False):
+        center_goal = next((other for other in controller.board.values()
+                            if other.number == 18), None)
+        if center_goal and center_goal.planet_owners.get('mr') != player.faction:
+            center_focus = True
+            objective_systems = [center_goal]
+            objectives = [planet for planet in center_goal.planets
+                          if planet.planet_id == 'mr']
+            supply_distance = max(1, _system_distance(
+                controller, tile, center_goal, player.faction))
     enemies = [u for other in neighbors for u in other.units if u.owner != player.faction]
     if supply_distance > 1:
         enemies.extend(u for other in objective_systems for u in other.units
@@ -257,6 +284,9 @@ def build_plan(controller, session, round_number):
     costs = {kind: controller.unit_cost(kind, player) for kind in BUILD_KINDS}
     reclaimable = {kind: len(controller.production_reclaim_candidates(session, kind))
                    for kind in MODEL_LIMITS}
+    infantry_location = controller._production_infantry_location(session)
+    infantry_area_available = bool(infantry_location and can_place_infantry(
+        player, controller.board, tile, infantry_location))
     capital_count = sum(capital_ship(u) for u in local_units if u.location.region == Region.SPACE)
     base_capacity = controller._capacity_value(tile, player.faction)
     cargo = controller._capacity_units(tile, player.faction)
@@ -278,9 +308,12 @@ def build_plan(controller, session, round_number):
     planets_per_landing = max((sum(other.planet_owners.get(p.planet_id) != player.faction
                                   for p in other.planets) for other in objective_systems), default=0)
     invasion_goal = min(6, planets_per_landing + min(3, hostile_ground)) if objectives else 0
+    if center_focus:
+        invasion_goal = max(invasion_goal, min(4, 2 + min(2, hostile_ground)))
     garrison_goal = min(4, len(owned_planets) + int(bool(hostile_ships)))
     threat = min(2.0, .7 + enemy_power / 5)
-    invasion_weight = 7.0 * .85 ** (supply_distance - 1) if objectives else 0.0
+    invasion_weight = (11.0 if center_focus else 7.0) * (
+        .9 if center_focus else .85) ** (supply_distance - 1) if objectives else 0.0
     existing_power = sum((11 - min(11, unit_profile(u).get('combatHitsOn') or 11)) /
                          10 * (unit_profile(u).get('combatDieCount') or 1) +
                          .45 * (1 + bool(unit_profile(u).get('sustainDamage')))
@@ -295,6 +328,8 @@ def build_plan(controller, session, round_number):
                for k, limit in MODEL_LIMITS.items()):
             return False
         if player.faction == 'arborec' and total['infantry'] > letani:
+            return False
+        if total['infantry'] and not infantry_area_available:
             return False
         capitals = capital_count + sum(n for k, n in total.items()
                                        if k not in ('infantry', 'mech', 'fighter'))
@@ -319,6 +354,8 @@ def build_plan(controller, session, round_number):
         reserve = max(0, troops - garrison_goal)
         lift = min(invasion_goal, capacity, reserve)
         ground_value = 3.1 * min(troops, garrison_goal) + invasion_weight * lift
+        if center_focus:
+            ground_value += 2.4 * lift
         ground_value += min(count['mech'], max(0, hostile_ground)) * (
             2.5 + 2.0 * .85 ** (supply_distance - 1))
         if player.faction == 'arborec':
@@ -328,6 +365,8 @@ def build_plan(controller, session, round_number):
         transports = sum(u.capacity >= 3 and u.location.region == Region.SPACE for u in local_units)
         transports += sum(n for k, n in added.items() if profiles[k].get('capacityValue', 0) >= 3)
         expedition = 2 * min(transports, max(0, (troops - garrison_goal) / 2), len(objectives))
+        if center_focus:
+            expedition *= 2
         attack = existing_power + sum(n * ((11 - min(11, profiles[k].get('combatHitsOn') or 11)) /
                        10 * (profiles[k].get('combatDieCount') or 1) +
                        .45 * (1 + bool(profiles[k].get('sustainDamage'))))

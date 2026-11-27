@@ -12,6 +12,7 @@ from player import create_players
 from technology import research_technology, technology_catalog
 from turn_order import TurnOrder
 from units import Region, Unit, UnitLocation
+from unit_supply import infantry_area_counts
 
 
 class EconomicPlanningTests(unittest.TestCase):
@@ -83,6 +84,28 @@ class EconomicPlanningTests(unittest.TestCase):
         self.assertTrue(infantry)
         self.assertTrue(all(u.location.region == Region.TRANSPORT for u in infantry))
         self.assertEqual(ai.window.movement.capacity_overflow(tile, 'saar'), 0)
+
+    def test_production_skips_infantry_if_no_plastic_anchor_is_available(self):
+        ai, player, tile = self.game()
+        home_planet = tile.planets[0]
+        tile.units[:] = [unit for unit in tile.units if not (
+            unit.owner == player.faction and unit.kind == 'infantry')]
+        other_planets = [(other, planet) for other in ai.window.board.values()
+                         for planet in other.planets
+                         if (other, planet) != (tile, home_planet)]
+        for index, (other, planet) in enumerate(other_planets[:12]):
+            other.planet_owners[planet.planet_id] = player.faction
+            other.units.append(self.unit(
+                player, 'infantry', index + 200, planet.planet_id))
+        self.assertEqual(len(infantry_area_counts(player, ai.window.board)), 12)
+
+        player.trade_goods = 12
+        session = self.production(ai, player, tile)
+        plan = build_plan(ai.window.movement, session, 4)
+
+        self.assertEqual(plan.get('infantry', 0), 0)
+        ai.resolve_production()
+        self.assertEqual(len(infantry_area_counts(player, ai.window.board)), 12)
 
     def test_integrated_economy_obeys_planet_ceiling_without_sarween_discount(self):
         ai, player, tile = self.game()

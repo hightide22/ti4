@@ -14,8 +14,9 @@ from typing import NamedTuple
 from ai_combat import win_probability
 from ai_economy import production_frontier
 from action_cards import canonical_action_card
-from movement import capital_ship, cargo_cost
+from movement import _capacity_assignment, capital_ship, cargo_cost
 from units import Region, UNIT_TYPES, Unit, UnitLocation, mobile_ship, unit_profile
+from unit_supply import can_transfer_fighters, can_transfer_infantry
 
 
 SHIP_VALUE = {'fighter': .8, 'destroyer': 1.4, 'cruiser': 2.4,
@@ -45,6 +46,35 @@ def _landing_options(ai, target, player, ground):
     """Credible, explicitly identified landing forces for each planet."""
     options = []
     human = ai.human_faction()
+    units_by_id = {unit.unit_id: unit for unit in ground}
+    sources_by_id = {unit.unit_id: tile for tile in ai.window.board.values()
+                     for unit in tile.units}
+
+    def anchored_group(planet_id, unit_ids):
+        selected = list(unit_ids)
+
+        def legal(candidate):
+            if any(unit_id not in sources_by_id for unit_id in candidate):
+                return False
+            transfers = [(sources_by_id[unit_id], units_by_id[unit_id], target,
+                          UnitLocation(Region.PLANET, planet_id))
+                         for unit_id in candidate]
+            return can_transfer_infantry(player, ai.window.board, transfers)
+
+        if legal(selected):
+            return tuple(selected)
+        # If the system has used every infantry anchor, a group must sometimes
+        # land together to clear the last infantry out of the space area.
+        # Keep any such companion forces on the same planet rather than ending
+        # up with a forbidden extra stack.
+        for unit in ground:
+            if unit.kind != 'infantry' or unit.unit_id in selected:
+                continue
+            selected.append(unit.unit_id)
+            if legal(selected):
+                return tuple(selected)
+        return None
+
     session = getattr(getattr(ai.window, 'movement', None), 'session', None)
     disabled = session.disabled_pds if session and session.target is target else set()
     exploration = getattr(ai.window, 'exploration', None)
@@ -99,10 +129,12 @@ def _landing_options(ai, target, player, ground):
                     # planet may need the same number of distinct infantry.
                     for offset in range(len(ordered) - count + 1):
                         units = ordered[offset:offset + count]
-                        ids = tuple(unit.unit_id for unit in units)
-                        if ids in seen:
+                        ids = anchored_group(planet.planet_id,
+                                             tuple(unit.unit_id for unit in units))
+                        if ids is None or ids in seen:
                             continue
                         seen.add(ids)
+                        units = [units_by_id[unit_id] for unit_id in ids]
                         chance = win_probability(units, enemies,
                                                  ai.window.turn_order.players,
                                                  space=False, cannons=cannons,
@@ -122,14 +154,29 @@ def _landing_selection(ai, target, player, ground, cache=None):
                                          for unit in ground)))
     if cache is not None and key in cache:
         return cache[key]
+    units_by_id = {unit.unit_id: unit for unit in ground}
+    sources_by_id = {unit.unit_id: tile for tile in ai.window.board.values()
+                     for unit in tile.units}
     choices = [(0.0, frozenset(), ())]
     for option in _landing_options(ai, target, player, ground):
         _, ids, worth, chance, _ = option
         selected_ids = frozenset(ids)
-        choices += [(value + worth * chance, used | selected_ids, selected + (option,))
-                    for value, used, selected in list(choices)
-                    if not selected_ids.intersection(used) and
-                    not any(earlier[0] == option[0] for earlier in selected)]
+        for value, used, selected in list(choices):
+            if (selected_ids.intersection(used) or
+                    any(earlier[0] == option[0] for earlier in selected)):
+                continue
+            candidate = selected + (option,)
+            landing_transfers = [
+                (sources_by_id[unit_id], units_by_id[unit_id], target,
+                 UnitLocation(Region.PLANET, planet_id))
+                for planet_id, landing_ids, *_ in candidate
+                for unit_id in landing_ids
+            ]
+            if (any(unit_id not in sources_by_id
+                    for _, landing_ids, *_ in candidate for unit_id in landing_ids) or
+                    not can_transfer_infantry(player, ai.window.board, landing_transfers)):
+                continue
+            choices.append((value + worth * chance, used | selected_ids, candidate))
     selected = max(choices, key=lambda item: (item[0], -len(item[1])))[2]
     if cache is not None:
         cache[key] = selected
@@ -344,33 +391,58 @@ def _entry_signature(entry):
     return source.position, unit.kind, unit.profile_id or '', unit.damaged, boosted, aboard
 
 
-def _limits_allow_plan(ai, player, target, entries, passenger_ids):
+def _limits_allow_plan(ai, player, target, entries, passenger_ids, speed_bonus=0):
     """Ask the real capacity/fleet rules about the projected board state."""
     movement = ai.window.movement
     projected = {target.position: list(target.units)}
     ships_by_source = defaultdict(list)
-    for source, ship, _ in entries:
+    passenger_ids = set(passenger_ids)
+    for source, ship, boosted in entries:
         projected.setdefault(source.position, list(source.units))
-        ships_by_source[source.position].append(ship)
+        ships_by_source[source.position].append((ship, boosted))
     transfers = []
-    for position, ships in ships_by_source.items():
+    for position, ship_entries in ships_by_source.items():
         source = ai.window.board[position]
+        ships = [ship for ship, _ in ship_entries]
         ids = {ship.unit_id for ship in ships}
-        transfers.extend((source, ship, UnitLocation(Region.SPACE)) for ship in ships)
-        transfers.extend((source, unit, unit.location) for unit in source.units
-                         if unit.owner == player.faction and
-                         unit.location.region == Region.TRANSPORT and
-                         unit.location.carrier_id in ids)
-        carrier_id = next((ship.unit_id for ship in ships if ship.capacity > 0), None)
-        transfers.extend((source, unit, UnitLocation(
-            Region.SPACE if unit.kind == 'fighter' else Region.TRANSPORT,
-            carrier_id=carrier_id if unit.kind in ('infantry', 'mech') else None))
-            for unit in source.units if unit.unit_id in passenger_ids)
-    for source, unit, location in transfers:
+        transfers.extend((source, ship, target, UnitLocation(Region.SPACE))
+                         for ship in ships)
+        carried = [unit for unit in source.units
+                   if unit.owner == player.faction and
+                   unit.location.region == Region.TRANSPORT and
+                   unit.location.carrier_id in ids]
+        transfers.extend((source, unit, target, unit.location) for unit in carried)
+        remaining = {ship.unit_id: ship.capacity - sum(
+            cargo_cost(unit) for unit in carried if unit.location.carrier_id == ship.unit_id)
+                     for ship in ships}
+        demands = []
+        passengers = []
+        for unit in source.units:
+            if unit.unit_id not in passenger_ids:
+                continue
+            candidates = [ship.unit_id for ship, boosted in ship_entries
+                          if ship.capacity > 0 and
+                          (position == target.position or position in
+                           (movement.route(source, target, ship, player,
+                                           bonus=speed_bonus + int(boosted)) or ()))]
+            demands.append((unit.unit_id, cargo_cost(unit), candidates))
+            passengers.append(unit)
+        cargo_assignments = _capacity_assignment(remaining, demands)
+        if cargo_assignments is None:
+            return False
+        for unit in passengers:
+            carrier_id = cargo_assignments[unit.unit_id]
+            location = (UnitLocation(Region.SPACE) if unit.kind == 'fighter' else
+                        UnitLocation(Region.TRANSPORT, carrier_id=carrier_id))
+            transfers.append((source, unit, target, location))
+    if (not can_transfer_infantry(player, ai.window.board, transfers) or
+            not can_transfer_fighters(player, ai.window.board, transfers)):
+        return False
+    for source, unit, destination, location in transfers:
         projected[source.position].remove(unit)
         moved = copy(unit)
         moved.location = location
-        projected[target.position].append(moved)
+        projected[destination.position].append(moved)
     for units in projected.values():
         preview = SimpleNamespace(units=units)
         if (movement.capacity_overflow(preview, player.faction) or
@@ -397,21 +469,30 @@ def _ground_carriers(ai, player, entries, passenger_ids, independent_ids):
             if unit.location.carrier_id == ship.unit_id) for ship in ships}
         carriers.update(unit.location.carrier_id for unit in carried
                         if unit.kind in ('infantry', 'mech'))
-        for unit in source.units:
-            if unit.unit_id not in passenger_ids or unit.unit_id in independent_ids:
-                continue
-            cost = cargo_cost(unit)
-            carrier_id = next((ship_id for ship_id, slots in remaining.items()
-                               if slots >= cost), None)
-            if carrier_id is None:
-                return None
-            remaining[carrier_id] -= cost
+        passengers = [unit for unit in source.units
+                      if unit.unit_id in passenger_ids and
+                      unit.unit_id not in independent_ids]
+        demands = []
+        for unit in passengers:
+            candidates = [ship_id for ship_id in selected
+                          if remaining[ship_id] > 0]
+            demands.append((unit.unit_id, cargo_cost(unit), candidates))
+        cargo_assignments = _capacity_assignment(remaining, demands)
+        if cargo_assignments is None:
+            return None
+        for unit in passengers:
+            carrier_id = cargo_assignments[unit.unit_id]
             if unit.kind in ('infantry', 'mech'):
                 carriers.add(carrier_id)
     return carriers
 
 
 def best_activation(ai, player):
+    with ai.window.movement.planning_cache():
+        return _best_activation_uncached(ai, player)
+
+
+def _best_activation_uncached(ai, player):
     board, movement = ai.window.board, ai.window.movement
     flank_available = any(canonical_action_card(card) == 'flank_speed'
                           for card in player.action_cards)
@@ -524,7 +605,8 @@ def best_activation(ai, player):
                             break
                         chosen.append(choices[0])
                         remaining.remove(choices[0])
-    if best is None or best.score < 14:
+    if (best is None or best.score < 14 or
+            getattr(ai.window, 'conquest_mode', False)):
         staging = _best_staging(ai, player, threat_cache)
         if staging and (best is None or staging.score > best.score):
             best = staging
@@ -537,13 +619,13 @@ def _evaluate_activation(ai, player, target, chosen, ground_goal, friendly, enem
         ai, player, chosen, ground_goal,
         prefer_mechs=any(unit.kind in ('infantry', 'mech') and
                          unit.owner != player.faction for unit in target.units))
-    boosts = (sum(boosted for _, _, boosted in chosen) +
-              sum(gravity_by_id.get(unit_id, False)
-                  for unit_id in passenger_ids))
+    # A Fighter II can move independently or be transported. If selected as
+    # cargo, only its carrier uses movement and a Gravity Drive bonus.
+    boosts = sum(boosted for _, _, boosted in chosen)
     ground_carriers = _ground_carriers(
         ai, player, chosen, passenger_ids, gravity_by_id.keys())
     if boosts > 1 or ground_carriers is None or not _limits_allow_plan(
-            ai, player, target, chosen, passenger_ids):
+            ai, player, target, chosen, passenger_ids, speed_bonus):
         return None, False
     incoming = [unit for source, unit, _ in chosen if source is not target]
     # Factories can carry the landing force but never roll
@@ -576,10 +658,28 @@ def _evaluate_activation(ai, player, target, chosen, ground_goal, friendly, enem
         raid_value = min(10, enemy_value * pressure) + 4 * len(owned)
     if not capture_value and not raid_value:
         return None, False
+    center_bonus = 0
+    if getattr(ai.window, 'conquest_mode', False) and target.number == 18:
+        controller_faction = target.planet_owners.get('mr')
+        controller = next((other for other in ai.window.turn_order.players
+                           if other.faction == controller_faction), None)
+        if controller_faction != player.faction:
+            points = controller.conquest_victory_points if controller else 0
+            center_bonus = 38 + 6 * points
+            if player.conquest_victory_points >= 8:
+                center_bonus += 10
+            if ground_odds is not None:
+                minimum_ground_odds = .58 if points >= 8 else .68
+                if ground_odds < minimum_ground_odds:
+                    return None, False
+        elif enemies:
+            # A fleet entering the center threatens both the current score
+            # leader and the position needed to keep scoring each round.
+            center_bonus = 18 + 4 * player.conquest_victory_points
     departure = _departure_cost(ai, player, target, chosen,
                                 passenger_ids, threat_cache)
     material = sum(SHIP_VALUE.get(unit.kind, 2) for unit in incoming)
-    score = (9 + capture_value + raid_value - .45 * material -
+    score = (9 + capture_value + raid_value + center_bonus - .45 * material -
              .5 * len(incoming) - .12 * len(passenger_ids) - departure -
              2 * speed_bonus - 6 * (1 - space_odds))
     return ActivationPlan(
@@ -609,6 +709,8 @@ def _best_staging(ai, player, threat_cache):
     objective from the proposed waypoint rather than aimless map movement.
     """
     movement, board = ai.window.movement, ai.window.board
+    if getattr(ai.window, 'conquest_mode', False):
+        return _best_conquest_staging(ai, player, threat_cache)
     goals = [tile for tile in board.values() if any(
         tile.planet_owners.get(planet.planet_id) != player.faction for planet in tile.planets)]
     goals.sort(key=lambda tile: (-sum(planet_value(
@@ -695,4 +797,131 @@ def _best_staging(ai, player, threat_cache):
                         if best is None or plan.score > best.score:
                             best = plan
                         break
+    return best
+
+
+def _best_conquest_staging(ai, player, threat_cache):
+    """Stage loaded carriers along the shortest legal approach to Mecatol."""
+    movement, board = ai.window.movement, ai.window.board
+    center = next((tile for tile in board.values() if tile.number == 18), None)
+    if center is None:
+        return None
+    owner = center.planet_owners.get('mr')
+    owner_state = next((other for other in ai.window.turn_order.players
+                        if other.faction == owner), None)
+    owner_points = owner_state.conquest_victory_points if owner_state else 0
+    own_points = player.conquest_victory_points
+    threat_distances = {}
+    incoming_threat = False
+    for tile in board.values():
+        for unit in tile.units:
+            if (unit.owner == player.faction or unit.location.region != Region.SPACE or
+                    not UNIT_TYPES[unit.kind]['ship']):
+                continue
+            if unit.owner not in threat_distances:
+                threat_distances[unit.owner] = _distances(movement, center, unit.owner)
+            if threat_distances[unit.owner].get(tile.position, 999) <= 1:
+                incoming_threat = True
+    if owner == player.faction and own_points < 8 and not incoming_threat:
+        return None
+    distances = _distances(movement, center, player.faction)
+
+    def center_progress(tile):
+        dq = tile.position[0] - center.position[0]
+        dr = tile.position[1] - center.position[1]
+        return distances.get(tile.position, 999), max(abs(dq), abs(dr), abs(dq + dr))
+
+    best = None
+    for source in board.values():
+        source_distance = distances.get(source.position, 999)
+        source_progress = center_progress(source)
+        if source_distance <= 0 or player.faction in source.command_tokens:
+            continue
+        transports = [unit for unit in source.units
+                      if unit.owner == player.faction and
+                      unit.location.region == Region.SPACE and unit.capacity > 0 and
+                      mobile_ship(unit) and
+                      any(_source_ground(source, player, [unit]))]
+        transports.sort(key=lambda unit: (-unit.capacity,
+                                          unit.kind != 'carrier', unit.unit_id))
+        for transport in transports:
+            bonus = int('gd' in player.technologies)
+            reachable = [waypoint for waypoint in board.values()
+                         if center_progress(waypoint) < source_progress and
+                         movement.route(source, waypoint, transport, player, bonus=bonus)]
+            reachable.sort(key=lambda tile: (*center_progress(tile),
+                                             tile.position != center.position,
+                                             tile.position))
+            for waypoint in reachable[:5]:
+                if player.faction in waypoint.command_tokens:
+                    continue
+                if any(unit.owner != player.faction and mobile_ship(unit) and
+                       unit.location.region == Region.SPACE for unit in waypoint.units):
+                    enemies = [unit for unit in waypoint.units
+                               if unit.owner != player.faction and
+                               unit.location.region == Region.SPACE and
+                               UNIT_TYPES[unit.kind]['ship']]
+                else:
+                    enemies = []
+                escorts = [unit for unit in source.units if unit is not transport and
+                           unit.owner == player.faction and unit.location.region == Region.SPACE and
+                           capital_ship(unit) and
+                           movement.route(source, waypoint, unit, player, bonus=bonus)]
+                transport_needs_drive = not movement.route(
+                    source, waypoint, transport, player)
+                escorts.sort(key=lambda unit: (
+                    not bool(movement.route(source, waypoint, unit, player)),
+                    -SHIP_VALUE.get(unit.kind, 0), unit.unit_id))
+                for escort_count in range(min(3, len(escorts)) + 1):
+                    chosen = [(source, transport, transport_needs_drive)] + [
+                        (source, escort, not bool(movement.route(
+                            source, waypoint, escort, player)))
+                        for escort in escorts[:escort_count]]
+                    drive_users = sum(boosted for _, _, boosted in chosen)
+                    if drive_users > 1:
+                        continue
+                    passengers, ground, fighters = _manifest(ai, player, chosen, 6)
+                    if not ground or not _limits_allow_plan(
+                            ai, player, waypoint, chosen, passengers):
+                        continue
+                    fleet = [unit for _, unit, _ in chosen
+                             if UNIT_TYPES[unit.kind]['ship']] + fighters
+                    fleet.extend(unit for unit in waypoint.units
+                                 if unit.owner == player.faction and
+                                 unit.location.region == Region.SPACE and
+                                 UNIT_TYPES[unit.kind]['ship'])
+                    cannons = [unit for area in board.values() for unit in area.units
+                               if unit.owner != player.faction and
+                               unit_profile(unit).get('spaceCannonHitsOn') and
+                               (area is waypoint or
+                                (unit_profile(unit).get('deepSpaceCannon') and
+                                 area in movement.neighbors(waypoint, unit.owner)))]
+                    carriers = _ground_carriers(ai, player, chosen, passengers, ())
+                    if carriers is None:
+                        continue
+                    factories = {unit.unit_id for _, unit, _ in chosen
+                                 if unit.kind == 'spacedock'}
+                    odds = win_probability(
+                        fleet, enemies, ai.window.turn_order.players,
+                        cannons=cannons, require_transport=not bool(carriers & factories),
+                        cargo_carriers=carriers)
+                    urgent = owner_points >= 7 or own_points >= 8
+                    if odds < (.58 if urgent else MIN_WIN_CHANCE):
+                        continue
+                    reduction = source_distance - distances[waypoint.position]
+                    priority = 32 + 6 * reduction
+                    if owner != player.faction:
+                        priority += 25 + min(30, 6 * owner_points)
+                    elif incoming_threat:
+                        priority += 18 + 2 * own_points
+                    priority += 4 * own_points
+                    priority += 2.5 * min(6, len(ground))
+                    plan = ActivationPlan(
+                        priority, waypoint.position, source.position,
+                        tuple(unit.unit_id for _, unit, _ in chosen), passengers,
+                        False, (odds if enemies or cannons else None, None))
+                    if best is None or plan.score > best.score:
+                        best = plan
+                if best and best.target == waypoint.position and best.source == source.position:
+                    break
     return best

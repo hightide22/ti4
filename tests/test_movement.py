@@ -3,7 +3,8 @@ from dataclasses import replace
 from unittest.mock import patch
 
 from board import ROOT, load_board
-from movement import MovementController, MovementError, Session, Snapshot
+from movement import (MovementController, MovementError, Session, Snapshot,
+                      _capacity_assignment)
 from player import (PlanetCard, PlayerState, command_tokens_in_play,
                     create_players)
 from technology import research_technology
@@ -19,6 +20,21 @@ class MovementTests(unittest.TestCase):
         self.home = next(tile for tile in self.board.values() if any(u.owner == 'sol' for u in tile.units))
         self.target = next(tile for tile in self.board.neighbors(self.home.position)
                            if not tile.command_tokens)
+
+    def test_cargo_assignment_backtracks_for_a_constrained_capacity_fit(self):
+        assigned = _capacity_assignment(
+            {'big-carrier': 6, 'tight-carrier': 4},
+            [('four-slot-cargo', 4, ('big-carrier', 'tight-carrier')),
+             ('three-slot-a', 3, ('big-carrier', 'tight-carrier')),
+             ('three-slot-b', 3, ('big-carrier', 'tight-carrier'))])
+
+        self.assertEqual(assigned, {
+            'four-slot-cargo': 'tight-carrier',
+            'three-slot-a': 'big-carrier',
+            'three-slot-b': 'big-carrier',
+        })
+        self.assertIsNone(_capacity_assignment(
+            {'carrier-a': 2}, [('too-large', 3, ('carrier-a',))]))
 
     def test_activation_moves_carrier_and_selected_infantry_and_undo_restores(self):
         tactical = self.player.command_pools['tactical']

@@ -6,12 +6,14 @@ import unittest
 from unittest.mock import Mock
 
 from ai_combat import win_probability
+from ai_planner import _limits_allow_plan, plan_landings
 from board import load_board
 from game_ai import GameAI
 from movement import MovementController
 from player import create_players
 from turn_order import TurnOrder
 from units import Region, Unit, UnitLocation
+from unit_supply import fighter_area_counts, infantry_area_counts
 
 
 MAP = Path(__file__).resolve().parents[1] / 'maps/three_player.json'
@@ -52,6 +54,94 @@ def leave_only_target(ai, target, *sources):
 
 
 class BotStrategyTests(unittest.TestCase):
+    def test_planner_rejects_infantry_move_that_exceeds_plastic_anchor_areas(self):
+        ai, sol, _, home = setup_bot()
+        board = ai.window.board
+        target = board[(-3, 2)]
+        carrier = next(unit for unit in home.units if unit.kind == 'carrier')
+        home.units[:] = [unit for unit in home.units if not (
+            unit.owner == sol.faction and unit.kind == 'infantry')]
+        source_planet = next(planet for planet in home.planets
+                             if home.planet_owners.get(planet.planet_id) == sol.faction)
+        home_infantry = [Unit(f'anchor-source-{index}', 'infantry', sol.faction,
+                              sol.color_code,
+                              UnitLocation(Region.PLANET, source_planet.planet_id))
+                         for index in range(2)]
+        home.units.extend(home_infantry)
+        other_planets = [(tile, planet) for tile in board.values()
+                         if tile not in (home, target)
+                         for planet in tile.planets
+                         if tile.planet_owners.get(planet.planet_id) in (None, sol.faction)]
+        for index, (tile, planet) in enumerate(other_planets[:11]):
+            tile.planet_owners[planet.planet_id] = sol.faction
+            tile.units.append(Unit(f'anchor-other-{index}', 'infantry', sol.faction,
+                                   sol.color_code,
+                                   UnitLocation(Region.PLANET, planet.planet_id)))
+        self.assertEqual(len(infantry_area_counts(sol, board)), 12)
+
+        self.assertFalse(_limits_allow_plan(
+            ai, sol, target, [(home, carrier, False)], [home_infantry[0].unit_id]))
+        self.assertTrue(_limits_allow_plan(
+            ai, sol, target, [(home, carrier, False)],
+            [unit.unit_id for unit in home_infantry]))
+
+    def test_planner_rejects_fighter_move_that_exceeds_plastic_anchor_systems(self):
+        ai, sol, _, home = setup_bot()
+        board = ai.window.board
+        target = board[(-3, 2)]
+        carrier = next(unit for unit in home.units if unit.kind == 'carrier')
+        home.units[:] = [unit for unit in home.units if not (
+            unit.owner == sol.faction and unit.kind == 'fighter')]
+        home_fighters = [Unit(f'fighter-source-{index}', 'fighter', sol.faction,
+                              sol.color_code, UnitLocation(Region.SPACE))
+                         for index in range(2)]
+        home.units.extend(home_fighters)
+        other_systems = [tile for tile in board.values() if tile not in (home, target)]
+        for index, tile in enumerate(other_systems[:8]):
+            tile.units.append(Unit(f'fighter-other-{index}', 'fighter', sol.faction,
+                                   sol.color_code, UnitLocation(Region.SPACE)))
+        self.assertEqual(len(fighter_area_counts(sol, board)), 9)
+
+        self.assertTrue(_limits_allow_plan(
+            ai, sol, target, [(home, carrier, False)], [home_fighters[0].unit_id]))
+        tile = other_systems[8]
+        tile.units.append(Unit('fighter-other-last', 'fighter', sol.faction,
+                               sol.color_code, UnitLocation(Region.SPACE)))
+        self.assertEqual(len(fighter_area_counts(sol, board)), 10)
+        self.assertFalse(_limits_allow_plan(
+            ai, sol, target, [(home, carrier, False)], [home_fighters[0].unit_id]))
+        self.assertTrue(_limits_allow_plan(
+            ai, sol, target, [(home, carrier, False)],
+            [unit.unit_id for unit in home_fighters]))
+
+    def test_landing_plan_does_not_split_last_infantry_anchor_over_two_planets(self):
+        ai, sol, _, _ = setup_bot()
+        board = ai.window.board
+        target = board[(-3, 2)]  # Two neutral planets.
+        for tile in board.values():
+            tile.units[:] = [unit for unit in tile.units
+                             if not (unit.owner == sol.faction and unit.kind == 'infantry')]
+        outside_planets = [(tile, planet) for tile in board.values() if tile is not target
+                           for planet in tile.planets]
+        for index, (tile, planet) in enumerate(outside_planets[:11]):
+            tile.planet_owners[planet.planet_id] = sol.faction
+            tile.units.append(Unit(f'landing-anchor-{index}', 'infantry', sol.faction,
+                                   sol.color_code,
+                                   UnitLocation(Region.PLANET, planet.planet_id)))
+        carrier = Unit('landing-carrier', 'carrier', sol.faction, sol.color_code,
+                       UnitLocation(Region.SPACE))
+        landing_troops = [Unit(f'landing-troop-{index}', 'infantry', sol.faction,
+                               sol.color_code,
+                               UnitLocation(Region.TRANSPORT,
+                                            carrier_id=carrier.unit_id))
+                          for index in range(2)]
+        target.units.extend((carrier, *landing_troops))
+
+        assignments = plan_landings(ai, target, sol, landing_troops)
+
+        self.assertEqual(2, len(assignments))
+        self.assertEqual(1, len(set(assignments.values())))
+
     def test_claims_two_neutral_planets_before_premature_home_production(self):
         ai, sol, _, home = setup_bot()
         target = ai.window.board[(-3, 2)]  # Tequran/Torkan, two neutral planets.
@@ -68,7 +158,8 @@ class BotStrategyTests(unittest.TestCase):
         session = ai.window.movement.session
         self.assertIsNotNone(session)
         self.assertIs(session.target, target)
-        self.assertGreaterEqual(sum(unit.unit_id in session.selected for unit in infantry), 2)
+        selected = session.selected | session.cargo_selected
+        self.assertGreaterEqual(sum(unit.unit_id in selected for unit in infantry), 2)
 
     def test_combines_two_sources_to_attack_fleet_neither_can_beat_alone(self):
         ai, sol, hacan, home = setup_bot()
@@ -110,9 +201,11 @@ class BotStrategyTests(unittest.TestCase):
         self.assertIs(session.target, target)
         self.assertIn(carrier.unit_id, session.selected)
         self.assertIn(second_carrier.unit_id, session.selected)
-        self.assertTrue({infantry.unit_id, second_infantry.unit_id} & session.selected)
+        self.assertTrue({infantry.unit_id, second_infantry.unit_id} &
+                        (session.selected | session.cargo_selected))
         selected_space = [unit for unit in session.choices.values()
-                          if unit.unit_id in session.selected and unit.kind != 'infantry']
+                          if unit.unit_id in (session.selected | session.cargo_selected)
+                          and unit.kind not in ('infantry', 'mech')]
         self.assertGreaterEqual(win_probability(selected_space, target.units,
                                                  ai.window.turn_order.players,
                                                  require_transport=True), .8)

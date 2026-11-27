@@ -65,7 +65,7 @@ class FighterLimitTests(unittest.TestCase):
         self.assertEqual(session.stage, 'fleet_overflow')
         self.assertEqual(session.overflow_required, 2)
 
-    def test_fighter_ii_loaded_as_passenger_still_uses_gravity_drive(self):
+    def test_fighter_ii_cargo_does_not_spend_a_second_gravity_drive_bonus(self):
         config, board = load_board()
         players = create_players(board, config)
         sol = next(player for player in players if player.faction == 'sol')
@@ -96,15 +96,16 @@ class FighterLimitTests(unittest.TestCase):
         self.assertIsNotNone(movement.route(home, target, carrier, sol, bonus=1))
         self.assertIsNotNone(movement.route(home, target, fighter, sol, bonus=1))
 
-        # Both need the same once-per-action boost. The fighter's use of
-        # Gravity Drive still counts if the planner loads it as a passenger.
-        self.assertIsNone(ai.best_activation(sol))
+        plan = ai.best_activation(sol)
+        self.assertIsNotNone(plan)
+        self.assertIn(fighter.unit_id, plan.passengers)
         session = movement.activate(sol, target.position)
         self.assertIn(carrier.unit_id, session.gravity_bonus_ids)
         self.assertIn(fighter.unit_id, session.gravity_bonus_ids)
         session.toggle(carrier.unit_id)
-        with self.assertRaisesRegex(MovementError, 'Gravity Drive can boost only one ship'):
-            session.toggle(fighter.unit_id)
+        session.toggle_cargo(fighter.unit_id)
+        self.assertIn(fighter.unit_id, session.cargo_selected)
+        self.assertNotIn(fighter.unit_id, session.selected)
 
 
 if __name__ == '__main__':

@@ -34,6 +34,8 @@ from app import BoardWindow
 from board import load_board
 from exploration import ExplorationController
 from game_ai import GameAI
+from mecatol_mode import (DEFAULT_FACTIONS as CONQUEST_FACTIONS,
+                          generate_mecatol_map, randomize_bot_home_slots)
 from movement import MovementController
 from player import create_players
 from strategic_action import StrategyController
@@ -89,22 +91,37 @@ class HeadlessGame:
     frame_player_systems = staticmethod(no_display)
     frame_action_route = staticmethod(no_display)
 
-    def __init__(self, count=3, factions=None, seed=1):
-        map_path = ROOT / 'maps' / ('three_player.json' if count == 3 else 'four_player.json')
-        self.map_config, self.board = load_board(map_path, factions)
+    def __init__(self, count=3, factions=None, seed=1, mode='standard'):
+        self.conquest_mode = mode == 'mecatol'
+        self.conquest_winner = None
+        if self.conquest_mode:
+            if count != 6:
+                raise ValueError('Mecatol benchmark games require six players.')
+            factions = tuple(factions or CONQUEST_FACTIONS)
+            factions = randomize_bot_home_slots(
+                factions, human_slot=0, rng=random.Random(seed + 3))
+            map_config = generate_mecatol_map(factions=factions,
+                                               rng=random.Random(seed))
+            self.map_config, self.board = load_board(map_config, factions)
+        else:
+            map_path = ROOT / 'maps' / ('three_player.json' if count == 3 else 'four_player.json')
+            self.map_config, self.board = load_board(map_path, factions)
         players = create_players(self.board, self.map_config)
         self.player_panel = SimpleNamespace(players=players, active=0, card_offset=0,
                                             source_pool=None, hovered_planet=None)
         self.turn_order = TurnOrder(players, strategy_enabled=True)
         self.movement = MovementController(self.board, players)
+        self.movement.conquest_mode = self.conquest_mode
         self.action_card_deck = ActionCardDeck(rng=random.Random(seed))
         self.action_cards = ActionCardController(
             players, self.movement, deck=self.action_card_deck.cards,
             turn=self.turn_order, rng=random.Random(seed + 1))
         self.exploration = ExplorationController(
             self.board, players, rng=random.Random(seed + 2),
-            action_cards=self.action_cards)
-        self.exploration.secret_objectives.deal_starting_hands()
+            action_cards=self.action_cards,
+            secret_objective_deck=[] if self.conquest_mode else None)
+        if not self.conquest_mode:
+            self.exploration.secret_objectives.deal_starting_hands()
         self.movement.exploration = self.exploration
         self.movement.exploration_is_bot = lambda player: True
         self.strategy = StrategyController(self.board, self.turn_order,
@@ -190,6 +207,8 @@ class HeadlessGame:
 
     def metrics(self):
         result = {}
+        center = next((tile for tile in self.board.values() if tile.number == 18), None)
+        center_owner = center.planet_owners.get('mr') if center else None
         for player in self.turn_order.players:
             units = [u for tile in self.board.values() for u in tile.units
                      if u.owner == player.faction]
@@ -206,12 +225,14 @@ class HeadlessGame:
                 trade_goods=player.trade_goods, commodities=player.commodities,
                 pools=dict(player.command_pools), pending_commands=player.pending_commands,
                 action_cards=len(player.action_cards),
+                conquest_victory_points=player.conquest_victory_points,
+                controls_mecatol=center_owner == player.faction,
             )
         return result
 
 
 def run_match(count=3, rounds=3, seed=1, factions=None, max_steps=6000,
-              max_seconds=180, stall_steps=20):
+              max_seconds=180, stall_steps=20, mode='standard'):
     """Return a JSON-serializable report, including a precise state on failure."""
     original_rng = random.getstate()
     random.seed(seed)
@@ -228,7 +249,7 @@ def run_match(count=3, rounds=3, seed=1, factions=None, max_steps=6000,
             # choices change between runs. Do not consume the dice RNG here.
             for module in ('movement', 'strategic_action', 'technology'):
                 stack.enter_context(patch(f'{module}.uuid4', deterministic_uuid))
-            game = HeadlessGame(count, factions, seed)
+            game = HeadlessGame(count, factions, seed, mode=mode)
             report['factions'] = [p.faction for p in game.turn_order.players]
             report['initial'] = game.metrics()
             report['rounds'] = []
@@ -250,6 +271,10 @@ def run_match(count=3, rounds=3, seed=1, factions=None, max_steps=6000,
                         del slowest[10:]
                 if game.movement_error:
                     raise RuntimeError(game.movement_error)
+                if game.conquest_winner:
+                    report['status'] = 'won'
+                    report['winner'] = game.conquest_winner.faction
+                    break
                 if game.turn_order.round_number > before_round:
                     report['rounds'].append(dict(round=before_round, step=game.steps,
                                                  players=game.metrics()))
@@ -288,8 +313,9 @@ def run_match(count=3, rounds=3, seed=1, factions=None, max_steps=6000,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--players', nargs='+', type=int, choices=(3, 4), default=[3, 4])
-    parser.add_argument('--factions', nargs='+', help='Override map seats (3 or 4 unique aliases)')
+    parser.add_argument('--mode', choices=('standard', 'mecatol'), default='standard')
+    parser.add_argument('--players', nargs='+', type=int, choices=(3, 4, 6), default=[3, 4])
+    parser.add_argument('--factions', nargs='+', help='Override map seats with unique faction aliases')
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--seed', nargs='+', type=int, default=[1])
     parser.add_argument('--max-steps', type=int, default=6000)
@@ -298,15 +324,27 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.rounds < 1 or args.max_steps < 1 or args.max_seconds <= 0:
         parser.error('Round and step limits must be positive')
-    if args.factions and (len(args.factions) not in (3, 4) or
+    if args.mode == 'mecatol':
+        if args.players != [3, 4] and args.players != [6]:
+            parser.error('Mecatol mode uses exactly six players')
+        counts = [6]
+        if args.factions and (len(args.factions) != 6 or
+                              len(set(args.factions)) != len(args.factions)):
+            parser.error('--factions needs six unique aliases in Mecatol mode')
+    elif 6 in args.players:
+        parser.error('Six players are available only in Mecatol mode')
+    elif args.factions and (len(args.factions) not in (3, 4) or
                          len(set(args.factions)) != len(args.factions)):
         parser.error('--factions requires 3 or 4 unique faction aliases')
-    counts = [len(args.factions)] if args.factions else args.players
+    elif args.factions and len(set(args.factions)) != len(args.factions):
+        parser.error('--factions requires unique faction aliases')
+    else:
+        counts = [len(args.factions)] if args.factions else args.players
     reports = []
     for count in counts:
         for seed in args.seed:
             report = run_match(count, args.rounds, seed, args.factions,
-                               args.max_steps, args.max_seconds)
+                               args.max_steps, args.max_seconds, mode=args.mode)
             reports.append(report)
             print(f'{report["status"].upper()}: {count} players, seed {seed}, '
                   f'{len(report.get("rounds", []))}/{args.rounds} rounds, '
@@ -316,16 +354,19 @@ def main(argv=None):
                   f'max {timing["max"]:.3f}s', flush=True)
             for faction, state in report.get('final', {}).items():
                 before = report['initial'][faction]
+                conquest = (f", conquest VP {state['conquest_victory_points']}" +
+                            (', controls Mecatol' if state['controls_mecatol'] else '')
+                            if args.mode == 'mecatol' else '')
                 print(f'  {faction}: planets {before["planets"]}->{state["planets"]}, '
                       f'resources {state["resources"]}, goods {state["trade_goods"]}, '
-                      f'units {state["units"]}', flush=True)
-            if report['status'] != 'passed':
+                      f'units {state["units"]}{conquest}', flush=True)
+            if report['status'] not in ('passed', 'won'):
                 print(f'  {report["error"]}\n  State: {report.get("state")}', flush=True)
             # Keep completed cases if a later, larger match is interrupted.
             if args.output:
                 args.output.parent.mkdir(parents=True, exist_ok=True)
                 args.output.write_text(json.dumps(reports, indent=2), encoding='utf-8')
-    return int(any(report['status'] != 'passed' for report in reports))
+    return int(any(report['status'] not in ('passed', 'won') for report in reports))
 
 
 if __name__ == '__main__':

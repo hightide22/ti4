@@ -41,6 +41,7 @@ class PlayerState:
     leaders: dict = field(default_factory=dict)
     scored_objectives: int = 0
     scored_secret_objectives: int = 0
+    conquest_victory_points: int = 0
     foreign_fleet_tokens: set[str] = field(default_factory=set)
     foreign_command_tokens_out: set[str] = field(default_factory=set)
     captured_units: dict[str, int] = field(default_factory=dict)

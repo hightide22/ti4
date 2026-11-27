@@ -40,6 +40,7 @@ FACTION_ICONS = {alias: f'factions/{alias}.png' for alias, _, _ in FACTIONS}
 MAPS = {
     3: ('Official Starter Galaxy', 'Three-player map · 28 systems'),
     4: ('Four-Player Galaxy', 'Four-player map · 37 systems'),
+    6: ('Mecatol Conquest', 'Five rings · 5 AI rivals · First to 10 VP'),
 }
 PANEL = (14, 23, 38)
 CARD = (19, 33, 50)
@@ -51,7 +52,7 @@ GOLD = (245, 194, 103)
 
 class MainMenu:
     def __init__(self):
-        self.factions = ['sol', 'jolnar', 'hacan', 'letnev']
+        self.factions = ['sol', 'jolnar', 'hacan', 'letnev', 'arborec', 'ghost']
         self._player_count = 3
         self.vs_ai = False
         self.human_slot = 0
@@ -69,6 +70,8 @@ class MainMenu:
     @player_count.setter
     def player_count(self, count):
         self._player_count = count
+        if count == 6:
+            self.vs_ai = True
         self._ensure_active_factions_are_unique()
 
     def _ensure_active_factions_are_unique(self):
@@ -124,7 +127,7 @@ class MainMenu:
     def draw(self, window):
         self.hits.clear()
         width = min(920, window.width - 36)
-        height = min(680, window.height - 36)
+        height = min(800 if self.player_count == 6 else 680, window.height - 36)
         left, bottom = (window.width - width) / 2, (window.height - height) / 2
         top = bottom + height
         arcade.draw_lrbt_rectangle_filled(0, window.width, 0, window.height, (5, 10, 18))
@@ -135,11 +138,11 @@ class MainMenu:
                     left + 32, top - 75, 10, MUTED)
 
         map_top = top - 110
-        gap = 14
-        map_width = (width - 60 - gap) / 2
-        map_height = 106
-        for index, count in enumerate((3, 4)):
-            x = left + 30 + index * (map_width + gap)
+        map_gap = 14
+        map_width = (width - 60 - map_gap * 2) / 3
+        map_height = 100
+        for index, count in enumerate((3, 4, 6)):
+            x = left + 30 + index * (map_width + map_gap)
             y = map_top - map_height
             selected = self.player_count == count
             color = (27, 58, 73) if selected else CARD
@@ -158,10 +161,12 @@ class MainMenu:
         section_y = map_top - map_height - 32
         window.text('menu_factions_title', 'FACTIONS · EACH FACTION CAN BE USED ONCE',
                     left + 32, section_y, 10, MUTED)
-        row_height, row_gap = 57, 7
+        row_count = 6 if self.player_count == 6 else 4
+        compact_rows = self.player_count == 6
+        row_height, row_gap = (43, 5) if compact_rows else (57, 7)
         row_top = section_y - 13
         row_width = width - 60
-        for slot in range(4):
+        for slot in range(row_count):
             top_y = row_top - slot * (row_height + row_gap)
             row_bottom = top_y - row_height
             active = slot < self.player_count
@@ -174,21 +179,33 @@ class MainMenu:
                                                 row_bottom, top_y, outline, 1)
             if active:
                 alias = self.factions[slot]
-                self._image(FACTION_ICONS[alias], left + 63, row_bottom + row_height / 2, 36)
+                self._image(FACTION_ICONS[alias], left + 56, row_bottom + row_height / 2,
+                            30 if compact_rows else 36)
                 role = ('YOU' if slot == self.human_slot else 'AI') if self.vs_ai else f'PLAYER {slot + 1}'
-                window.text(('menu_player_slot', slot), role, left + 93,
-                            top_y - 18, 8, ACCENT if self.vs_ai and slot == self.human_slot else MUTED)
-                window.text(('menu_faction_name', slot), FACTION_NAMES[alias], left + 93,
-                            row_bottom + 14, 12, INK)
-                bx = left + 30 + row_width - 80
-                for direction, label, x in ((-1, '‹', bx), (1, '›', bx + 38)):
-                    arcade.draw_lrbt_rectangle_filled(x, x + 32, row_bottom + 11,
-                                                       row_bottom + 43, (29, 52, 70))
-                    arcade.draw_lrbt_rectangle_outline(x, x + 32, row_bottom + 11,
-                                                        row_bottom + 43, (70, 115, 140), 1)
+                name_x = left + 80 if compact_rows else left + 93
+                window.text(('menu_player_slot', slot), role, name_x,
+                            top_y - 14, 7 if compact_rows else 8,
+                            ACCENT if self.vs_ai and slot == self.human_slot else MUTED)
+                window.text(('menu_faction_name', slot), FACTION_NAMES[alias], name_x,
+                            row_bottom + (7 if compact_rows else 14),
+                            10 if compact_rows else 12, INK)
+                button_size = 25 if compact_rows else 32
+                button_gap = 5 if compact_rows else 6
+                bx = left + 30 + row_width - button_size * 2 - button_gap - 8
+                for direction, label, x in ((-1, '‹', bx),
+                                            (1, '›', bx + button_size + button_gap)):
+                    button_bottom = row_bottom + (9 if compact_rows else 11)
+                    arcade.draw_lrbt_rectangle_filled(x, x + button_size,
+                                                       button_bottom, button_bottom + button_size,
+                                                       (29, 52, 70))
+                    arcade.draw_lrbt_rectangle_outline(x, x + button_size,
+                                                        button_bottom, button_bottom + button_size,
+                                                        (70, 115, 140), 1)
                     window.text(('menu_faction_cycle', slot, direction), label,
-                                x + 11, row_bottom + 18, 16, ACCENT)
-                    self._hit(('faction', slot, direction), x, row_bottom + 11, 32, 32)
+                                x + button_size * .34, button_bottom + button_size * .2,
+                                14 if compact_rows else 16, ACCENT)
+                    self._hit(('faction', slot, direction), x, button_bottom,
+                              button_size, button_size)
                 self._hit(('human_slot', slot), left + 30, row_bottom, row_width - 90, row_height)
             else:
                 window.text(('menu_player_slot', slot), f'PLAYER {slot + 1}', left + 48,
@@ -196,17 +213,21 @@ class MainMenu:
                 window.text(('menu_faction_name', slot), 'Not in this game', left + 48,
                             row_bottom + 14, 11, (93, 106, 124))
 
-        ai_bottom = row_top - 4 * (row_height + row_gap) - 28
+        ai_bottom = row_top - row_count * (row_height + row_gap) - 28
         box_left = left + 32
-        arcade.draw_lrbt_rectangle_filled(box_left, box_left + 22, ai_bottom, ai_bottom + 22,
-                                           (31, 78, 83) if self.vs_ai else CARD)
-        arcade.draw_lrbt_rectangle_outline(box_left, box_left + 22, ai_bottom, ai_bottom + 22,
-                                            ACCENT, 2)
-        if self.vs_ai:
-            window.text('menu_ai_check', '✓', box_left + 4, ai_bottom + 3, 14, ACCENT)
-        window.text('menu_ai_label', 'PLAY AGAINST AI · CLICK YOUR FACTION ABOVE',
-                    box_left + 34, ai_bottom + 6, 11, INK if self.vs_ai else MUTED)
-        self._hit(('toggle_ai',), box_left, ai_bottom, width - 64, 24)
+        if compact_rows:
+            window.text('menu_ai_label', 'ONE HUMAN · FIVE AI · RIVAL FACTIONS SHUFFLED EACH GAME',
+                        box_left, ai_bottom + 6, 9, ACCENT)
+        else:
+            arcade.draw_lrbt_rectangle_filled(box_left, box_left + 22, ai_bottom, ai_bottom + 22,
+                                               (31, 78, 83) if self.vs_ai else CARD)
+            arcade.draw_lrbt_rectangle_outline(box_left, box_left + 22, ai_bottom, ai_bottom + 22,
+                                                ACCENT, 2)
+            if self.vs_ai:
+                window.text('menu_ai_check', '✓', box_left + 4, ai_bottom + 3, 14, ACCENT)
+            window.text('menu_ai_label', 'PLAY AGAINST AI · CLICK YOUR FACTION ABOVE',
+                        box_left + 34, ai_bottom + 6, 11, INK if self.vs_ai else MUTED)
+            self._hit(('toggle_ai',), box_left, ai_bottom, width - 64, 24)
 
         start_bottom = bottom + 24
         start_width, start_height = 224, 42

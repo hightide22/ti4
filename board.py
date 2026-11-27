@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from copy import deepcopy
 from typing import ClassVar, TYPE_CHECKING
 
@@ -163,8 +163,9 @@ class TileCatalog:
                 by_number[number] = definition
         return cls(by_number, alternates)
 
-    def create(self, number: int | str, position: Position, player: str | None = None, color=(100, 207, 224)) -> Tile:
-        definition = self[number]
+    def create(self, number: int | str | TileDefinition, position: Position,
+               player: str | None = None, color=(100, 207, 224)) -> Tile:
+        definition = number if isinstance(number, TileDefinition) else self[number]
         if definition.is_home_system:
             tile_class = HomeSystemTile
         elif definition.anomalies:
@@ -176,7 +177,21 @@ class TileCatalog:
         return tile_class(definition, position, player, tuple(color))
 
     def from_entry(self, entry: dict) -> Tile:
-        return self.create(entry["id"], (entry["q"], entry["r"]), entry.get("player"), entry.get("color", (100, 207, 224)))
+        definition = self[entry["id"]]
+        variant = entry.get('planet_variant')
+        if variant is not None:
+            suffix = str(variant)
+            planets = tuple(replace(
+                planet,
+                planet_id=f'{planet.planet_id}__frontier_{suffix}',
+                name=f'{planet.name} · Fringe {suffix}',
+            ) for planet in definition.planets)
+            definition = replace(definition,
+                                 system_id=f'{definition.system_id}__frontier_{suffix}',
+                                 name=f'{definition.name} · Fringe {suffix}',
+                                 planets=planets)
+        return self.create(definition, (entry["q"], entry["r"]),
+                           entry.get("player"), entry.get("color", (100, 207, 224)))
 
 
 TILES = TileCatalog.from_resources(sources={"base", "pok", "codex3"})
@@ -278,9 +293,12 @@ def faction_unit_color(faction: dict) -> str:
     raise FileNotFoundError(f"No complete unit color set for {faction['alias']}")
 
 
-def load_board(map_path: Path | str = ROOT / "maps/three_player.json",
+def load_board(map_path: Path | str | Mapping = ROOT / "maps/three_player.json",
                factions: tuple[str, ...] | list[str] | None = None) -> tuple[dict, Board]:
-    config = json.loads(Path(map_path).read_text(encoding="utf-8"))
+    if isinstance(map_path, Mapping):
+        config = deepcopy(dict(map_path))
+    else:
+        config = json.loads(Path(map_path).read_text(encoding="utf-8"))
     if factions is not None:
         from factions import faction_catalog, validate_faction_selection
         faction_data = faction_catalog()
@@ -322,7 +340,7 @@ def load_board(map_path: Path | str = ROOT / "maps/three_player.json",
             entry['unit_color'] = faction_unit_color(faction)
             if alias == 'ghost':
                 # Tile 17 is the Creuss Gate; their planet-bearing home system
-                # (tile 51) is placed beside it in the play area.
+                # (tile 51) is placed beside it at the edge of the galaxy.
                 entry['ghost_home_label'] = entry.get('player')
                 entry['player'] = None
     board = Board(TILES.from_entry(entry) for entry in config["tiles"])

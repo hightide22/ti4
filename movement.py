@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 from collections import deque
+from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field
+from functools import lru_cache
 from itertools import combinations
 from math import ceil
 import random
@@ -30,6 +32,48 @@ def capital_ship(unit):
 def cargo_cost(unit):
     value = unit_profile(unit).get('capacityUsed')
     return int(value) if value is not None else 1
+
+
+def _capacity_assignment(remaining, demands):
+    """Find an exact passenger-to-ship packing for route-limited cargo.
+
+    ``demands`` contains ``(unit_id, cost, candidate_ship_ids)`` tuples.
+    The previous first-fit allocator could spend a large carrier on flexible
+    cargo and leave a passenger that only fit there stranded. Memoized
+    backtracking keeps validation and the recorded carrier assignments exact.
+    """
+    ship_ids = tuple(remaining)
+    ship_index = {ship_id: index for index, ship_id in enumerate(ship_ids)}
+    capacities = tuple(int(remaining[ship_id]) for ship_id in ship_ids)
+    demands = tuple(sorted(
+        ((unit_id, int(cost), tuple(candidate for candidate in candidates
+                                    if candidate in ship_index))
+         for unit_id, cost, candidates in demands),
+        key=lambda item: (len(item[2]), -item[1], item[0])))
+    if any(cost < 1 or not candidates for _, cost, candidates in demands):
+        return None
+    if sum(cost for _, cost, _ in demands) > sum(max(0, capacity)
+                                                 for capacity in capacities):
+        return None
+
+    @lru_cache(maxsize=None)
+    def place(index, current):
+        if index == len(demands):
+            return ()
+        unit_id, cost, candidates = demands[index]
+        for ship_id in candidates:
+            slot = ship_index[ship_id]
+            if current[slot] < cost:
+                continue
+            next_capacities = list(current)
+            next_capacities[slot] -= cost
+            tail = place(index + 1, tuple(next_capacities))
+            if tail is not None:
+                return ((unit_id, ship_id), *tail)
+        return None
+
+    result = place(0, capacities)
+    return None if result is None else dict(result)
 
 
 def format_die_result(value, modifier, hit):
@@ -81,6 +125,7 @@ class Snapshot:
                    (action_controller, action_controller.snapshot()) if action_controller else None,
                    [(other, {name: deepcopy(getattr(other, name)) for name in (
                        'leaders', 'scored_objectives', 'scored_secret_objectives',
+                       'conquest_victory_points',
                        'foreign_fleet_tokens', 'foreign_command_tokens_out',
                        'captured_units', 'captured_unit_sources',
                        'hero_attachments', 'hero_round_flags',
@@ -420,13 +465,11 @@ class Session:
                           origin is not None and origin.position in source.routes.get(ship.unit_id, ())]
             if unit is None or origin is None or not candidates:
                 raise MovementError('Select a ship whose route passes through this system before loading cargo')
-            pending.append((len(candidates), unit_id, candidates))
-        for _, unit_id, candidates in sorted(pending):
-            carrier_id = next((ship_id for ship_id in candidates
-                               if remaining[ship_id] >= cargo_cost(self.choices[unit_id])), None)
-            if carrier_id is None:
-                raise MovementError('Not enough capacity across the selected ships for this cargo')
-            remaining[carrier_id] -= cargo_cost(self.choices[unit_id])
+            pending.append((unit_id, cargo_cost(unit), candidates))
+        assignments = _capacity_assignment(remaining, pending)
+        if assignments is None:
+            raise MovementError('Not enough capacity across the selected ships for this cargo')
+        return assignments
 
     def toggle(self, unit_id):
         unit = self.choices.get(unit_id)
@@ -501,6 +544,23 @@ class MovementController:
         self.exploration_queue = []
         self.exploration_outcomes = []
         self.turn_order = None
+        self._planning_neighbor_cache = None
+        self._planning_route_cache = None
+
+    @contextmanager
+    def planning_cache(self):
+        """Cache static route searches during one synchronous AI decision."""
+        previous_neighbors = self._planning_neighbor_cache
+        previous_routes = self._planning_route_cache
+        if previous_neighbors is None:
+            self._planning_neighbor_cache = {}
+        if previous_routes is None:
+            self._planning_route_cache = {}
+        try:
+            yield
+        finally:
+            self._planning_neighbor_cache = previous_neighbors
+            self._planning_route_cache = previous_routes
 
     @staticmethod
     def _independent_fighter(unit, player):
@@ -586,30 +646,19 @@ class MovementController:
     @staticmethod
     def _assign_cargo(session, ships, passengers):
         ship_ids = {ship.unit_id for ship in ships}
-        session._validate_cargo(ship_ids, {unit.unit_id for unit in passengers})
-        # Validation assigns constrained cargo first. Repeat that deterministic
-        # order while recording the chosen carrier for transported infantry.
-        remaining = {ship.unit_id: ship.capacity for ship in ships}
-        for source in session.sources.values():
-            for cargo in source.tile.units:
-                if cargo.location.region == Region.TRANSPORT and cargo.location.carrier_id in remaining:
-                    remaining[cargo.location.carrier_id] -= cargo_cost(cargo)
-        ordered = []
+        carrier_assignments = session._validate_cargo(
+            ship_ids, {unit.unit_id for unit in passengers})
+        ship_by_id = {ship.unit_id: ship for ship in ships}
+        assignments = []
         for unit in passengers:
             origin = session.passenger_origin(unit.unit_id)
-            candidates = [(source, ship) for source in session.sources.values()
-                          for ship in ships if ship in source.ships and
-                          origin.position in source.routes.get(ship.unit_id, ()) and
-                          ship.capacity > 0]
-            ordered.append((len(candidates), origin, unit, candidates))
-        assignments = []
-        for _, origin, unit, candidates in sorted(ordered, key=lambda item: item[0]):
-            chosen = next(((source, ship) for source, ship in candidates
-                           if remaining[ship.unit_id] >= cargo_cost(unit)), None)
-            if chosen is None:
-                raise MovementError('Not enough capacity on ships whose routes pass through the pickup system')
-            source, carrier = chosen
-            remaining[carrier.unit_id] -= cargo_cost(unit)
+            carrier_id = carrier_assignments[unit.unit_id]
+            source = next((source for source in session.sources.values()
+                           if carrier_id in source.routes and origin.position in
+                           source.routes.get(carrier_id, ())), None)
+            carrier = ship_by_id[carrier_id]
+            if source is None:
+                raise MovementError('Select a ship whose route passes through this system before loading cargo')
             location = (UnitLocation(Region.SPACE) if unit.kind == 'fighter' else
                         UnitLocation(Region.TRANSPORT, carrier_id=carrier.unit_id))
             if unit.kind == 'fighter':
@@ -807,10 +856,16 @@ class MovementController:
                     self.destroy_unit(tile, cargo, session, source_factions)
 
     def neighbors(self, tile, faction=None):
+        cache = self._planning_neighbor_cache
+        key = tile.position, faction
+        if cache is not None and key in cache:
+            return list(cache[key])
         neighbors = adjacent_tiles(self.board, tile, self.exploration, faction)
         for candidate in self._winnu_gate_neighbors(tile):
             if candidate not in neighbors:
                 neighbors.append(candidate)
+        if cache is not None:
+            cache[key] = tuple(neighbors)
         return neighbors
 
     def _winnu_gate_neighbors(self, tile, tactical_player=None):
@@ -861,6 +916,25 @@ class MovementController:
 
     def route(self, origin, target, unit, player, bonus=0, move_bonus=0,
               ignore_enemy=False, session=None):
+        cache = self._planning_route_cache
+        if cache is None:
+            return self._route_uncached(origin, target, unit, player, bonus,
+                                        move_bonus, ignore_enemy, session)
+        activation_values = tuple(sorted(getattr(
+            session, 'activation_move_values', {}).items()))
+        key = (origin.position, target.position, unit.unit_id, unit.kind,
+               unit.profile_id, unit.move_value, player.faction,
+               tuple(sorted(player.technologies)), bonus, move_bonus,
+               ignore_enemy, id(session), activation_values,
+               bool(getattr(session, 'ghost_wormhole_adjacency', False)))
+        if key not in cache:
+            cache[key] = self._route_uncached(
+                origin, target, unit, player, bonus, move_bonus,
+                ignore_enemy, session)
+        return cache[key]
+
+    def _route_uncached(self, origin, target, unit, player, bonus=0,
+                        move_bonus=0, ignore_enemy=False, session=None):
         nomad_hero_exit = (player.faction == 'nomad' and unit.kind == 'flagship' and
                            'nomad_command_token_exit' in player.hero_round_flags)
         move_value = max(unit.move_value,
@@ -877,11 +951,12 @@ class MovementController:
                           bool(set(origin.wormholes) & {'ALPHA', 'BETA'})))
         budget = (min(move_value, 1) if 'nebula' in origin.anomalies and
                   player.faction != 'empyrean' else move_value) + bonus + move_bonus + slipstream
-        queue = deque([(origin, (origin.position,))])
-        seen = {(origin.position, self.is_gravity_rift(origin))}
+        origin_rift = self.is_gravity_rift(origin)
+        queue = deque([(origin, (origin.position,), origin_rift)])
+        seen = {(origin.position, origin_rift)}
         while queue:
-            tile, path = queue.popleft()
-            rift_bonus = int(any(self.is_gravity_rift(self.board[position]) for position in path))
+            tile, path, path_has_rift = queue.popleft()
+            rift_bonus = int(path_has_rift)
             if len(path) - 1 >= budget + rift_bonus:
                 continue
             adjacent = self.neighbors(tile, player.faction)
@@ -904,7 +979,8 @@ class MovementController:
                                 any(mech.owner == 'nomad' and mech.kind == 'mech'
                                     for mech in candidate.units))
             for neighbor in adjacent:
-                state = (neighbor.position, rift_bonus or self.is_gravity_rift(neighbor))
+                next_path_has_rift = path_has_rift or self.is_gravity_rift(neighbor)
+                state = (neighbor.position, next_path_has_rift)
                 if state in seen:
                     continue
                 if ('supernova' in neighbor.anomalies and player.faction != 'muaat') or \
@@ -921,7 +997,7 @@ class MovementController:
                         ('nebula' in neighbor.anomalies and player.faction != 'empyrean'):
                     continue
                 seen.add(state)
-                queue.append((neighbor, next_path))
+                queue.append((neighbor, next_path, next_path_has_rift))
         return None
 
     def activate(self, player, position):

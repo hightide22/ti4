@@ -822,6 +822,25 @@ class GameAI:
             scores[7] += 2
         if drafting and card == 2:
             scores[2] += min(7, ready_resources * .5)
+        if getattr(self.window, 'conquest_mode', False):
+            center = next((tile for tile in board.values() if tile.number == 18), None)
+            center_owner = center.planet_owners.get('mr') if center else None
+            center_player = next((other for other in self.window.turn_order.players
+                                  if other.faction == center_owner), None)
+            center_points = center_player.conquest_victory_points if center_player else 0
+            if center_owner != player.faction:
+                scores[1] += 3
+                scores[6] += 9 + min(10, center_points * 2)
+                scores[7] += 3
+            else:
+                nearby_threat = bool(center and any(
+                    unit.owner != player.faction and unit.location.region == Region.SPACE and
+                    UNIT_TYPES[unit.kind]['ship']
+                    for tile in self.window.movement.neighbors(center, player.faction)
+                    for unit in tile.units))
+                if nearby_threat or player.conquest_victory_points >= 7:
+                    scores[1] += 4
+                    scores[6] += 8
         return scores[card]
 
     def choose_strategy_card(self, player):
@@ -982,10 +1001,14 @@ class GameAI:
                     raise MovementError('Flank Speed was unavailable for the planned route.')
                 self.window.action_cards.play(session.player, index)
             choices = session.choices
-            for unit_id in move.ships + move.passengers:
+            for unit_id in move.ships:
                 if unit_id not in choices:
                     raise MovementError(f'Planned unit {unit_id} cannot reach this system.')
                 session.toggle(unit_id)
+            for unit_id in move.passengers:
+                if unit_id not in choices:
+                    raise MovementError(f'Planned cargo {unit_id} cannot reach this system.')
+                session.toggle_cargo(unit_id)
         except (MovementError, ValueError):
             movement.cancel()
             raise
