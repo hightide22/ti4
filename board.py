@@ -350,38 +350,36 @@ def load_board(map_path: Path | str | Mapping = ROOT / "maps/three_player.json",
         if entry.get('faction') != 'ghost':
             continue
         gate = board[(entry['q'], entry['r'])]
-        candidates = [(gate.position[0] + dq, gate.position[1] + dr)
-                      for dq, dr in DIRECTIONS
-                      if (gate.position[0] + dq, gate.position[1] + dr) not in board]
-        if not candidates:
-            # Expand the map edge if the home position is fully surrounded.
-            candidates = [(gate.position[0] + 2 * dq, gate.position[1] + 2 * dr)
+        requested_position = entry.get('ghost_home_position')
+        if requested_position is not None:
+            home_pos = tuple(requested_position)
+            if home_pos in board:
+                raise ValueError('The requested Creuss home system position is occupied')
+        else:
+            candidates = [(gate.position[0] + dq, gate.position[1] + dr)
                           for dq, dr in DIRECTIONS
-                          if (gate.position[0] + 2 * dq, gate.position[1] + 2 * dr) not in board]
-        if not candidates:
-            raise ValueError('Could not place the Creuss home system outside the galaxy')
-        # Keep the Creuss home system connected to the map only through the
-        # Gate whenever possible. The fixed starter map can have several
-        # otherwise-empty positions around the Gate; choosing the most
-        # outward-looking one alone can accidentally make tile 51 an ordinary
-        # neighbor of a second, passable system.
-        def extra_passable_neighbors(position):
-            count = 0
-            for neighbor in board.neighbors(position):
-                if neighbor is gate:
-                    continue
-                if 'supernova' in neighbor.anomalies or 'gravity_rift' in neighbor.anomalies:
-                    continue
-                count += 1
-            return count
+                          if (gate.position[0] + dq, gate.position[1] + dr) not in board]
+            if not candidates:
+                # Expand the map edge if the home position is fully surrounded.
+                candidates = [(gate.position[0] + 2 * dq, gate.position[1] + 2 * dr)
+                              for dq, dr in DIRECTIONS
+                              if (gate.position[0] + 2 * dq, gate.position[1] + 2 * dr) not in board]
+            if not candidates:
+                raise ValueError('Could not place the Creuss home system outside the galaxy')
 
-        home_pos = min(
-            candidates,
-            key=lambda pos: (
-                extra_passable_neighbors(pos),
-                -(pos[0] * gate.position[0] + pos[1] * gate.position[1]),
-            ),
-        )
+            def extra_passable_neighbors(position):
+                return sum(neighbor is not gate and
+                           'supernova' not in neighbor.anomalies and
+                           'gravity_rift' not in neighbor.anomalies
+                           for neighbor in board.neighbors(position))
+
+            home_pos = min(
+                candidates,
+                key=lambda pos: (
+                    extra_passable_neighbors(pos),
+                    -(pos[0] * gate.position[0] + pos[1] * gate.position[1]),
+                ),
+            )
         board.add(TILES.create(51, home_pos, entry.get('ghost_home_label'),
                                entry.get('color', (112, 190, 215))))
         entry['ghost_home_position'] = home_pos

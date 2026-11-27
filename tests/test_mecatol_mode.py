@@ -1,7 +1,7 @@
 from random import Random
 from types import SimpleNamespace
 
-from board import load_board
+from board import adjacent_tiles, load_board
 from ai_planner import _distances
 from game_ai import GameAI
 from mecatol_mode import (EMPTY_SYSTEMS, HOME_FRONTIERS, HOME_SLOTS, MODE_ID,
@@ -43,11 +43,12 @@ def test_generated_galaxy_has_five_rings_six_homes_and_center():
     nexus = next(tile for tile in board.values() if tile.number == 82)
     assert gate.number == 17
     assert ghost_home.position != ghost_slot
-    assert hex_distance(ghost_home.position) == 6
-    assert board.neighbors(ghost_home.position) == [gate]
+    assert hex_distance(ghost_home.position) == 7
+    assert board.neighbors(ghost_home.position) == []
+    assert adjacent_tiles(board, ghost_home) == [gate]
     assert not gate.units
     assert len(ghost_home.units) == 10
-    assert hex_distance(nexus.position) == 6
+    assert hex_distance(nexus.position) == 5
     assert nexus.system_id == '82a'
     assert [planet.planet_id for planet in nexus.planets] == ['mallice']
     assert all(hex_distance((nexus.position[0] - home[0],
@@ -91,7 +92,8 @@ def test_planet_yields_are_balanced_by_rotational_lane():
                                  for planet in tile.planets))
         gate = next(tile for tile in board.values() if tile.number == 17)
         nexus = next(tile for tile in board.values() if tile.number == 82)
-        assert board.neighbors(ghost_home.position) == [gate]
+        assert board.neighbors(ghost_home.position) == []
+        assert adjacent_tiles(board, ghost_home) == [gate]
         assert nexus.position != ghost_home.position
         assert nexus.system_id == '82a' and any(p.planet_id == 'mallice'
                                                  for p in nexus.planets)
@@ -162,28 +164,40 @@ def test_third_ring_has_three_alpha_and_three_beta_wormhole_routes():
     assert sum(bool(board[position].planets) for position in hex_ring(3)) >= 12
 
 
-def test_anomalies_only_occupy_mid_corridors_and_stay_clear_of_homes():
+def test_every_anomaly_is_on_a_slice_boundary_and_away_from_home_systems():
     _, board = load_board(generate_mecatol_map(factions=FACTIONS, rng=Random(87)),
                           FACTIONS)
-    ring_three, ring_four = hex_ring(3), hex_ring(4)
-    safe_corridor_slots = {
-        ring_three[sector * 3 + 2] for sector in range(6)
-    } | {
-        ring_four[sector * 4 + 2] for sector in range(6)
-    }
+    ring_two, ring_four = hex_ring(2), hex_ring(4)
+    safe_corridor_slots = {ring_two[seam * 2 + 1] for seam in range(6)} | {
+        ring_four[seam * 4 + 2] for seam in range(6)}
     anomaly_tiles = [tile for tile in board.values() if tile.anomalies]
 
     assert len(anomaly_tiles) == 9
     assert all(tile.position in safe_corridor_slots for tile in anomaly_tiles)
+    assert all(len(player_slice_candidates(tile.position)) == 2
+               for tile in anomaly_tiles)
     assert all(min(hex_distance((tile.position[0] - home[0],
                                  tile.position[1] - home[1]))
                    for home in HOME_SLOTS) >= 3 for tile in anomaly_tiles)
-    assert sum(hex_distance(tile.position) == 4 for tile in anomaly_tiles) == 6
-    assert sum(hex_distance(tile.position) == 3 for tile in anomaly_tiles) == 3
-    assert all(tile.position in {ring_three[sector * 3 + 2] for sector in range(6)}
-               for tile in anomaly_tiles if hex_distance(tile.position) == 3)
-    assert all(len(player_slice_candidates(tile.position)) == 2
-               for tile in anomaly_tiles if hex_distance(tile.position) == 4)
+    assert sum(hex_distance(tile.position) == 2 for tile in anomaly_tiles) == 6
+    assert sum(hex_distance(tile.position) == 4 for tile in anomaly_tiles) == 3
+
+
+def test_generated_map_fills_five_rings_and_places_mallice_on_the_outer_edge():
+    config = generate_mecatol_map(factions=FACTIONS, rng=Random(71))
+    _, board = load_board(config, FACTIONS)
+    core = [tile for tile in board.values() if hex_distance(tile.position) <= 5]
+    nexus = next(tile for tile in board.values() if tile.number == 82)
+
+    assert len(core) == 91
+    assert len({tile.position for tile in core}) == 91
+    assert all(tile.planets or tile.anomalies or tile.wormholes or tile.number == 17
+               for tile in core)
+    assert hex_distance(nexus.position) == 5
+    assert any(planet.planet_id == 'mallice' for planet in nexus.planets)
+    assert all(hex_distance((nexus.position[0] - home[0],
+                             nexus.position[1] - home[1])) > 1
+               for home in HOME_SLOTS)
 
 
 def test_repeated_planet_systems_use_distinct_planet_ids():

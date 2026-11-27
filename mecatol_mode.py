@@ -91,36 +91,48 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
         entry = by_position[position]
         entry.update(id=1, faction=faction, player=f'Player {index}',
                      color=[100, 207, 224], unit_color='blu')
+        if faction == 'ghost':
+            radial = (position[0] // 5, position[1] // 5)
+            # Keep tile 51 detached from the ordinary hex grid; its Delta
+            # connection to the Gate is a wormhole, not a shared map edge.
+            entry['ghost_home_position'] = [position[0] + 2 * radial[0],
+                                            position[1] + 2 * radial[1]]
 
-    # Place anomalies on the seams between player slices, away from the home
-    # approaches. Six seams use the exact ring-four boundary positions; the
-    # three remaining anomaly tiles sit on alternating near-seam positions
-    # in ring three. All are at least three hexes from any home system.
+    # Place Mallice on a true outer-ring tile so it stays visible as part of
+    # the generated five-ring galaxy instead of floating as a sixth ring.
+    nexus_candidates = [position for position in hex_ring(5)
+                        if position not in HOME_SLOTS and
+                        all(hex_distance((position[0] - home[0],
+                                          position[1] - home[1])) > 1
+                            for home in HOME_SLOTS)]
+    nexus_position = rng.choice(nexus_candidates)
+
+    # Put every anomaly on an exact seam between two player slices. Use the
+    # inner seam cells first, which keeps most anomalies farther from homes.
     anomaly_slots_by_sector = [[] for _ in range(6)]
     home_and_fixed = {17, 18, 82, *WORMHOLE_SYSTEMS, *MECATOL_RIM_SYSTEMS,
                       *HOME_FRONTIER_SYSTEMS}
     anomaly_count = sum(bool(definition.anomalies) and not definition.is_home_system and
                         definition.number not in home_and_fixed
                         for definition in TILES.by_number.values())
-    ring_four_anomalies = min(6, anomaly_count)
-    ring_three_anomalies = anomaly_count - ring_four_anomalies
-    if ring_three_anomalies > 6:
-        raise ValueError('Not enough near-seam positions for all anomaly tiles.')
-    ring_three, ring_four = hex_ring(3), hex_ring(4)
-    for seam in range(ring_four_anomalies):
-        position = ring_four[seam * 4 + 2]
+    ring_two_anomalies = min(6, anomaly_count)
+    ring_four_anomalies = anomaly_count - ring_two_anomalies
+    if ring_four_anomalies > 6:
+        raise ValueError('Not enough between-slice positions for all anomaly tiles.')
+    ring_two, ring_four = hex_ring(2), hex_ring(4)
+    ring_two_seams = rng.sample(range(6), ring_two_anomalies)
+    for seam in ring_two_seams:
+        position = ring_two[seam * 2 + 1]
         anomaly_slots_by_sector[player_slice(position)].append(position)
-    near_seam_choices = rng.sample(range(6), ring_three_anomalies)
+    near_seam_choices = rng.sample(range(6), ring_four_anomalies)
     for seam in near_seam_choices:
-        # Radius three has no cells exactly on a slice boundary, so use the
-        # outermost cell immediately beside each seam (offset 2 of 3).
-        position = ring_three[seam * 3 + 2]
+        position = ring_four[seam * 4 + 2]
         anomaly_slots_by_sector[player_slice(position)].append(position)
     anomaly_positions = {position for group in anomaly_slots_by_sector for position in group}
 
     wormhole_positions = hex_ring(3)[::3]
     reserved = (set(HOME_SLOTS) | set(HOME_FRONTIERS) | set(hex_ring(1)) |
-                anomaly_positions)
+                anomaly_positions | {nexus_position})
     reserved |= set(wormhole_positions) | {(0, 0)}
     sector_positions = [[] for _ in range(6)]
     for radius in range(1, 6):
@@ -184,11 +196,14 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
     def lane_score(rim, frontiers, wormholes):
         values = []
         for index in range(6):
+            fixed_nexus = (output_value(82) if index == player_slice(nexus_position)
+                           else (0,) * len(METRIC_WEIGHTS))
             values.append(add_values(home_values[index],
                                      add_values(home_gate_values[index],
-                                                add_values(output_value(rim[index]),
-                                                           add_values(output_value(frontiers[index]),
-                                                                      output_value(wormholes[index]))))))
+                                                add_values(fixed_nexus,
+                                                           add_values(output_value(rim[index]),
+                                                                      add_values(output_value(frontiers[index]),
+                                                                                 output_value(wormholes[index])))))))
         target = tuple(sum(value[column] for value in values) / 6
                        for column in range(len(METRIC_WEIGHTS)))
         limits = ((0, 2), (1, 2), (2, 2), (4, 2), (5, 3), (6, 3), (7, 3))
@@ -253,14 +268,16 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
     for sector in range(6):
         base_values.append(add_values(home_values[sector],
                                       add_values(home_gate_values[sector],
-                                                 add_values(output_value(rim_systems[sector]),
-                                                            add_values(output_value(frontiers[sector]),
-                                                                       output_value(wormholes[sector]))))))
+                                                 add_values(
+                                                     output_value(82) if sector == player_slice(nexus_position)
+                                                     else (0,) * len(METRIC_WEIGHTS),
+                                                     add_values(output_value(rim_systems[sector]),
+                                                                add_values(output_value(frontiers[sector]),
+                                                                           output_value(wormholes[sector])))))))
 
-    # Choose which three seams get the extra near-center anomaly after the
-    # faction homes and fixed approach systems are known. An extra anomaly
-    # occupies a tile that could otherwise hold a planet, so put those slots
-    # on the strongest starting lanes to offset their built-in head start.
+    # Balance the ring-four anomalies after the faction homes and fixed
+    # approach systems are known. Each anomaly takes a slot that could hold a
+    # planet, so choose the seams that best offset any lane advantage.
     planet_average = tuple(sum(output_value(system)[column]
                                for system in planet_systems) / len(planet_systems)
                            for column in range(len(METRIC_WEIGHTS)))
@@ -269,16 +286,18 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
                             for column in range(len(METRIC_WEIGHTS)))
     common_capacity = [len(sector_positions[sector]) +
                        len(anomaly_slots_by_sector[sector]) for sector in range(6)]
-    anomaly_slot_counts = [len(anomaly_slots_by_sector[sector]) for sector in range(6)]
+    ring_two_slot_counts = [sum(player_slice(ring_two[seam * 2 + 1]) == sector
+                                for seam in ring_two_seams)
+                            for sector in range(6)]
 
     def projected_corridor_values(extra_seams):
         projected = []
+        extra_sectors = {player_slice(ring_four[seam * 4 + 2])
+                         for seam in extra_seams}
         for sector in range(6):
-            extra = int(sector in extra_seams)
-            planet_tiles = common_capacity[sector] - extra
-            anomaly_tiles = anomaly_slot_counts[sector] - int(
-                sector in {player_slice(ring_three[seam * 3 + 2])
-                           for seam in near_seam_choices}) + extra
+            extra = int(sector in extra_sectors)
+            planet_tiles = common_capacity[sector] - ring_two_slot_counts[sector] - extra
+            anomaly_tiles = ring_two_slot_counts[sector] + extra
             projected.append(tuple(base_values[sector][column] +
                                     planet_average[column] * planet_tiles +
                                     anomaly_average[column] * anomaly_tiles
@@ -296,21 +315,21 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
         return (*violations, variance)
 
     subset_scores = [(corridor_score(projected_corridor_values(seams)), seams)
-                     for seams in combinations(range(6), ring_three_anomalies)]
+                     for seams in combinations(range(6), ring_four_anomalies)]
     best_subset_score = min(score for score, _ in subset_scores)
     best_subsets = [seams for score, seams in subset_scores
                     if score == best_subset_score]
     near_seam_choices = rng.choice(best_subsets)
     anomaly_slots_by_sector = [[] for _ in range(6)]
-    for seam in range(ring_four_anomalies):
-        position = ring_four[seam * 4 + 2]
+    for seam in ring_two_seams:
+        position = ring_two[seam * 2 + 1]
         anomaly_slots_by_sector[player_slice(position)].append(position)
     for seam in near_seam_choices:
-        position = ring_three[seam * 3 + 2]
+        position = ring_four[seam * 4 + 2]
         anomaly_slots_by_sector[player_slice(position)].append(position)
     anomaly_positions = {position for group in anomaly_slots_by_sector for position in group}
     reserved = (set(HOME_SLOTS) | set(HOME_FRONTIERS) | set(hex_ring(1)) |
-                anomaly_positions | set(wormhole_positions) | {(0, 0)})
+                anomaly_positions | set(wormhole_positions) | {(0, 0), nexus_position})
     sector_positions = [[] for _ in range(6)]
     for radius in range(1, 6):
         for position in hex_ring(radius):
@@ -693,25 +712,6 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
         for position, system in zip(anomaly_slots, lane_anomalies[sector]):
             by_position[position]['id'] = system
 
-    # The Wormhole Nexus starts just outside the fifth ring. Keep it away from
-    # all candidate outer positions for the Creuss home system.
-    nexus_candidates = list(hex_ring(6))
-    # Keep the Nexus outside every player's opening move range. The tile is
-    # still part of the map and on its edge, but it must not touch a home
-    # system (including the Gate slot used by Creuss).
-    nexus_candidates = [position for position in nexus_candidates
-                        if all(hex_distance((position[0] - home[0],
-                                             position[1] - home[1])) > 1
-                               for home in HOME_SLOTS)]
-    for index, faction in enumerate(factions):
-        if faction != 'ghost':
-            continue
-        home = HOME_SLOTS[index]
-        ghost_home_positions = {(home[0] + dq, home[1] + dr) for dq, dr in DIRECTIONS
-                                if hex_distance((home[0] + dq, home[1] + dr)) == 6}
-        nexus_candidates = [position for position in nexus_candidates
-                            if position not in ghost_home_positions]
-    nexus_position = rng.choice(nexus_candidates)
     by_position[nexus_position] = {
         'q': nexus_position[0], 'r': nexus_position[1], 'id': 82,
     }
@@ -719,12 +719,12 @@ def generate_mecatol_map(*, factions=DEFAULT_FACTIONS, rng=None) -> dict:
     return {
         'name': 'Mecatol Conquest · Five Rings',
         'source': ('Generated six-player layout. Homes and the Mecatol approach are '
-                   'equidistant; anomalies sit between player slices.'),
+                   'equidistant; anomalies sit on slice boundaries, and Mallice is '
+                   'on the fifth-ring edge.'),
         'mode': MODE_ID,
         'setup': 'starting_fleets',
         'player_slots': [list(position) for position in HOME_SLOTS],
-        'tiles': [by_position[position] for position in positions] +
-                 [by_position[nexus_position]],
+        'tiles': [by_position[position] for position in positions],
     }
 
 
