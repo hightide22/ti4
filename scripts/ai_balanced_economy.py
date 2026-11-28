@@ -25,7 +25,7 @@ from board import Planet, load_board
 from scripts import ai_benchmark
 
 
-DEFAULT_FACTIONS = ("sol", "jolnar", "hacan")
+DEFAULT_FACTIONS = ("sol", "jolnar", "letnev")
 HOME_POSITIONS = ((-3, 3), (0, -3), (3, 0))
 CENTER_POSITION = (0, 0)
 
@@ -248,7 +248,7 @@ def main(argv=None) -> int:
     parser.add_argument("--rounds", type=int, default=20)
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--factions", nargs=3, default=DEFAULT_FACTIONS,
-                        help="Three faction aliases, default: sol jolnar hacan")
+                        help="Three faction aliases, default: sol jolnar letnev")
     parser.add_argument("--max-steps", type=int, default=20000)
     parser.add_argument("--max-seconds", type=float, default=900)
     parser.add_argument("--output", type=Path,

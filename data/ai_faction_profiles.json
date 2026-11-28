@@ -1,0 +1,37 @@
+{
+  "profiles": {
+    "jolnar": {
+      "command": 1.0,
+      "economy": 1.01,
+      "expansion": 1.0,
+      "fleet": 1.0,
+      "ground": 1.0,
+      "technology": 1.01,
+      "upgrades": 1.04
+    },
+    "letnev": {
+      "command": 1.01,
+      "economy": 1.01,
+      "expansion": 1.0,
+      "fleet": 1.02,
+      "ground": 0.99,
+      "technology": 1.0,
+      "upgrades": 1.01
+    },
+    "sol": {
+      "command": 1.01,
+      "economy": 1.0,
+      "expansion": 1.03,
+      "fleet": 1.0,
+      "ground": 1.02,
+      "technology": 0.99,
+      "upgrades": 1.0
+    }
+  },
+  "training": {
+    "final_policy": "small faction style tie-breaks",
+    "method": "bounded candidate search with held-out validation",
+    "note": "Scaled profiles rejected after full 40-round control comparison"
+  },
+  "version": 1
+}
