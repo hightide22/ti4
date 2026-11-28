@@ -1332,23 +1332,26 @@ class GameAI:
                              key=lambda pool: (player.command_pools[pool], pool == 'fleet'))
         ctl.resolve_retreat(destination.position, token_pool)
 
-    def _confirm_bot_movement_with_infantry_supply(self, ctl, session):
+    def _confirm_bot_movement_with_unit_supply(self, ctl, session):
         """Keep a bot's movement legal when its planned cargo exceeds anchors.
 
         The planner normally accounts for the infantry-anchor limit, but the
         selected manifest can change during activation reactions and pickup
         routing. The movement controller remains authoritative; if it rejects
-        the plan for this specific rule, trim selected infantry passengers and
-        retry before exposing an error or leaving the bot stuck in the action.
+        the plan for an infantry or fighter anchor limit, trim selected units
+        of that type and retry before exposing an error or stalling the action.
         """
-        left_behind = 0
+        left_behind = {'infantry': 0, 'fighter': 0}
         carriers_skipped = 0
         while True:
             try:
                 result = ctl.confirm()
                 break
             except MovementError as error:
-                if 'plastic infantry anchor' not in str(error):
+                message = str(error)
+                unit_kind = next((kind for kind in ('infantry', 'fighter')
+                                  if f'plastic {kind} anchor' in message), None)
+                if unit_kind is None:
                     raise
 
                 passengers = [
@@ -1356,16 +1359,16 @@ class GameAI:
                     for source in (*session.sources.values(),
                                    *session.pickup_sources.values())
                     for unit in source.passengers
-                    if unit.kind == 'infantry' and
+                    if unit.kind == unit_kind and
                     (unit.unit_id in session.selected or
                      unit.unit_id in session.cargo_selected)
                 ]
                 if passengers:
-                    infantry = min(passengers, key=lambda unit: (
+                    passenger = min(passengers, key=lambda unit: (
                         unit.location.region != Region.PLANET, unit.unit_id))
-                    session.selected.discard(infantry.unit_id)
-                    session.cargo_selected.discard(infantry.unit_id)
-                    left_behind += 1
+                    session.selected.discard(passenger.unit_id)
+                    session.cargo_selected.discard(passenger.unit_id)
+                    left_behind[unit_kind] += 1
                     continue
 
                 selected_carriers = [
@@ -1373,7 +1376,7 @@ class GameAI:
                     for source in session.sources.values()
                     for ship in session.ships(source)
                     if any(unit.owner == session.player.faction and
-                           unit.kind == 'infantry' and
+                           unit.kind == unit_kind and
                            unit.location.region == Region.TRANSPORT and
                            unit.location.carrier_id == ship.unit_id
                            for unit in source.tile.units)
@@ -1386,14 +1389,15 @@ class GameAI:
                     continue
                 raise
 
-        if left_behind or carriers_skipped:
+        if any(left_behind.values()) or carriers_skipped:
             detail = []
-            if left_behind:
-                detail.append(f'{left_behind} infantry left behind')
+            for kind, count in left_behind.items():
+                if count:
+                    detail.append(f'{count} {kind} left behind')
             if carriers_skipped:
                 detail.append(f'{carriers_skipped} loaded carrier(s) kept in place')
             self.report(session.player,
-                        'Adjusted movement to respect plastic infantry supply: ' +
+                        'Adjusted movement to respect plastic supply: ' +
                         ', '.join(detail) + '.', .3)
         return result
 
@@ -1557,7 +1561,7 @@ class GameAI:
                 else:
                     self.report(s.player, s.titans_awaken_log or
                                 f'Awakened {len(placed)} sleeper token(s) into PDS.', .6)
-            self._confirm_bot_movement_with_infantry_supply(ctl, s)
+            self._confirm_bot_movement_with_unit_supply(ctl, s)
             ships = sum(s.choices[unit_id].kind not in ('infantry', 'mech', 'fighter')
                         for unit_id in s.selected)
             if ships:

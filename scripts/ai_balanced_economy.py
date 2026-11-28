@@ -211,8 +211,8 @@ def run_balanced_match(seed=1, rounds=20, factions=DEFAULT_FACTIONS,
             max_steps=max_steps, max_seconds=max_seconds, mode="standard")
     report["map"] = "threefold_symmetric_radius_3"
     report["score_definition"] = "sum of resources and influence on controlled planets"
-    report["infantry_anchor_adjustments"] = sum(
-        "Adjusted movement to respect plastic infantry supply:" in
+    report["unit_anchor_adjustments"] = sum(
+        "Adjusted movement to respect plastic supply:" in
         event.get("message", "") for event in report.get("events", []))
     report["home_economy"] = {
         faction: {key: values[key] for key in ("planets", "resources", "influence")}
@@ -225,9 +225,9 @@ def print_report(report: dict) -> None:
     print(f"{report['status'].upper()}: {report['players']} players, seed {report['seed']}, "
           f"{len(report.get('rounds', []))}/{report['requested_rounds']} rounds, "
           f"{report.get('steps', 0)} decisions, {report['wall_seconds']:.2f}s")
-    if report.get("infantry_anchor_adjustments"):
-        print(f"AI infantry cargo plans trimmed for supply: "
-              f"{report['infantry_anchor_adjustments']}")
+    if report.get("unit_anchor_adjustments"):
+        print(f"AI cargo plans trimmed for plastic-unit supply: "
+              f"{report['unit_anchor_adjustments']}")
     print("Final controlled-planet economy (resources + influence):")
     for faction, state in sorted(report.get("final", {}).items()):
         print(f"  {faction}: {state['resources']} resources + "
