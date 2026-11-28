@@ -22,9 +22,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from board import Planet, load_board
-from movement import MovementError
 from scripts import ai_benchmark
-from units import Region
 
 
 DEFAULT_FACTIONS = ("sol", "jolnar", "hacan")
@@ -184,8 +182,6 @@ def balanced_board(factions=DEFAULT_FACTIONS):
 class BalancedHeadlessGame(ai_benchmark.HeadlessGame):
     """Reuse the actual controllers while substituting only the experiment map."""
 
-    last_infantry_anchor_adjustments = 0
-
     def __init__(self, count=3, factions=None, seed=1, mode="standard"):
         if count != 3 or mode != "standard":
             raise ValueError("This experiment supports three players on the standard mode")
@@ -198,80 +194,6 @@ class BalancedHeadlessGame(ai_benchmark.HeadlessGame):
             super().__init__(count=count, factions=chosen_factions,
                              seed=seed, mode="standard")
         self.balanced_home_economy = config["balanced_home_economy"]
-        self.infantry_anchor_adjustments = 0
-        self._install_anchor_aware_confirmation()
-
-    def _install_anchor_aware_confirmation(self):
-        """Trim only illegal infantry cargo from AI plans at the supply limit.
-
-        The ordinary AI can plan a legal expansion before accounting for the
-        final plastic infantry anchors needed by its chosen cargo. In this
-        experiment, keep the rules check intact and drop the fewest selected
-        infantry needed to make that movement legal, so one bad plan does not
-        discard the remaining 40-round match.
-        """
-        controller = self.movement
-        original_confirm = controller.confirm
-
-        def confirm_with_anchor_limit():
-            session = controller.session
-            removed = []
-            while True:
-                try:
-                    result = original_confirm()
-                    break
-                except MovementError as error:
-                    if "plastic infantry anchor" not in str(error) or session is None:
-                        raise
-
-                    passengers = [unit for source in
-                                  (*session.sources.values(), *session.pickup_sources.values())
-                                  for unit in source.passengers
-                                  if unit.kind == "infantry" and
-                                  (unit.unit_id in session.selected or
-                                   unit.unit_id in session.cargo_selected)]
-                    if passengers:
-                        unit = sorted(passengers, key=lambda item: (
-                            item.location.region != Region.PLANET,
-                            item.unit_id))[0]
-                        session.selected.discard(unit.unit_id)
-                        session.cargo_selected.discard(unit.unit_id)
-                        removed.append(unit.unit_id)
-                        continue
-
-                    selected_carriers = [
-                        (source, ship)
-                        for source in session.sources.values()
-                        for ship in session.ships(source)
-                        if any(unit.owner == session.player.faction and
-                               unit.kind == "infantry" and
-                               unit.location.region == Region.TRANSPORT and
-                               unit.location.carrier_id == ship.unit_id
-                               for unit in source.tile.units)
-                    ]
-                    if selected_carriers:
-                        _, ship = sorted(selected_carriers,
-                                         key=lambda pair: pair[1].unit_id)[0]
-                        session.selected.discard(ship.unit_id)
-                        session.cargo_selected.discard(ship.unit_id)
-                        removed.append(f"carrier:{ship.unit_id}")
-                        continue
-                    raise
-
-            if removed:
-                self.infantry_anchor_adjustments += 1
-                type(self).last_infantry_anchor_adjustments = \
-                    self.infantry_anchor_adjustments
-                self.trace.append(dict(
-                    step=self.steps,
-                    round=self.turn_order.round_number,
-                    faction=session.player.faction,
-                    message=(f"Trimmed {len(removed)} infantry cargo selection(s) "
-                             "to respect plastic infantry anchors."),
-                ))
-            return result
-
-        controller.confirm = confirm_with_anchor_limit
 
     def metrics(self):
         result = super().metrics()
@@ -283,15 +205,15 @@ class BalancedHeadlessGame(ai_benchmark.HeadlessGame):
 def run_balanced_match(seed=1, rounds=20, factions=DEFAULT_FACTIONS,
                        max_steps=20000, max_seconds=900):
     # Reuse benchmark orchestration without editing the original benchmark.
-    BalancedHeadlessGame.last_infantry_anchor_adjustments = 0
     with patch.object(ai_benchmark, "HeadlessGame", BalancedHeadlessGame):
         report = ai_benchmark.run_match(
             count=3, rounds=rounds, seed=seed, factions=tuple(factions),
             max_steps=max_steps, max_seconds=max_seconds, mode="standard")
     report["map"] = "threefold_symmetric_radius_3"
     report["score_definition"] = "sum of resources and influence on controlled planets"
-    report["infantry_anchor_adjustments"] = \
-        BalancedHeadlessGame.last_infantry_anchor_adjustments
+    report["infantry_anchor_adjustments"] = sum(
+        "Adjusted movement to respect plastic infantry supply:" in
+        event.get("message", "") for event in report.get("events", []))
     report["home_economy"] = {
         faction: {key: values[key] for key in ("planets", "resources", "influence")}
         for faction, values in report.get("initial", {}).items()

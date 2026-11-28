@@ -1332,6 +1332,71 @@ class GameAI:
                              key=lambda pool: (player.command_pools[pool], pool == 'fleet'))
         ctl.resolve_retreat(destination.position, token_pool)
 
+    def _confirm_bot_movement_with_infantry_supply(self, ctl, session):
+        """Keep a bot's movement legal when its planned cargo exceeds anchors.
+
+        The planner normally accounts for the infantry-anchor limit, but the
+        selected manifest can change during activation reactions and pickup
+        routing. The movement controller remains authoritative; if it rejects
+        the plan for this specific rule, trim selected infantry passengers and
+        retry before exposing an error or leaving the bot stuck in the action.
+        """
+        left_behind = 0
+        carriers_skipped = 0
+        while True:
+            try:
+                result = ctl.confirm()
+                break
+            except MovementError as error:
+                if 'plastic infantry anchor' not in str(error):
+                    raise
+
+                passengers = [
+                    unit
+                    for source in (*session.sources.values(),
+                                   *session.pickup_sources.values())
+                    for unit in source.passengers
+                    if unit.kind == 'infantry' and
+                    (unit.unit_id in session.selected or
+                     unit.unit_id in session.cargo_selected)
+                ]
+                if passengers:
+                    infantry = min(passengers, key=lambda unit: (
+                        unit.location.region != Region.PLANET, unit.unit_id))
+                    session.selected.discard(infantry.unit_id)
+                    session.cargo_selected.discard(infantry.unit_id)
+                    left_behind += 1
+                    continue
+
+                selected_carriers = [
+                    ship
+                    for source in session.sources.values()
+                    for ship in session.ships(source)
+                    if any(unit.owner == session.player.faction and
+                           unit.kind == 'infantry' and
+                           unit.location.region == Region.TRANSPORT and
+                           unit.location.carrier_id == ship.unit_id
+                           for unit in source.tile.units)
+                ]
+                if selected_carriers:
+                    carrier = min(selected_carriers, key=lambda ship: ship.unit_id)
+                    session.selected.discard(carrier.unit_id)
+                    session.cargo_selected.discard(carrier.unit_id)
+                    carriers_skipped += 1
+                    continue
+                raise
+
+        if left_behind or carriers_skipped:
+            detail = []
+            if left_behind:
+                detail.append(f'{left_behind} infantry left behind')
+            if carriers_skipped:
+                detail.append(f'{carriers_skipped} loaded carrier(s) kept in place')
+            self.report(session.player,
+                        'Adjusted movement to respect plastic infantry supply: ' +
+                        ', '.join(detail) + '.', .3)
+        return result
+
     def resolve_movement(self):
         w = self.window
         ctl, s = w.movement, w.movement.session
@@ -1492,9 +1557,9 @@ class GameAI:
                 else:
                     self.report(s.player, s.titans_awaken_log or
                                 f'Awakened {len(placed)} sleeper token(s) into PDS.', .6)
+            self._confirm_bot_movement_with_infantry_supply(ctl, s)
             ships = sum(s.choices[unit_id].kind not in ('infantry', 'mech', 'fighter')
                         for unit_id in s.selected)
-            ctl.confirm()
             if ships:
                 self.report(s.player, f'Moved {ships} ships into {s.target.name}.', .9)
         elif s.stage == 'space_cannon_action':

@@ -13,6 +13,7 @@ from player import create_players
 from movement import MovementController, Session, Snapshot
 from units import Region, UNIT_TYPES, Unit, UnitLocation
 from technology import technology_catalog
+from unit_supply import can_transfer_infantry, infantry_area_counts
 
 
 @dataclass
@@ -28,6 +29,63 @@ class Card:
 
 
 class GameAITests(unittest.TestCase):
+    def test_bot_trims_infantry_cargo_when_movement_would_exceed_anchor_supply(self):
+        config, board = load_board(
+            Path(__file__).resolve().parents[1] / 'maps/three_player.json')
+        players = create_players(board, config)
+        sol = next(player for player in players if player.faction == 'sol')
+        home = next(tile for tile in board.values()
+                    if any(unit.owner == sol.faction and unit.kind == 'carrier'
+                           for unit in tile.units))
+        target = board[(-3, 2)]
+        home_planet = home.planets[0]
+
+        # Fill eleven separate areas in addition to the home planet. Moving
+        # one of Jord's four infantry would otherwise need a thirteenth anchor.
+        anchors = 0
+        for tile in board.values():
+            if tile is home or tile is target or tile.player is not None or not tile.planets:
+                continue
+            planet = tile.planets[0]
+            tile.planet_owners[planet.planet_id] = sol.faction
+            tile.units.append(Unit(
+                f'ai-anchor-limit-{anchors}', 'infantry', sol.faction,
+                sol.color_code, UnitLocation(Region.PLANET, planet.planet_id)))
+            anchors += 1
+            if anchors == 11:
+                break
+        self.assertEqual(anchors, 11)
+        self.assertEqual(len(infantry_area_counts(sol, board)), 12)
+
+        carrier = next(unit for unit in home.units
+                       if unit.owner == sol.faction and unit.kind == 'carrier')
+        infantry = next(unit for unit in home.units
+                        if unit.owner == sol.faction and unit.kind == 'infantry')
+        movement = MovementController(board, players)
+        session = movement.activate(sol, target.position)
+        session.toggle(carrier.unit_id)
+        session.toggle(infantry.unit_id)
+        self.assertFalse(can_transfer_infantry(sol, board, [
+            (home, carrier, target, UnitLocation(Region.SPACE)),
+            (home, infantry, target,
+             UnitLocation(Region.TRANSPORT, carrier_id=carrier.unit_id)),
+        ]))
+
+        action_cards = SimpleNamespace(participants=lambda _session: [])
+        ai = GameAI(SimpleNamespace(movement=movement, board=board,
+                                    action_cards=action_cards), {sol.faction})
+        ai.play_combat_card = Mock(return_value=False)
+        ai.report = Mock()
+
+        ai.resolve_movement()
+
+        self.assertIn(carrier, target.units)
+        self.assertIn(infantry, home.units)
+        self.assertEqual(infantry.location.planet_id, home_planet.planet_id)
+        self.assertEqual(len(infantry_area_counts(sol, board)), 12)
+        self.assertTrue(any('plastic infantry supply' in call.args[1]
+                            for call in ai.report.call_args_list))
+
     def test_bot_uses_sardakk_agent_to_reinforce_its_tactical_action(self):
         config, board = load_board(
             Path(__file__).resolve().parents[1] / 'maps/four_player.json',
