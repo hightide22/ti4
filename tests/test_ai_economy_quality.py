@@ -12,7 +12,7 @@ from player import create_players
 from technology import research_technology, technology_catalog
 from turn_order import TurnOrder
 from units import Region, Unit, UnitLocation
-from unit_supply import infantry_area_counts
+from unit_supply import FIGHTER_SUPPLY, fighter_area_counts, infantry_area_counts
 
 
 class EconomicPlanningTests(unittest.TestCase):
@@ -98,7 +98,6 @@ class EconomicPlanningTests(unittest.TestCase):
             other.units.append(self.unit(
                 player, 'infantry', index + 200, planet.planet_id))
         self.assertEqual(len(infantry_area_counts(player, ai.window.board)), 12)
-
         player.trade_goods = 12
         session = self.production(ai, player, tile)
         plan = build_plan(ai.window.movement, session, 4)
@@ -106,6 +105,25 @@ class EconomicPlanningTests(unittest.TestCase):
         self.assertEqual(plan.get('infantry', 0), 0)
         ai.resolve_production()
         self.assertEqual(len(infantry_area_counts(player, ai.window.board)), 12)
+
+    def test_production_skips_fighters_if_no_system_anchor_is_available(self):
+        ai, player, tile = self.game()
+        tile.units[:] = [unit for unit in tile.units if not (
+            unit.owner == player.faction and unit.kind == 'fighter')]
+        open_systems = [other for other in ai.window.board.values()
+                        if other is not tile and not any(
+                            unit.owner == player.faction and unit.kind == 'fighter'
+                            for unit in other.units)]
+        for index, other in enumerate(open_systems[:FIGHTER_SUPPLY]):
+            other.units.append(self.unit(player, 'fighter', index + 300))
+        self.assertEqual(len(fighter_area_counts(player, ai.window.board)), FIGHTER_SUPPLY)
+        player.trade_goods = 12
+        session = self.production(ai, player, tile)
+        plan = build_plan(ai.window.movement, session, 4)
+
+        self.assertEqual(plan.get('fighter', 0), 0)
+        ai.resolve_production()
+        self.assertEqual(len(fighter_area_counts(player, ai.window.board)), FIGHTER_SUPPLY)
 
     def test_integrated_economy_obeys_planet_ceiling_without_sarween_discount(self):
         ai, player, tile = self.game()

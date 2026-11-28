@@ -24,11 +24,27 @@ if str(ROOT) not in sys.path:
 import ai_personality
 from scripts.ai_balanced_economy import DEFAULT_FACTIONS, run_balanced_match
 
+FACTION_TUNABLES = {
+    'sol': ('expansion', 'ground', 'command'),
+    'jolnar': ('technology', 'upgrades', 'economy'),
+    'letnev': ('fleet', 'command', 'economy'),
+}
 
-def mutate(profile, rng):
+
+def archetypes_valid(profiles):
+    """Keep the learned styles aligned with each faction's intended identity."""
+    return (
+        profiles['sol']['ground'] > profiles['jolnar']['ground']
+        and profiles['jolnar']['technology'] > profiles['sol']['technology']
+        and profiles['letnev']['fleet'] > profiles['sol']['fleet']
+    )
+
+
+def mutate(profile, faction, rng):
     result = dict(profile)
-    for trait in rng.sample(ai_personality.TRAITS, 2):
-        step = rng.choice((-.04, -.02, .02, .04))
+    traits = FACTION_TUNABLES.get(faction, ai_personality.TRAITS)
+    for trait in rng.sample(traits, 2):
+        step = rng.choice((-.08, -.04, .04, .08))
         result[trait] = round(max(.9, min(1.1, result[trait] + step)), 4)
     return result
 
@@ -79,6 +95,8 @@ def train(*, rounds=4, seed=71, seed_count=2, candidates=2,
     profiles = ai_personality.load_profiles(profile_path)
     profiles = {faction: profiles[faction] for faction in DEFAULT_FACTIONS}
     starting_profiles = {faction: dict(profile) for faction, profile in profiles.items()}
+    if not archetypes_valid(starting_profiles):
+        raise ValueError('Starting profiles violate faction archetype ordering')
     seeds = [seed + offset for offset in range(seed_count)]
     report = {'rounds_per_match': rounds, 'seeds': seeds, 'factions': {},
               'scoring': 'mean controlled-planet resources plus influence'}
@@ -93,9 +111,18 @@ def train(*, rounds=4, seed=71, seed_count=2, candidates=2,
         rng = random.Random(seed * 101 + faction_index)
         candidate_results = []
         for candidate_index in range(candidates):
-            candidate = mutate(base, rng)
+            candidate = mutate(base, faction, rng)
             trial_profiles = dict(profiles)
             trial_profiles[faction] = candidate
+            if not archetypes_valid(trial_profiles):
+                candidate_results.append({
+                    'profile': candidate,
+                    'mean_score': None,
+                    'seed_scores': [],
+                    'rejected_reason': 'would violate faction archetype ordering',
+                })
+                progress('  Skipping candidate that violates faction archetype ordering')
+                continue
             progress(f"  Candidate {candidate_index + 1}/{candidates}: "
                      f"{', '.join(f'{key}={candidate[key]:.2f}' for key in ai_personality.TRAITS)}")
             score, scores = evaluate(trial_profiles, faction, seeds, rounds,
@@ -121,19 +148,29 @@ def train(*, rounds=4, seed=71, seed_count=2, candidates=2,
                  f"mean change {improvement:+.2f}")
 
     holdout_seeds = [seed + 10000 + offset for offset in range(validation_seeds)]
-    progress(f"Validating complete profile set for {validation_rounds} rounds")
-    baseline_validation = evaluate_all(
-        starting_profiles, holdout_seeds, validation_rounds, progress=progress)
-    candidate_validation = evaluate_all(
-        profiles, holdout_seeds, validation_rounds, progress=progress)
-    accepted = candidate_validation['total_mean'] >= baseline_validation['total_mean']
-    if not accepted:
-        profiles = starting_profiles
-    report['validation'] = {
-        'rounds': validation_rounds, 'seeds': holdout_seeds,
-        'baseline': baseline_validation, 'candidate': candidate_validation,
-        'accepted_candidate_set': accepted,
-    }
+    baseline_validation = candidate_validation = None
+    accepted = False
+    if profiles == starting_profiles:
+        report['validation'] = {
+            'rounds': validation_rounds, 'seeds': holdout_seeds,
+            'accepted_candidate_set': False,
+            'skipped': 'No candidate changed its focal faction profile after training matches',
+        }
+        progress('Skipping long holdout: no candidate improved its training score')
+    else:
+        progress(f"Validating complete profile set for {validation_rounds} rounds")
+        baseline_validation = evaluate_all(
+            starting_profiles, holdout_seeds, validation_rounds, progress=progress)
+        candidate_validation = evaluate_all(
+            profiles, holdout_seeds, validation_rounds, progress=progress)
+        accepted = candidate_validation['total_mean'] >= baseline_validation['total_mean']
+        if not accepted:
+            profiles = starting_profiles
+        report['validation'] = {
+            'rounds': validation_rounds, 'seeds': holdout_seeds,
+            'baseline': baseline_validation, 'candidate': candidate_validation,
+            'accepted_candidate_set': accepted,
+        }
     report['elapsed_seconds'] = round(perf_counter() - started, 3)
     report['training_method'] = 'paired bounded random search on symmetric maps'
     ai_personality.save_profiles(
@@ -152,9 +189,10 @@ def train(*, rounds=4, seed=71, seed_count=2, candidates=2,
     for faction, result in report['factions'].items():
         progress(f"  {faction}: {result['baseline_mean']:.2f} -> "
                  f"{result['best_mean']:.2f} ({result['improvement']:+.2f})")
-    progress(f"  held-out total: {baseline_validation['total_mean']:.2f} -> "
-             f"{candidate_validation['total_mean']:.2f}; "
-             f"{'kept' if accepted else 'reverted'} candidate profiles")
+    if baseline_validation:
+        progress(f"  held-out total: {baseline_validation['total_mean']:.2f} -> "
+                 f"{candidate_validation['total_mean']:.2f}; "
+                 f"{'kept' if accepted else 'reverted'} candidate profiles")
     return report
 
 

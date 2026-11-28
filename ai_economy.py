@@ -12,8 +12,8 @@ from math import ceil
 from movement import capital_ship
 from technology import (COLOR_CODES, available_technologies, is_unit_upgrade,
                         production_allowed, technology_catalog, unit_stats)
-from units import Region, UNIT_TYPES, unit_profile, unit_profiles
-from unit_supply import can_place_infantry
+from units import Region, UNIT_TYPES, UnitLocation, unit_profile, unit_profiles
+from unit_supply import can_place_fighter, can_place_infantry
 from ai_personality import profile_for
 
 
@@ -297,6 +297,8 @@ def build_plan(controller, session, round_number):
                               for u in cargo)
     dock_slots = 3 * local['spacedock']
     fleet_limit = controller.fleet_supply(player)
+    fighter_anchor_available = can_place_fighter(
+        player, controller.board, tile, UnitLocation(Region.SPACE))
     letani = sum(unit.kind == 'infantry' and unit.location.region == Region.PLANET and
                  bool(unit_profile(unit).get('productionValue')) for unit in local_units)
     available = [kind for kind in BUILD_KINDS if production_allowed(player, kind)
@@ -325,6 +327,8 @@ def build_plan(controller, session, round_number):
         total = dict(zip(BUILD_KINDS, counts))
         raw_cost = ceil(sum(costs[k] * n for k, n in total.items()))
         if max(0, raw_cost - discount) > budget:
+            return False
+        if total['fighter'] and not fighter_anchor_available:
             return False
         if any(total[k] > max(0, limit - empire[k]) + reclaimable[k]
                for k, limit in MODEL_LIMITS.items()):
