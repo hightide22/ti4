@@ -200,6 +200,22 @@ def test_generated_map_fills_five_rings_and_places_mallice_on_the_outer_edge():
                for home in HOME_SLOTS)
 
 
+def test_sol_and_creuss_use_distinct_component_and_map_colors():
+    factions = ('sol', 'jolnar', 'hacan', 'letnev', 'arborec', 'ghost')
+    config, board = load_board(
+        generate_mecatol_map(factions=factions, rng=Random(74)), factions)
+    players = {player.faction: player for player in create_players(board, config)}
+    sol_home = next(tile for tile in board.values()
+                    if any(planet.faction_homeworld == 'sol' for planet in tile.planets))
+    ghost_home = next(tile for tile in board.values()
+                      if any(planet.faction_homeworld == 'ghost'
+                             for planet in tile.planets))
+
+    assert players['sol'].color_code == 'blu'
+    assert players['ghost'].color_code == 'eth'
+    assert sol_home.color != ghost_home.color
+
+
 def test_repeated_planet_systems_use_distinct_planet_ids():
     _, board = load_board(generate_mecatol_map(factions=FACTIONS, rng=Random(91)),
                           FACTIONS)

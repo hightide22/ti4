@@ -316,7 +316,7 @@ def load_board(map_path: Path | str | Mapping = ROOT / "maps/three_player.json",
         colors = {
             'sol': (106, 183, 255), 'jolnar': (185, 148, 248),
             'letnev': (219, 111, 132), 'hacan': (244, 183, 87),
-            'arborec': (106, 190, 131), 'ghost': (112, 190, 215),
+            'arborec': (106, 190, 131), 'ghost': (63, 202, 177),
             'l1z1x': (178, 116, 132), 'muaat': (231, 121, 75),
             'saar': (208, 188, 91), 'mentak': (240, 196, 78),
             'naalu': (104, 219, 147), 'nekro': (170, 91, 100),
@@ -337,7 +337,11 @@ def load_board(map_path: Path | str | Mapping = ROOT / "maps/three_player.json",
             entry['faction'] = alias
             entry['player'] = f"Player {slots.index(entry) + 1} · {faction['factionName']}"
             entry['color'] = colors.get(alias, (100, 207, 224))
-            entry['unit_color'] = faction_unit_color(faction)
+            # Sol and the Ghosts both prefer the same blue component set in
+            # the faction data. Give the Ghosts the available teal set so
+            # their ships and command tokens stay distinct on the board.
+            entry['unit_color'] = ('eth' if alias == 'ghost'
+                                   else faction_unit_color(faction))
             if alias == 'ghost':
                 # Tile 17 is the Creuss Gate; their planet-bearing home system
                 # (tile 51) is placed beside it at the edge of the galaxy.

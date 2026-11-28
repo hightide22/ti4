@@ -418,7 +418,8 @@ class BoardWindow(arcade.Window):
             faction = max(factions, key=lambda f: 6 * counts[f] / total - edge_counts[f])
             edge_counts[faction] += 1
         edge_factions = [faction for faction in factions for _ in range(edge_counts[faction])]
-        colors = {'blu': (92, 166, 255), 'ylw': (255, 214, 86), 'ppl': (194, 132, 255),
+        colors = {'blu': (92, 166, 255), 'eth': (63, 202, 177),
+                  'ylw': (255, 214, 86), 'ppl': (194, 132, 255),
                   'red': (247, 101, 101), 'grn': (104, 219, 147), 'org': (255, 151, 72),
                   'blk': (174, 188, 204), 'wht': (224, 235, 245), 'brn': (181, 128, 87),
                   'gry': (166, 180, 194)}
