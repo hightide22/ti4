@@ -12,6 +12,7 @@ from pathlib import Path
 
 TRAITS = ('command', 'economy', 'expansion', 'fleet', 'ground', 'technology', 'upgrades')
 PROFILE_PATH = Path(__file__).resolve().parent / 'data' / 'ai_faction_profiles.json'
+STYLE_BIAS_SCALE = 1.0
 
 # Mild starting biases based on each faction's strengths. Later self-play can
 # nudge these within a narrow range instead of replacing the planner wholesale.
@@ -64,6 +65,11 @@ def active_profiles():
 
 def profile_for(faction):
     return dict(_ACTIVE_PROFILES.get(faction, _NEUTRAL))
+
+
+def style_bias(faction, trait, magnitude=1.0):
+    """Return the score adjustment for one faction tendency."""
+    return (profile_for(faction)[trait] - 1.0) * STYLE_BIAS_SCALE * magnitude
 
 
 def save_profiles(profiles, path=PROFILE_PATH, *, training=None):

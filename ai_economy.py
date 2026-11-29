@@ -14,7 +14,7 @@ from technology import (COLOR_CODES, available_technologies, is_unit_upgrade,
                         production_allowed, technology_catalog, unit_stats)
 from units import Region, UNIT_TYPES, UnitLocation, unit_profile, unit_profiles
 from unit_supply import can_place_fighter, can_place_infantry
-from ai_personality import profile_for
+from ai_personality import style_bias
 
 
 BUILD_KINDS = ('carrier', 'infantry', 'mech', 'fighter', 'destroyer', 'cruiser',
@@ -321,7 +321,6 @@ def build_plan(controller, session, round_number):
                          10 * (unit_profile(u).get('combatDieCount') or 1) +
                          .45 * (1 + bool(unit_profile(u).get('sustainDamage')))
                          for u in local_units if UNIT_TYPES[u.kind]['ship'])
-    traits = profile_for(player.faction)
 
     def valid(counts):
         total = dict(zip(BUILD_KINDS, counts))
@@ -386,10 +385,10 @@ def build_plan(controller, session, round_number):
         afb = sum((local[k] + added[k]) * max(0, 11 - (profiles[k].get('afbHitsOn') or 11)) /
                   10 * (profiles[k].get('afbDieCount') or 1) for k in BUILD_KINDS)
         protection += 3 * min(hostile_fighters, afb)
-        style_tiebreak = .05 * (
-            (traits['ground'] - 1) * min(troops, 6) +
-            (traits['expansion'] - 1) * lift +
-            (traits['fleet'] - 1) * min(attack, 6))
+        style_tiebreak = (
+            style_bias(player.faction, 'ground', min(troops, 6)) +
+            style_bias(player.faction, 'expansion', lift) +
+            style_bias(player.faction, 'fleet', min(attack, 6)))
         raw_cost = ceil(sum(costs[k] * n for k, n in added.items()))
         cost = max(0, raw_cost - discount) if any(counts) else 0
         # Keeping resources matters when a threat is already covered; this

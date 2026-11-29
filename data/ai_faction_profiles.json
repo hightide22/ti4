@@ -1,5 +1,14 @@
 {
   "profiles": {
+    "sol": {
+      "command": 1.01,
+      "economy": 1.0,
+      "expansion": 1.03,
+      "fleet": 1.0,
+      "ground": 1.02,
+      "technology": 0.99,
+      "upgrades": 1.0
+    },
     "jolnar": {
       "command": 1.0,
       "economy": 0.97,
@@ -10,41 +19,45 @@
       "upgrades": 1.08
     },
     "letnev": {
-      "command": 0.93,
+      "command": 0.89,
       "economy": 1.01,
       "expansion": 1.0,
-      "fleet": 1.02,
+      "fleet": 1.06,
       "ground": 0.99,
       "technology": 1.0,
       "upgrades": 1.01
-    },
-    "sol": {
-      "command": 1.01,
-      "economy": 1.0,
-      "expansion": 1.03,
-      "fleet": 1.0,
-      "ground": 1.02,
-      "technology": 0.99,
-      "upgrades": 1.0
     }
   },
   "training": {
     "archetype_constraints": true,
-    "candidate_set_accepted": true,
-    "candidates_per_faction": 1,
-    "method": "paired bounded random search on symmetric maps",
-    "rounds_per_match": 20,
+    "candidate_set_accepted": false,
+    "candidates_per_faction": 2,
+    "fitness_tiebreak": "mean per-round economy score after equal final score",
+    "method": "paired bounded random search with faction archetype constraints and score-based styles",
+    "mutation_steps": [
+      -0.12,
+      -0.08,
+      -0.04,
+      0.04,
+      0.08,
+      0.12
+    ],
+    "personality_bias_scale": 1.0,
+    "profile_bounds": [
+      0.85,
+      1.15
+    ],
+    "rounds_per_match": 12,
     "seeds": [
-      581
+      1781,
+      1782
     ],
     "validation_rounds": 40,
-    "validation_scores": {
-      "baseline_total": 171,
-      "candidate_total": 173
-    },
     "validation_seeds": [
-      10581
-    ]
+      11781,
+      11782
+    ],
+    "validation_policy": "nonnegative total and no tuned-faction regression"
   },
   "version": 1
 }

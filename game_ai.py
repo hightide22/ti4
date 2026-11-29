@@ -18,7 +18,7 @@ from ai_economy import MODEL_LIMITS, build_plan, command_targets, technology_val
 from ai_actions import (loss_value, plan_bombardment, play_useful_card,
                         refit_plan, resolve_card_choice, war_effort_plan)
 from ai_strategy import construction_choice, diplomacy_value, warfare_value
-from ai_personality import profile_for
+from ai_personality import style_bias
 from action_cards import canonical_action_card
 from player import command_tokens_in_reinforcements
 from technology import (available_technologies, can_use_specialty_planet,
@@ -852,13 +852,12 @@ class GameAI:
         synergy = {7: 2 if 5 in already else 0,
                    5: 2 if 7 in already else 0,
                    6: 2 if 1 in already else 0}
-        traits = profile_for(player.faction)
         card_trait = {1: 'command', 2: 'economy', 3: 'economy',
                       4: 'economy', 5: 'economy', 6: 'fleet',
                       7: 'technology', 8: 'expansion'}
         return max(turn.available_strategy_cards, key=lambda card: (
             self.strategy_value(player, card) + synergy.get(card, 0),
-            traits[card_trait[card]], -card))
+            style_bias(player.faction, card_trait[card]), -card))
 
     def _tile_threat(self, tile, faction):
         return sum(SHIP_VALUE.get(unit.kind, 0) for unit in tile.units
@@ -1230,7 +1229,6 @@ class GameAI:
             values = technology_values(
                 player, self.window.board, self.window.turn_order.round_number,
                 exploration=getattr(self.window, 'exploration', None))
-        traits = profile_for(player.faction)
         best = None
         for tech in available_technologies(player):
             if tech['alias'] in player.technologies:
@@ -1266,9 +1264,9 @@ class GameAI:
                              1.5 * payment[1] -
                              (3 if prereqs_missing and can_riftmeld else 0))
                     if 'UNITUPGRADE' in tech.get('types', ()):
-                        score += .05 * (traits['upgrades'] - 1)
+                        score += style_bias(player.faction, 'upgrades')
                     else:
-                        score += .05 * (traits['technology'] - 1)
+                        score += style_bias(player.faction, 'technology')
                     candidate = (score, alias, tuple(c.planet.planet_id for c in selected),
                                  payment[0], payment[1])
                     if best is None or candidate > best:

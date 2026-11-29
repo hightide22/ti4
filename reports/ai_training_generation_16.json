@@ -1,0 +1,309 @@
+{
+  "rounds_per_match": 12,
+  "seeds": [
+    1781,
+    1782
+  ],
+  "factions": {
+    "sol": {
+      "baseline_mean": 43.5,
+      "baseline_seed_scores": [
+        45,
+        42
+      ],
+      "baseline_trajectory_mean": 40.375,
+      "baseline_trajectory_seed_scores": [
+        40.833333333333336,
+        39.916666666666664
+      ],
+      "best_mean": 50.5,
+      "best_seed_scores": [
+        61,
+        40
+      ],
+      "best_trajectory_mean": 41.75,
+      "best_trajectory_seed_scores": [
+        41.583333333333336,
+        41.916666666666664
+      ],
+      "improvement": 7.0,
+      "trajectory_improvement": 1.375,
+      "accepted": true,
+      "selected_by_trajectory_tiebreak": false,
+      "profile": {
+        "command": 1.05,
+        "economy": 1.0,
+        "expansion": 0.91,
+        "fleet": 1.0,
+        "ground": 1.02,
+        "technology": 0.99,
+        "upgrades": 1.0
+      },
+      "candidates": [
+        {
+          "profile": {
+            "command": 1.01,
+            "economy": 1.0,
+            "expansion": 1.07,
+            "fleet": 1.0,
+            "ground": 1.1,
+            "technology": 0.99,
+            "upgrades": 1.0
+          },
+          "mean_score": 45.5,
+          "mean_trajectory_score": 41.792,
+          "seed_scores": [
+            49,
+            42
+          ],
+          "trajectory_seed_scores": [
+            43.666666666666664,
+            39.916666666666664
+          ]
+        },
+        {
+          "profile": {
+            "command": 1.05,
+            "economy": 1.0,
+            "expansion": 0.91,
+            "fleet": 1.0,
+            "ground": 1.02,
+            "technology": 0.99,
+            "upgrades": 1.0
+          },
+          "mean_score": 50.5,
+          "mean_trajectory_score": 41.75,
+          "seed_scores": [
+            61,
+            40
+          ],
+          "trajectory_seed_scores": [
+            41.583333333333336,
+            41.916666666666664
+          ]
+        }
+      ]
+    },
+    "jolnar": {
+      "baseline_mean": 57.0,
+      "baseline_seed_scores": [
+        57,
+        57
+      ],
+      "baseline_trajectory_mean": 40.375,
+      "baseline_trajectory_seed_scores": [
+        43.333333333333336,
+        37.416666666666664
+      ],
+      "best_mean": 57.0,
+      "best_seed_scores": [
+        57,
+        57
+      ],
+      "best_trajectory_mean": 40.375,
+      "best_trajectory_seed_scores": [
+        43.333333333333336,
+        37.416666666666664
+      ],
+      "improvement": 0.0,
+      "trajectory_improvement": 0.0,
+      "accepted": false,
+      "selected_by_trajectory_tiebreak": false,
+      "profile": {
+        "command": 1.0,
+        "economy": 0.97,
+        "expansion": 1.0,
+        "fleet": 1.0,
+        "ground": 1.0,
+        "technology": 1.01,
+        "upgrades": 1.08
+      },
+      "candidates": [
+        {
+          "profile": {
+            "command": 1.0,
+            "economy": 1.05,
+            "expansion": 1.0,
+            "fleet": 1.0,
+            "ground": 1.0,
+            "technology": 1.13,
+            "upgrades": 1.08
+          },
+          "mean_score": 57.0,
+          "mean_trajectory_score": 40.375,
+          "seed_scores": [
+            57,
+            57
+          ],
+          "trajectory_seed_scores": [
+            43.333333333333336,
+            37.416666666666664
+          ]
+        },
+        {
+          "profile": {
+            "command": 1.0,
+            "economy": 1.01,
+            "expansion": 1.0,
+            "fleet": 1.0,
+            "ground": 1.0,
+            "technology": 1.05,
+            "upgrades": 1.08
+          },
+          "mean_score": 57.0,
+          "mean_trajectory_score": 40.375,
+          "seed_scores": [
+            57,
+            57
+          ],
+          "trajectory_seed_scores": [
+            43.333333333333336,
+            37.416666666666664
+          ]
+        }
+      ]
+    },
+    "letnev": {
+      "baseline_mean": 34.5,
+      "baseline_seed_scores": [
+        36,
+        33
+      ],
+      "baseline_trajectory_mean": 28.792,
+      "baseline_trajectory_seed_scores": [
+        29.75,
+        27.833333333333332
+      ],
+      "best_mean": 34.5,
+      "best_seed_scores": [
+        36,
+        33
+      ],
+      "best_trajectory_mean": 28.792,
+      "best_trajectory_seed_scores": [
+        29.75,
+        27.833333333333332
+      ],
+      "improvement": 0.0,
+      "trajectory_improvement": 0.0,
+      "accepted": false,
+      "selected_by_trajectory_tiebreak": false,
+      "profile": {
+        "command": 0.89,
+        "economy": 1.01,
+        "expansion": 1.0,
+        "fleet": 1.06,
+        "ground": 0.99,
+        "technology": 1.0,
+        "upgrades": 1.01
+      },
+      "candidates": [
+        {
+          "profile": {
+            "command": 0.89,
+            "economy": 0.89,
+            "expansion": 1.0,
+            "fleet": 1.15,
+            "ground": 0.99,
+            "technology": 1.0,
+            "upgrades": 1.01
+          },
+          "mean_score": 34.5,
+          "mean_trajectory_score": 28.792,
+          "seed_scores": [
+            36,
+            33
+          ],
+          "trajectory_seed_scores": [
+            29.75,
+            27.833333333333332
+          ]
+        },
+        {
+          "profile": {
+            "command": 0.97,
+            "economy": 0.89,
+            "expansion": 1.0,
+            "fleet": 1.06,
+            "ground": 0.99,
+            "technology": 1.0,
+            "upgrades": 1.01
+          },
+          "mean_score": 34.5,
+          "mean_trajectory_score": 28.792,
+          "seed_scores": [
+            36,
+            33
+          ],
+          "trajectory_seed_scores": [
+            29.75,
+            27.833333333333332
+          ]
+        }
+      ]
+    }
+  },
+  "scoring": "mean final controlled-planet resources plus influence; mean per-round score breaks exact ties",
+  "validation": {
+    "rounds": 40,
+    "seeds": [
+      11781,
+      11782
+    ],
+    "baseline": {
+      "faction_means": {
+        "sol": 62.0,
+        "jolnar": 51.5,
+        "letnev": 55.0
+      },
+      "total_mean": 168.5,
+      "seed_scores": {
+        "sol": [
+          62,
+          62
+        ],
+        "jolnar": [
+          53,
+          50
+        ],
+        "letnev": [
+          47,
+          63
+        ]
+      }
+    },
+    "candidate": {
+      "faction_means": {
+        "sol": 47.0,
+        "jolnar": 58.0,
+        "letnev": 65.5
+      },
+      "total_mean": 170.5,
+      "seed_scores": {
+        "sol": [
+          32,
+          62
+        ],
+        "jolnar": [
+          66,
+          50
+        ],
+        "letnev": [
+          68,
+          63
+        ]
+      }
+    },
+    "accepted_candidate_set": false,
+    "changed_factions": [
+      "sol"
+    ],
+    "rejection_reasons": [
+      "sol held-out score fell 62.000 -> 47.000"
+    ],
+    "acceptance_policy": "nonnegative total and no tuned-faction regression"
+  },
+  "elapsed_seconds": 3336.053,
+  "training_method": "paired bounded random search with faction archetype constraints and score-based styles",
+  "personality_bias_scale": 1.0
+}

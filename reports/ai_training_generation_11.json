@@ -1,0 +1,235 @@
+{
+  "rounds_per_match": 12,
+  "seeds": [
+    1281,
+    1282
+  ],
+  "factions": {
+    "sol": {
+      "baseline_mean": 39.5,
+      "baseline_seed_scores": [
+        44,
+        35
+      ],
+      "best_mean": 39.5,
+      "best_seed_scores": [
+        44,
+        35
+      ],
+      "improvement": 0.0,
+      "accepted": false,
+      "profile": {
+        "command": 1.01,
+        "economy": 1.0,
+        "expansion": 1.03,
+        "fleet": 1.0,
+        "ground": 1.02,
+        "technology": 0.99,
+        "upgrades": 1.0
+      },
+      "candidates": [
+        {
+          "profile": {
+            "command": 1.09,
+            "economy": 1.0,
+            "expansion": 1.15,
+            "fleet": 1.0,
+            "ground": 1.02,
+            "technology": 0.99,
+            "upgrades": 1.0
+          },
+          "mean_score": 39.5,
+          "seed_scores": [
+            44,
+            35
+          ]
+        },
+        {
+          "profile": {
+            "command": 0.93,
+            "economy": 1.0,
+            "expansion": 0.99,
+            "fleet": 1.0,
+            "ground": 1.02,
+            "technology": 0.99,
+            "upgrades": 1.0
+          },
+          "mean_score": 37.0,
+          "seed_scores": [
+            44,
+            30
+          ]
+        }
+      ]
+    },
+    "jolnar": {
+      "baseline_mean": 61.5,
+      "baseline_seed_scores": [
+        59,
+        64
+      ],
+      "best_mean": 61.5,
+      "best_seed_scores": [
+        59,
+        64
+      ],
+      "improvement": 0.0,
+      "accepted": false,
+      "profile": {
+        "command": 1.0,
+        "economy": 0.97,
+        "expansion": 1.0,
+        "fleet": 1.0,
+        "ground": 1.0,
+        "technology": 1.01,
+        "upgrades": 1.08
+      },
+      "candidates": [
+        {
+          "profile": {
+            "command": 1.0,
+            "economy": 0.97,
+            "expansion": 1.0,
+            "fleet": 1.0,
+            "ground": 1.0,
+            "technology": 1.05,
+            "upgrades": 1.0
+          },
+          "mean_score": 61.5,
+          "seed_scores": [
+            59,
+            64
+          ]
+        },
+        {
+          "profile": {
+            "command": 1.0,
+            "economy": 0.93,
+            "expansion": 1.0,
+            "fleet": 1.0,
+            "ground": 1.0,
+            "technology": 1.01,
+            "upgrades": 1.12
+          },
+          "mean_score": 61.5,
+          "seed_scores": [
+            59,
+            64
+          ]
+        }
+      ]
+    },
+    "letnev": {
+      "baseline_mean": 38.0,
+      "baseline_seed_scores": [
+        33,
+        43
+      ],
+      "best_mean": 41.0,
+      "best_seed_scores": [
+        33,
+        49
+      ],
+      "improvement": 3.0,
+      "accepted": true,
+      "profile": {
+        "command": 0.97,
+        "economy": 1.09,
+        "expansion": 1.0,
+        "fleet": 1.02,
+        "ground": 0.99,
+        "technology": 1.0,
+        "upgrades": 1.01
+      },
+      "candidates": [
+        {
+          "profile": {
+            "command": 0.97,
+            "economy": 1.09,
+            "expansion": 1.0,
+            "fleet": 1.02,
+            "ground": 0.99,
+            "technology": 1.0,
+            "upgrades": 1.01
+          },
+          "mean_score": 41.0,
+          "seed_scores": [
+            33,
+            49
+          ]
+        },
+        {
+          "profile": {
+            "command": 0.85,
+            "economy": 1.01,
+            "expansion": 1.0,
+            "fleet": 1.14,
+            "ground": 0.99,
+            "technology": 1.0,
+            "upgrades": 1.01
+          },
+          "mean_score": 38.0,
+          "seed_scores": [
+            33,
+            43
+          ]
+        }
+      ]
+    }
+  },
+  "scoring": "mean controlled-planet resources plus influence",
+  "validation": {
+    "rounds": 40,
+    "seeds": [
+      11281,
+      11282
+    ],
+    "baseline": {
+      "faction_means": {
+        "sol": 45.5,
+        "jolnar": 45.0,
+        "letnev": 80.5
+      },
+      "total_mean": 171.0,
+      "seed_scores": {
+        "sol": [
+          47,
+          44
+        ],
+        "jolnar": [
+          45,
+          45
+        ],
+        "letnev": [
+          79,
+          82
+        ]
+      }
+    },
+    "candidate": {
+      "faction_means": {
+        "sol": 48.0,
+        "jolnar": 45.5,
+        "letnev": 75.5
+      },
+      "total_mean": 169.0,
+      "seed_scores": {
+        "sol": [
+          47,
+          49
+        ],
+        "jolnar": [
+          45,
+          46
+        ],
+        "letnev": [
+          79,
+          72
+        ]
+      }
+    },
+    "accepted_candidate_set": false
+  },
+  "elapsed_seconds": 3237.537,
+  "training_method": "paired bounded random search on symmetric maps with faction archetype constraints"
+}

@@ -13,7 +13,7 @@ from typing import NamedTuple
 
 from ai_combat import win_probability
 from ai_economy import production_frontier
-from ai_personality import profile_for
+from ai_personality import style_bias
 from action_cards import canonical_action_card
 from movement import _capacity_assignment, capital_ship, cargo_cost
 from units import Region, UNIT_TYPES, Unit, UnitLocation, mobile_ship, unit_profile
@@ -644,8 +644,7 @@ def _evaluate_activation(ai, player, target, chosen, ground_goal, friendly, enem
     selected = _landing_selection(ai, target, player, ground,
                                   threat_cache.setdefault('landings', {}))
     capture_value = sum(worth * chance for _, _, worth, chance, _ in selected)
-    traits = profile_for(player.faction)
-    capture_value += .05 * (traits['expansion'] - 1) * len(selected)
+    capture_value += style_bias(player.faction, 'expansion', len(selected))
     ground_odds = min((chance for _, _, _, chance, contested in selected if contested), default=None)
     complete = len(selected) == sum(target.planet_owners.get(planet.planet_id) != player.faction
                                     for planet in target.planets)
@@ -659,7 +658,7 @@ def _evaluate_activation(ai, player, target, chosen, ground_goal, friendly, enem
         pressure = 1.7 if any(unit.owner == ai.human_faction()
                              for unit in enemies) else 1.2
         raid_value = min(10, enemy_value * pressure) + 4 * len(owned)
-        raid_value += .05 * (traits['fleet'] - 1)
+        raid_value += style_bias(player.faction, 'fleet')
     if not capture_value and not raid_value:
         return None, False
     center_bonus = 0
