@@ -4,7 +4,7 @@ param(
 )
 
 if (-not $PSBoundParameters.ContainsKey("Hours")) {
-    $Hours = if ((Get-Date).Hour -ge 20) { 7 } else { 5 }
+    $Hours = if ((Get-Date).Hour -ge 20) { 10 } else { 5 }
 }
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
