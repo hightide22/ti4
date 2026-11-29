@@ -69,7 +69,9 @@ def profile_for(faction):
 
 def style_bias(faction, trait, magnitude=1.0):
     """Return the score adjustment for one faction tendency."""
-    return (profile_for(faction)[trait] - 1.0) * STYLE_BIAS_SCALE * magnitude
+    static_bias = (profile_for(faction)[trait] - 1.0) * STYLE_BIAS_SCALE * magnitude
+    from neural_ai import neural_adjustment
+    return static_bias + neural_adjustment(faction, trait, magnitude)
 
 
 def save_profiles(profiles, path=PROFILE_PATH, *, training=None):

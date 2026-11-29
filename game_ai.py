@@ -19,6 +19,7 @@ from ai_actions import (loss_value, plan_bombardment, play_useful_card,
                         refit_plan, resolve_card_choice, war_effort_plan)
 from ai_strategy import construction_choice, diplomacy_value, warfare_value
 from ai_personality import style_bias
+import neural_ai
 from action_cards import canonical_action_card
 from player import command_tokens_in_reinforcements
 from technology import (available_technologies, can_use_specialty_planet,
@@ -101,6 +102,7 @@ class GameAI:
         self.thinking = False
         self.last_error = None
         self.hero_secondary_queue: deque[tuple[str, int]] = deque()
+        self.neural_factions: set[str] = set()
 
     def is_bot(self, player):
         return bool(player and player.faction in self.bot_factions)
@@ -177,6 +179,22 @@ class GameAI:
                             for tile in self.window.board.values()))
 
     def step(self):
+        if not self.neural_factions:
+            return self._step()
+        w = self.window
+        actor = w.turn_order.active_player
+        if w.movement.session:
+            actor = w.movement.session.player
+        elif w.strategy.session:
+            actor = w.strategy.session.player
+        token = neural_ai.activate_context(
+            w, actor if actor and actor.faction in self.neural_factions else None)
+        try:
+            return self._step()
+        finally:
+            neural_ai.reset_context(token)
+
+    def _step(self):
         w = self.window
         turn = w.turn_order
         exploration = getattr(w, 'exploration', None)

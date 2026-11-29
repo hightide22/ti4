@@ -4,6 +4,7 @@ from __future__ import annotations
 import arcade
 
 from board import RESOURCES
+import neural_ai
 
 
 FACTIONS = (
@@ -55,6 +56,7 @@ class MainMenu:
         self.factions = ['sol', 'jolnar', 'hacan', 'letnev', 'arborec', 'ghost']
         self._player_count = 3
         self.vs_ai = False
+        self.neural_ai_enabled = False
         self.human_slot = 0
         self.hits = []
         self.textures = {}
@@ -72,7 +74,18 @@ class MainMenu:
         self._player_count = count
         if count == 6:
             self.vs_ai = True
+        if count != 3:
+            self.neural_ai_enabled = False
         self._ensure_active_factions_are_unique()
+
+    @property
+    def neural_policy_supported(self):
+        return (self.player_count == 3 and
+                set(self.active_factions) == set(neural_ai.TRAINABLE_FACTIONS))
+
+    @property
+    def can_toggle_neural_ai(self):
+        return self.neural_policy_supported and neural_ai.policy_ready()
 
     def _ensure_active_factions_are_unique(self):
         aliases = [alias for alias, _, _ in FACTIONS]
@@ -105,6 +118,8 @@ class MainMenu:
             choice = aliases[(index + direction * step) % len(aliases)]
             if self._valid_choice(selected_elsewhere, choice):
                 self.factions[slot] = choice
+                if not self.neural_policy_supported:
+                    self.neural_ai_enabled = False
                 return
 
     def hit_test(self, x, y):
@@ -228,6 +243,29 @@ class MainMenu:
             window.text('menu_ai_label', 'PLAY AGAINST AI · CLICK YOUR FACTION ABOVE',
                         box_left + 34, ai_bottom + 6, 11, INK if self.vs_ai else MUTED)
             self._hit(('toggle_ai',), box_left, ai_bottom, width - 64, 24)
+            if self.player_count == 3:
+                neural_bottom = ai_bottom - 30
+                neural_available = self.can_toggle_neural_ai
+                arcade.draw_lrbt_rectangle_filled(
+                    box_left, box_left + 22, neural_bottom, neural_bottom + 22,
+                    (31, 78, 83) if self.neural_ai_enabled else CARD)
+                arcade.draw_lrbt_rectangle_outline(
+                    box_left, box_left + 22, neural_bottom, neural_bottom + 22,
+                    ACCENT if neural_available else (72, 83, 97), 2 if self.neural_ai_enabled else 1)
+                if self.neural_ai_enabled:
+                    window.text('menu_neural_check', '✓', box_left + 4,
+                                neural_bottom + 3, 14, ACCENT)
+                if neural_available:
+                    label = 'EXPERIMENTAL NEURAL POLICY · BOT TURNS ONLY'
+                    color = INK if self.neural_ai_enabled else MUTED
+                    self._hit(('toggle_neural_ai',), box_left, neural_bottom,
+                              width - 64, 24)
+                elif not neural_ai.policy_ready():
+                    label, color = 'NEURAL POLICY · TRAINING CHECKPOINT REQUIRED', MUTED
+                else:
+                    label, color = 'NEURAL POLICY SUPPORTS SOL / JOL-NAR / LETNEV', MUTED
+                window.text('menu_neural_ai_label', label, box_left + 34,
+                            neural_bottom + 6, 9, color)
 
         start_bottom = bottom + 24
         start_width, start_height = 224, 42
