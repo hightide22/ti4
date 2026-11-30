@@ -43,10 +43,12 @@ controls only bot turns. Leave it unchecked to use the regular AI.
 
 `scripts\run_ai_neural_training.ps1` starts the trainer without a visible
 console, saves stdout and errors under `reports/neural_training/logs/`, and
-runs the Python process below normal priority. Without `-Hours`, it uses ten
-hours for a night run and five hours for a daytime run. Failed generations are
+runs the Python process below normal priority. Without `-Hours`, it runs for
+five hours, then finishes only the active match and discards an incomplete
+generation. Failed generations are
 saved as separate reports and skipped; three consecutive failures stop the run.
-The registered task starts daily at 22:00 and 12:00 Moscow time, allows up to
-ten hours to finish the current generation, starts missed runs when the machine becomes
+The registered task starts daily every six hours at 00:40, 06:40, 12:40, and
+18:40 Moscow time. It allows up to five hours and fifteen minutes for the last
+match to finish, starts missed runs when the machine becomes
 available, and ignores overlapping runs. The user must be logged in for the
 interactive task to start.

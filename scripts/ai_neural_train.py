@@ -8,7 +8,7 @@ comparison that improves total score without regressing any faction.
 
 Examples:
     .venv/Scripts/python scripts/ai_neural_train.py --generations 1
-    .venv/Scripts/python scripts/ai_neural_train.py --hours 10
+    .venv/Scripts/python scripts/ai_neural_train.py --hours 5
 """
 from __future__ import annotations
 
@@ -35,6 +35,15 @@ ROUNDS = 20
 MECATOL_POINT_VALUE = 10
 PLANET_COUNT_VALUE = 2
 MAX_MATCH_SECONDS = 900
+
+
+class TrainingWindowExpired(Exception):
+    """The allotted session ended before the current generation was complete."""
+
+
+def check_deadline(deadline):
+    if deadline is not None and perf_counter() >= deadline:
+        raise TrainingWindowExpired("The five-hour training window has ended")
 
 
 def training_score(metrics):
@@ -75,7 +84,9 @@ def rotated_factions(seed):
     return DEFAULT_FACTIONS[offset:] + DEFAULT_FACTIONS[:offset]
 
 
-def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *, progress=print):
+def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *,
+                deadline=None, progress=print):
+    check_deadline(deadline)
     neural_ai.install_policy(policy)
     game_class = type(
         f"NeuralTrainingGame_{focal_faction}", (NeuralTrainingGame,),
@@ -84,6 +95,7 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *, progress=print):
         report = ai_benchmark.run_match(
             count=3, rounds=rounds, seed=seed, factions=rotated_factions(seed),
             max_steps=20000, max_seconds=MAX_MATCH_SECONDS, mode="standard")
+    check_deadline(deadline)
     if report.get("status") not in ("passed", "won"):
         details = report.get("traceback")
         message = (f"Neural training match failed ({focal_faction}, seed {seed}): "
@@ -99,12 +111,13 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *, progress=print):
     return outcome
 
 
-def evaluate(policy, seeds, rounds=ROUNDS, *, progress=print):
+def evaluate(policy, seeds, rounds=ROUNDS, *, deadline=None, progress=print):
     faction_scores = {faction: [] for faction in DEFAULT_FACTIONS}
     episodes = []
     for seed in seeds:
         for faction in DEFAULT_FACTIONS:
-            outcome = run_episode(policy, faction, seed, rounds, progress=progress)
+            outcome = run_episode(policy, faction, seed, rounds,
+                                  deadline=deadline, progress=progress)
             faction_scores[faction].append(outcome["training_score"])
             episodes.append({"seed": seed, "faction": faction,
                              "mecatol_status_points": outcome["mecatol_status_points"],
@@ -133,7 +146,7 @@ def compare(candidate, baseline, changed_factions=DEFAULT_FACTIONS):
 
 def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
                      validation_seed_count=1, candidates=2, report_dir=None,
-                     run_id="manual", progress=print):
+                     run_id="manual", deadline=None, progress=print):
     if rounds != ROUNDS:
         raise ValueError("The neural experiment is configured for exactly 20 rounds")
     if seed_count < 1 or validation_seed_count < 1 or candidates < 1:
@@ -144,7 +157,8 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
     training_seeds = [seed + index for index in range(seed_count)]
     validation_seeds = [seed + 50000 + index for index in range(validation_seed_count)]
     progress(f"Generation {generation}: baseline, 20 rounds · seeds {training_seeds}")
-    baseline_training = evaluate(baseline_policy, training_seeds, rounds, progress=progress)
+    baseline_training = evaluate(baseline_policy, training_seeds, rounds,
+                                  deadline=deadline, progress=progress)
     best_policy = baseline_policy
     best_training = baseline_training
     candidate_reports = []
@@ -156,7 +170,8 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
                             best_policy.mutate(mutation_seed))
         progress(f"  Candidate {index + 1}/{candidates}: evaluating on training seeds")
         candidate_training = evaluate(
-            candidate_policy, training_seeds, rounds, progress=progress)
+            candidate_policy, training_seeds, rounds,
+            deadline=deadline, progress=progress)
         candidate_reports.append({"training": candidate_training,
                                   "policy": candidate_policy.to_dict()})
         if candidate_training["mean_score"] > best_training["mean_score"]:
@@ -168,9 +183,12 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
     if best_policy is not baseline_policy:
         progress(f"  Validating candidate on held-out seeds {validation_seeds}")
         baseline_validation = evaluate(
-            baseline_policy, validation_seeds, rounds, progress=progress)
+            baseline_policy, validation_seeds, rounds,
+            deadline=deadline, progress=progress)
         candidate_validation = evaluate(
-            best_policy, validation_seeds, rounds, progress=progress)
+            best_policy, validation_seeds, rounds,
+            deadline=deadline, progress=progress)
+        check_deadline(deadline)
         accepted, rejection_reasons = compare(candidate_validation, baseline_validation)
         validation = {"seeds": validation_seeds,
                       "baseline": baseline_validation,
@@ -207,6 +225,7 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
         },
         "elapsed_seconds": round(perf_counter() - started, 3),
     }
+    check_deadline(deadline)
     if report_dir:
         report_dir = Path(report_dir)
         report_dir.mkdir(parents=True, exist_ok=True)
@@ -218,8 +237,8 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--hours", type=float, default=10.0,
-                        help="Maximum continuous training time; complete the current generation")
+    parser.add_argument("--hours", type=float, default=5.0,
+                        help="Training window; finish the active match, then discard an incomplete generation")
     parser.add_argument("--generations", type=int,
                         help="Optional generation limit for a short experiment")
     parser.add_argument("--rounds", type=int, default=ROUNDS)
@@ -259,7 +278,25 @@ def main(argv=None):
                     rounds=args.rounds, seed_count=args.seeds,
                     validation_seed_count=args.validation_seeds,
                     candidates=args.candidates, report_dir=args.report_dir,
-                    run_id=run_id)
+                    run_id=run_id, deadline=deadline)
+            except TrainingWindowExpired as error:
+                cutoff = {
+                    "generation": generation,
+                    "run_id": run_id,
+                    "rounds": args.rounds,
+                    "seed": generation_seed,
+                    "status": "stopped_at_training_window",
+                    "error": str(error),
+                    "elapsed_seconds": round(perf_counter() - started, 3),
+                }
+                args.report_dir.mkdir(parents=True, exist_ok=True)
+                cutoff_path = args.report_dir / (
+                    f"neural_training_{run_id}_g{generation:05d}_window_end.json")
+                cutoff_path.write_text(json.dumps(cutoff, indent=2) + "\n",
+                                       encoding="utf-8")
+                print(f"Training window ended; discarded incomplete generation {generation}.")
+                print(f"  Window report saved: {cutoff_path}")
+                break
             except (RuntimeError, ValueError) as error:
                 failed_generations += 1
                 consecutive_failures += 1
