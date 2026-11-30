@@ -1028,10 +1028,21 @@ class GameAI:
                 if unit_id not in choices:
                     raise MovementError(f'Planned unit {unit_id} cannot reach this system.')
                 session.toggle(unit_id)
+            skipped_cargo = 0
             for unit_id in move.passengers:
                 if unit_id not in choices:
-                    raise MovementError(f'Planned cargo {unit_id} cannot reach this system.')
-                session.toggle_cargo(unit_id)
+                    skipped_cargo += 1
+                    continue
+                try:
+                    session.toggle_cargo(unit_id)
+                except MovementError:
+                    # Leave rejected cargo at its origin; the selected ships
+                    # can still complete the tactical movement legally.
+                    skipped_cargo += 1
+            if skipped_cargo:
+                self.report(session.player,
+                            f'Left {skipped_cargo} planned cargo unit(s) behind '
+                            'because they did not fit the selected routes.', .5)
         except (MovementError, ValueError):
             movement.cancel()
             raise
@@ -1370,12 +1381,24 @@ class GameAI:
         """
         left_behind = {'infantry': 0, 'fighter': 0}
         carriers_skipped = 0
+        cargo_left_behind = 0
         while True:
             try:
                 result = ctl.confirm()
                 break
             except MovementError as error:
                 message = str(error)
+                if ('Not enough capacity across the selected ships' in message or
+                        'route passes through this system' in message):
+                    passengers = ctl._selected_passengers(session)
+                    if passengers:
+                        priority = {'fighter': 0, 'infantry': 1, 'mech': 2}
+                        passenger = min(passengers, key=lambda unit: (
+                            priority.get(unit.kind, 0), unit.unit_id))
+                        session.selected.discard(passenger.unit_id)
+                        session.cargo_selected.discard(passenger.unit_id)
+                        cargo_left_behind += 1
+                        continue
                 unit_kind = next((kind for kind in ('infantry', 'fighter')
                                   if f'plastic {kind} anchor' in message), None)
                 if unit_kind is None:
@@ -1416,16 +1439,20 @@ class GameAI:
                     continue
                 raise
 
-        if any(left_behind.values()) or carriers_skipped:
+        if any(left_behind.values()) or carriers_skipped or cargo_left_behind:
             detail = []
             for kind, count in left_behind.items():
                 if count:
                     detail.append(f'{count} {kind} left behind')
             if carriers_skipped:
                 detail.append(f'{carriers_skipped} loaded carrier(s) kept in place')
+            if cargo_left_behind:
+                detail.append(f'{cargo_left_behind} cargo unit(s) left behind due to route or capacity')
+            heading = ('Adjusted movement to respect plastic supply: '
+                       if any(left_behind.values()) or carriers_skipped else
+                       'Adjusted movement manifest: ')
             self.report(session.player,
-                        'Adjusted movement to respect plastic supply: ' +
-                        ', '.join(detail) + '.', .3)
+                        heading + ', '.join(detail) + '.', .3)
         return result
 
     def resolve_movement(self):

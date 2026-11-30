@@ -5,12 +5,13 @@ import unittest
 from unittest.mock import Mock, patch
 
 from game_ai import GameAI, TECH_PRIORITY, payment_plan, resource_opportunity
+from ai_planner import ActivationPlan
 from ai_combat import win_probability
 from player import PlayerState
 from turn_order import TurnOrder
 from board import load_board
 from player import create_players
-from movement import MovementController, Session, Snapshot
+from movement import MovementController, MovementError, Session, Snapshot
 from units import Region, UNIT_TYPES, Unit, UnitLocation
 from technology import technology_catalog
 from unit_supply import (can_transfer_fighters, can_transfer_infantry,
@@ -30,6 +31,62 @@ class Card:
 
 
 class GameAITests(unittest.TestCase):
+    def test_bot_leaves_rejected_planned_cargo_behind_and_keeps_ships_moving(self):
+        config, board = load_board(
+            Path(__file__).resolve().parents[1] / 'maps/three_player.json')
+        players = create_players(board, config)
+        sol = next(player for player in players if player.faction == 'sol')
+        home = next(tile for tile in board.values() if any(
+            unit.owner == sol.faction and unit.kind == 'carrier' for unit in tile.units))
+        target = board[(-3, 2)]
+        carrier = next(unit for unit in home.units if unit.owner == sol.faction and
+                       unit.kind == 'carrier')
+        infantry = next(unit for unit in home.units if unit.owner == sol.faction and
+                        unit.kind == 'infantry')
+        movement = MovementController(board, players)
+        session = movement.activate(sol, target.position)
+        session.ai_move_plan = ActivationPlan(
+            1, target.position, home.position, (carrier.unit_id,),
+            (infantry.unit_id,))
+        session.toggle_cargo = Mock(side_effect=MovementError(
+            'Not enough capacity across the selected ships for this cargo'))
+        window = SimpleNamespace(movement=movement, frame_action_route=Mock())
+        ai = GameAI(window, {sol.faction})
+
+        ai.apply_activation_plan(session)
+
+        self.assertIn(carrier.unit_id, session.selected)
+        self.assertNotIn(infantry.unit_id, session.selected | session.cargo_selected)
+        self.assertIs(movement.session, session)
+        self.assertTrue(any('Left 1 planned cargo unit(s) behind' in event[1]
+                            for event in ai.events))
+
+    def test_bot_drops_passenger_and_retries_confirmation_on_capacity_error(self):
+        fighter = SimpleNamespace(unit_id='fighter-1', kind='fighter')
+        infantry = SimpleNamespace(unit_id='infantry-1', kind='infantry')
+        passengers = (fighter, infantry)
+        session = SimpleNamespace(
+            player=SimpleNamespace(faction='sol'),
+            selected={unit.unit_id for unit in passengers},
+            cargo_selected={unit.unit_id for unit in passengers})
+        ctl = SimpleNamespace(
+            confirm=Mock(side_effect=[
+                MovementError('Not enough capacity across the selected ships for this cargo'),
+                'confirmed']),
+            _selected_passengers=lambda current: [
+                unit for unit in passengers
+                if unit.unit_id in current.selected | current.cargo_selected])
+        ai = GameAI(SimpleNamespace(), {'sol'})
+        ai.report = Mock()
+
+        result = ai._confirm_bot_movement_with_unit_supply(ctl, session)
+
+        self.assertEqual(result, 'confirmed')
+        self.assertNotIn(fighter.unit_id, session.selected | session.cargo_selected)
+        self.assertIn(infantry.unit_id, session.selected | session.cargo_selected)
+        self.assertEqual(ctl.confirm.call_count, 2)
+        self.assertIn('1 cargo unit(s) left behind', ai.report.call_args.args[1])
+
     def test_bot_trims_infantry_cargo_when_movement_would_exceed_anchor_supply(self):
         config, board = load_board(
             Path(__file__).resolve().parents[1] / 'maps/three_player.json')
