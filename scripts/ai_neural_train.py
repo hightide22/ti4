@@ -85,9 +85,12 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *, progress=print):
             count=3, rounds=rounds, seed=seed, factions=rotated_factions(seed),
             max_steps=20000, max_seconds=MAX_MATCH_SECONDS, mode="standard")
     if report.get("status") not in ("passed", "won"):
-        raise RuntimeError(
-            f"Neural training match failed ({focal_faction}, seed {seed}): "
-            f"{report.get('error')}")
+        details = report.get("traceback")
+        message = (f"Neural training match failed ({focal_faction}, seed {seed}): "
+                   f"{report.get('error')}")
+        if details:
+            message += f"\n{details}"
+        raise RuntimeError(message)
     outcome = report["final"][focal_faction]
     progress(f"    seed {seed} · {focal_faction}: "
              f"{outcome['mecatol_status_points']} Mecatol VP, "
@@ -240,23 +243,57 @@ def main(argv=None):
     started = perf_counter()
     deadline = started + args.hours * 3600
     generation = 0
+    completed_generations = 0
+    failed_generations = 0
+    consecutive_failures = 0
+    fatal_error = None
     neural_ai.install_policy(neural_ai.load_policy())
     try:
         while perf_counter() < deadline and (
                 args.generations is None or generation < args.generations):
             generation += 1
-            train_generation(
-                generation=generation, seed=seed + (generation - 1) * 1000,
-                rounds=args.rounds, seed_count=args.seeds,
-                validation_seed_count=args.validation_seeds,
-                candidates=args.candidates, report_dir=args.report_dir,
-                run_id=run_id)
-    except (RuntimeError, ValueError) as error:
-        parser.exit(1, f"Neural training failed: {error}\n")
+            generation_seed = seed + (generation - 1) * 1000
+            try:
+                train_generation(
+                    generation=generation, seed=generation_seed,
+                    rounds=args.rounds, seed_count=args.seeds,
+                    validation_seed_count=args.validation_seeds,
+                    candidates=args.candidates, report_dir=args.report_dir,
+                    run_id=run_id)
+            except (RuntimeError, ValueError) as error:
+                failed_generations += 1
+                consecutive_failures += 1
+                failure = {
+                    "generation": generation,
+                    "run_id": run_id,
+                    "rounds": args.rounds,
+                    "seed": generation_seed,
+                    "status": "skipped_match_failure",
+                    "error": f"{type(error).__name__}: {error}",
+                    "elapsed_seconds": round(perf_counter() - started, 3),
+                }
+                args.report_dir.mkdir(parents=True, exist_ok=True)
+                failure_path = args.report_dir / (
+                    f"neural_training_{run_id}_g{generation:05d}_failed.json")
+                failure_path.write_text(json.dumps(failure, indent=2) + "\n",
+                                        encoding="utf-8")
+                neural_ai.install_policy(neural_ai.load_policy())
+                print(f"Generation {generation} skipped after a match failure: {error}")
+                print(f"  Failure report saved: {failure_path}")
+                if consecutive_failures >= 3:
+                    fatal_error = error
+                    break
+                continue
+            completed_generations += 1
+            consecutive_failures = 0
     finally:
         neural_ai.install_policy(neural_ai.load_policy())
-    print(f"Neural training stopped after {perf_counter() - started:.1f}s "
-          f"and {generation} generations")
+    print(f"Neural training stopped after {perf_counter() - started:.1f}s: "
+          f"{completed_generations} completed, {failed_generations} skipped "
+          f"out of {generation} generation attempts")
+    if fatal_error is not None:
+        parser.exit(1, "Neural training stopped after three consecutive "
+                    f"generation failures: {fatal_error}\n")
     return 0
 
 
