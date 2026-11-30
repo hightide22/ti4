@@ -32,6 +32,11 @@ The network is a small, pure-Python feed-forward model trained by mutation and
 self-play, so PyTorch is not required. This is an experiment, not a change to
 the game's rules or its scoring.
 
+Within each evaluation, independent faction matches run in separate processes.
+The trainer defaults to leaving one logical CPU free and caps parallel workers
+at three; override this with `--workers` when running it manually. Reports record
+the worker count used for each generation.
+
 ## In-game switch
 
 After a checkpoint has been accepted, the three-player setup menu shows

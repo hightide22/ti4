@@ -13,8 +13,10 @@ Examples:
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
 from datetime import datetime
 import json
+import os
 from pathlib import Path
 import random
 import sys
@@ -103,28 +105,64 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *,
         if details:
             message += f"\n{details}"
         raise RuntimeError(message)
-    outcome = report["final"][focal_faction]
-    progress(f"    seed {seed} · {focal_faction}: "
-             f"{outcome['mecatol_status_points']} Mecatol VP, "
-             f"{outcome['planets']} planets, score {outcome['training_score']} "
-             f"({report['wall_seconds']:.1f}s)")
+    outcome = dict(report["final"][focal_faction])
+    outcome["wall_seconds"] = report["wall_seconds"]
+    if progress is not None:
+        progress(f"    seed {seed} · {focal_faction}: "
+                 f"{outcome['mecatol_status_points']} Mecatol VP, "
+                 f"{outcome['planets']} planets, score {outcome['training_score']} "
+                 f"({outcome['wall_seconds']:.1f}s)")
     return outcome
 
 
-def evaluate(policy, seeds, rounds=ROUNDS, *, deadline=None, progress=print):
+def _run_episode_worker(job):
+    policy, faction, seed, rounds, deadline = job
+    return run_episode(policy, faction, seed, rounds,
+                       deadline=deadline, progress=None)
+
+
+def default_worker_count():
+    """Use up to three match processes while reserving one logical CPU."""
+    return max(1, min(3, (os.cpu_count() or 2) - 1))
+
+
+def evaluate(policy, seeds, rounds=ROUNDS, *, deadline=None, workers=1,
+             progress=print):
     faction_scores = {faction: [] for faction in DEFAULT_FACTIONS}
     episodes = []
-    for seed in seeds:
-        for faction in DEFAULT_FACTIONS:
-            outcome = run_episode(policy, faction, seed, rounds,
-                                  deadline=deadline, progress=progress)
-            faction_scores[faction].append(outcome["training_score"])
-            episodes.append({"seed": seed, "faction": faction,
-                             "mecatol_status_points": outcome["mecatol_status_points"],
-                             "planets": outcome["planets"],
-                             "resources": outcome["resources"],
-                             "influence": outcome["influence"],
-                             "training_score": outcome["training_score"]})
+    jobs = [(policy, faction, seed, rounds, deadline)
+            for seed in seeds for faction in DEFAULT_FACTIONS]
+    worker_count = max(1, min(int(workers), len(jobs)))
+    if worker_count > 1:
+        # Keep independent matches reproducible across spawned processes.
+        previous_hash_seed = os.environ.get("PYTHONHASHSEED")
+        os.environ["PYTHONHASHSEED"] = "0"
+        try:
+            with ProcessPoolExecutor(max_workers=worker_count) as executor:
+                outcomes = executor.map(_run_episode_worker, jobs)
+                evaluated = list(zip(jobs, outcomes))
+        finally:
+            if previous_hash_seed is None:
+                os.environ.pop("PYTHONHASHSEED", None)
+            else:
+                os.environ["PYTHONHASHSEED"] = previous_hash_seed
+    else:
+        evaluated = [(job, _run_episode_worker(job)) for job in jobs]
+
+    for (_, faction, seed, _, _), outcome in evaluated:
+        if progress is not None:
+            progress(f"    seed {seed} · {faction}: "
+                     f"{outcome['mecatol_status_points']} Mecatol VP, "
+                     f"{outcome['planets']} planets, score {outcome['training_score']} "
+                     f"({outcome['wall_seconds']:.1f}s)")
+        faction_scores[faction].append(outcome["training_score"])
+        episodes.append({"seed": seed, "faction": faction,
+                         "mecatol_status_points": outcome["mecatol_status_points"],
+                         "planets": outcome["planets"],
+                         "resources": outcome["resources"],
+                         "influence": outcome["influence"],
+                         "training_score": outcome["training_score"],
+                         "wall_seconds": outcome["wall_seconds"]})
     means = {faction: round(sum(scores) / len(scores), 3)
              for faction, scores in faction_scores.items()}
     return {"faction_means": means,
@@ -146,7 +184,7 @@ def compare(candidate, baseline, changed_factions=DEFAULT_FACTIONS):
 
 def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
                      validation_seed_count=1, candidates=2, report_dir=None,
-                     run_id="manual", deadline=None, progress=print):
+                     run_id="manual", deadline=None, workers=1, progress=print):
     if rounds != ROUNDS:
         raise ValueError("The neural experiment is configured for exactly 20 rounds")
     if seed_count < 1 or validation_seed_count < 1 or candidates < 1:
@@ -158,7 +196,8 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
     validation_seeds = [seed + 50000 + index for index in range(validation_seed_count)]
     progress(f"Generation {generation}: baseline, 20 rounds · seeds {training_seeds}")
     baseline_training = evaluate(baseline_policy, training_seeds, rounds,
-                                  deadline=deadline, progress=progress)
+                                  deadline=deadline, workers=workers,
+                                  progress=progress)
     best_policy = baseline_policy
     best_training = baseline_training
     candidate_reports = []
@@ -171,7 +210,7 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
         progress(f"  Candidate {index + 1}/{candidates}: evaluating on training seeds")
         candidate_training = evaluate(
             candidate_policy, training_seeds, rounds,
-            deadline=deadline, progress=progress)
+            deadline=deadline, workers=workers, progress=progress)
         candidate_reports.append({"training": candidate_training,
                                   "policy": candidate_policy.to_dict()})
         if candidate_training["mean_score"] > best_training["mean_score"]:
@@ -184,10 +223,10 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
         progress(f"  Validating candidate on held-out seeds {validation_seeds}")
         baseline_validation = evaluate(
             baseline_policy, validation_seeds, rounds,
-            deadline=deadline, progress=progress)
+            deadline=deadline, workers=workers, progress=progress)
         candidate_validation = evaluate(
             best_policy, validation_seeds, rounds,
-            deadline=deadline, progress=progress)
+            deadline=deadline, workers=workers, progress=progress)
         check_deadline(deadline)
         accepted, rejection_reasons = compare(candidate_validation, baseline_validation)
         validation = {"seeds": validation_seeds,
@@ -215,6 +254,7 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
     report = {
         "generation": generation, "players": 3, "rounds": rounds,
         "run_id": run_id,
+        "workers": workers,
         "factions": list(DEFAULT_FACTIONS), "training_seeds": training_seeds,
         "baseline_training": baseline_training, "best_training": best_training,
         "candidates": candidate_reports, "validation": validation,
@@ -246,6 +286,8 @@ def main(argv=None):
                         help="Paired training seeds per generation")
     parser.add_argument("--validation-seeds", type=int, default=1)
     parser.add_argument("--candidates", type=int, default=2)
+    parser.add_argument("--workers", type=int, default=None,
+                        help="Parallel match processes (default: leave one logical CPU free, max 3)")
     parser.add_argument("--seed", type=int, default=None)
     parser.add_argument("--report-dir", type=Path,
                         default=ROOT / "reports" / "neural_training")
@@ -256,6 +298,9 @@ def main(argv=None):
         parser.error("--generations must be positive")
     if args.seeds < 1 or args.validation_seeds < 1 or args.candidates < 1:
         parser.error("seeds and candidates must be positive")
+    if args.workers is not None and args.workers < 1:
+        parser.error("--workers must be positive")
+    workers = args.workers if args.workers is not None else default_worker_count()
 
     seed = args.seed if args.seed is not None else random.SystemRandom().randrange(1, 2**31)
     run_id = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -267,6 +312,7 @@ def main(argv=None):
     consecutive_failures = 0
     fatal_error = None
     neural_ai.install_policy(neural_ai.load_policy())
+    print(f"Parallel match workers: {workers}")
     try:
         while perf_counter() < deadline and (
                 args.generations is None or generation < args.generations):
@@ -278,7 +324,7 @@ def main(argv=None):
                     rounds=args.rounds, seed_count=args.seeds,
                     validation_seed_count=args.validation_seeds,
                     candidates=args.candidates, report_dir=args.report_dir,
-                    run_id=run_id, deadline=deadline)
+                    run_id=run_id, deadline=deadline, workers=workers)
             except TrainingWindowExpired as error:
                 cutoff = {
                     "generation": generation,
