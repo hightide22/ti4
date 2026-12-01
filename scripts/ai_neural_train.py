@@ -113,16 +113,19 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *,
         outcome["round_history"] = [
             {
                 "round": snapshot["round"],
-                "units": snapshot["players"][focal_faction]["units"],
-                "technologies": snapshot["players"][focal_faction]["technologies"],
-                "planets": snapshot["players"][focal_faction]["planets"],
-                "resources": snapshot["players"][focal_faction]["resources"],
-                "influence": snapshot["players"][focal_faction]["influence"],
-                "trade_goods": snapshot["players"][focal_faction]["trade_goods"],
-                "systems": snapshot["players"][focal_faction]["systems"],
+                "step": snapshot.get("step"),
+                "state": snapshot["players"][focal_faction],
             }
             for snapshot in snapshots
         ]
+        outcome["action_log"] = report.get("events", [])
+        outcome["activation_log"] = report.get("activations", [])
+        outcome["match_result"] = {
+            "status": report.get("status"),
+            "winner": report.get("winner"),
+            "steps": report.get("steps"),
+            "rounds_completed": len(report.get("rounds", [])),
+        }
     if progress is not None:
         progress(f"    seed {seed} · {focal_faction}: "
                  f"{outcome['mecatol_status_points']} Mecatol VP, "
