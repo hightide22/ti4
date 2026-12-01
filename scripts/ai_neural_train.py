@@ -87,7 +87,7 @@ def rotated_factions(seed):
 
 
 def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *,
-                deadline=None, progress=print):
+                deadline=None, progress=print, capture_history=False):
     check_deadline(deadline)
     neural_ai.install_policy(policy)
     game_class = type(
@@ -107,6 +107,22 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *,
         raise RuntimeError(message)
     outcome = dict(report["final"][focal_faction])
     outcome["wall_seconds"] = report["wall_seconds"]
+    if capture_history:
+        snapshots = [{"round": 0, "players": report["initial"]}]
+        snapshots.extend(report.get("rounds", []))
+        outcome["round_history"] = [
+            {
+                "round": snapshot["round"],
+                "units": snapshot["players"][focal_faction]["units"],
+                "technologies": snapshot["players"][focal_faction]["technologies"],
+                "planets": snapshot["players"][focal_faction]["planets"],
+                "resources": snapshot["players"][focal_faction]["resources"],
+                "influence": snapshot["players"][focal_faction]["influence"],
+                "trade_goods": snapshot["players"][focal_faction]["trade_goods"],
+                "systems": snapshot["players"][focal_faction]["systems"],
+            }
+            for snapshot in snapshots
+        ]
     if progress is not None:
         progress(f"    seed {seed} · {focal_faction}: "
                  f"{outcome['mecatol_status_points']} Mecatol VP, "
@@ -116,9 +132,10 @@ def run_episode(policy, focal_faction, seed, rounds=ROUNDS, *,
 
 
 def _run_episode_worker(job):
-    policy, faction, seed, rounds, deadline = job
+    policy, faction, seed, rounds, deadline, capture_history = job
     return run_episode(policy, faction, seed, rounds,
-                       deadline=deadline, progress=None)
+                       deadline=deadline, progress=None,
+                       capture_history=capture_history)
 
 
 def default_worker_count():
@@ -127,10 +144,10 @@ def default_worker_count():
 
 
 def evaluate(policy, seeds, rounds=ROUNDS, *, deadline=None, workers=1,
-             progress=print):
+             progress=print, capture_history=False):
     faction_scores = {faction: [] for faction in DEFAULT_FACTIONS}
     episodes = []
-    jobs = [(policy, faction, seed, rounds, deadline)
+    jobs = [(policy, faction, seed, rounds, deadline, capture_history)
             for seed in seeds for faction in DEFAULT_FACTIONS]
     worker_count = max(1, min(int(workers), len(jobs)))
     if worker_count > 1:
@@ -149,20 +166,25 @@ def evaluate(policy, seeds, rounds=ROUNDS, *, deadline=None, workers=1,
     else:
         evaluated = [(job, _run_episode_worker(job)) for job in jobs]
 
-    for (_, faction, seed, _, _), outcome in evaluated:
+    for (_, faction, seed, _, _, _), outcome in evaluated:
         if progress is not None:
             progress(f"    seed {seed} · {faction}: "
                      f"{outcome['mecatol_status_points']} Mecatol VP, "
                      f"{outcome['planets']} planets, score {outcome['training_score']} "
                      f"({outcome['wall_seconds']:.1f}s)")
         faction_scores[faction].append(outcome["training_score"])
-        episodes.append({"seed": seed, "faction": faction,
-                         "mecatol_status_points": outcome["mecatol_status_points"],
-                         "planets": outcome["planets"],
-                         "resources": outcome["resources"],
-                         "influence": outcome["influence"],
-                         "training_score": outcome["training_score"],
-                         "wall_seconds": outcome["wall_seconds"]})
+        episode = {"seed": seed, "faction": faction,
+                   "mecatol_status_points": outcome["mecatol_status_points"],
+                   "planets": outcome["planets"],
+                   "resources": outcome["resources"],
+                   "influence": outcome["influence"],
+                   "training_score": outcome["training_score"],
+                   "wall_seconds": outcome["wall_seconds"],
+                   "units": outcome["units"],
+                   "technologies": outcome["technologies"]}
+        if capture_history:
+            episode["round_history"] = outcome["round_history"]
+        episodes.append(episode)
     means = {faction: round(sum(scores) / len(scores), 3)
              for faction, scores in faction_scores.items()}
     return {"faction_means": means,
@@ -223,10 +245,12 @@ def train_generation(*, generation, seed, rounds=ROUNDS, seed_count=1,
         progress(f"  Validating candidate on held-out seeds {validation_seeds}")
         baseline_validation = evaluate(
             baseline_policy, validation_seeds, rounds,
-            deadline=deadline, workers=workers, progress=progress)
+            deadline=deadline, workers=workers, progress=progress,
+            capture_history=True)
         candidate_validation = evaluate(
             best_policy, validation_seeds, rounds,
-            deadline=deadline, workers=workers, progress=progress)
+            deadline=deadline, workers=workers, progress=progress,
+            capture_history=True)
         check_deadline(deadline)
         accepted, rejection_reasons = compare(candidate_validation, baseline_validation)
         validation = {"seeds": validation_seeds,
