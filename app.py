@@ -214,7 +214,7 @@ class BoardWindow(arcade.Window):
             if self.main_menu.vs_ai:
                 human = factions[self.main_menu.human_slot]
                 self.ai.bot_factions = {faction for faction in factions if faction != human}
-        if (count == 3 and self.main_menu.neural_ai_enabled and
+        if (count in (3, 4) and self.main_menu.neural_ai_enabled and
                 self.main_menu.can_toggle_neural_ai):
             neural_ai.install_policy(neural_ai.load_policy())
             self.ai.neural_factions = self.ai.bot_factions & set(factions)
@@ -2106,6 +2106,7 @@ class BoardWindow(arcade.Window):
                 self.main_menu_visible = True
                 self.main_menu.player_count = 3
                 self.main_menu.factions[:3] = ['sol', 'jolnar', 'hacan']
+                self.main_menu.human_slot = 0
                 self.main_menu.select_faction(2, -1)
                 self.main_menu.vs_ai = False
                 self.main_menu.neural_ai_enabled = False
@@ -2130,7 +2131,24 @@ class BoardWindow(arcade.Window):
                                     (start_hit[3] + start_hit[4]) / 2,
                                     arcade.MOUSE_BUTTON_LEFT, 0)
                 assert self.ai.neural_factions == {'jolnar', 'letnev'}
-                print('PASS: main menu, neural policy toggle, four-player start, long-range trade, Orbital Drop and Letnev rerolls checked')
+                self.main_menu_visible = True
+                self.main_menu.player_count = 4
+                self.main_menu.factions[:4] = ['sol', 'jolnar', 'letnev', 'hacan']
+                self.main_menu.human_slot = 3
+                self.main_menu.vs_ai = True
+                self.main_menu.neural_ai_enabled = self.main_menu.can_toggle_neural_ai
+                assert self.main_menu.neural_ai_enabled
+                self.on_draw()
+                start_hit = next(hit for hit in self.main_menu.hits
+                                 if hit[0] == ('start',))
+                self.on_mouse_press((start_hit[1] + start_hit[2]) / 2,
+                                    (start_hit[3] + start_hit[4]) / 2,
+                                    arcade.MOUSE_BUTTON_LEFT, 0)
+                assert len(self.player_panel.players) == 4
+                assert self.ai.bot_factions == set(neural_ai.TRAINABLE_FACTIONS)
+                assert self.ai.neural_factions == set(neural_ai.TRAINABLE_FACTIONS)
+                assert self.player_panel.players[3].faction == 'hacan'
+                print('PASS: four-player neural setup, fourth-seat human, main menu, long-range trade, Orbital Drop and Letnev rerolls checked')
                 self.close()
             return
         if self.conquest_winner:
@@ -3186,6 +3204,9 @@ class BoardWindow(arcade.Window):
                         self.main_menu.neural_ai_enabled = not self.main_menu.neural_ai_enabled
                     elif action[0] == 'human_slot' and self.main_menu.vs_ai:
                         self.main_menu.human_slot = action[1]
+                        if (self.main_menu.neural_ai_enabled and
+                                not self.main_menu.can_toggle_neural_ai):
+                            self.main_menu.neural_ai_enabled = False
                     elif action[0] == 'start':
                         self.start_from_menu()
             return

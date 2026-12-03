@@ -53,13 +53,13 @@ GOLD = (245, 194, 103)
 
 class MainMenu:
     def __init__(self):
-        self.factions = ['sol', 'jolnar', 'hacan', 'letnev', 'arborec', 'ghost']
-        self._player_count = 3
-        self.vs_ai = False
-        self.neural_ai_enabled = False
-        self.human_slot = 0
+        self.factions = ['sol', 'jolnar', 'letnev', 'hacan', 'arborec', 'ghost']
+        self._player_count = 4
+        self.vs_ai = True
+        self.human_slot = 3
         self.hits = []
         self.textures = {}
+        self.neural_ai_enabled = self.can_toggle_neural_ai
 
     @property
     def active_factions(self):
@@ -72,16 +72,23 @@ class MainMenu:
     @player_count.setter
     def player_count(self, count):
         self._player_count = count
+        self.human_slot = min(self.human_slot, count - 1)
         if count == 6:
             self.vs_ai = True
-        if count != 3:
+        if count not in (3, 4):
             self.neural_ai_enabled = False
         self._ensure_active_factions_are_unique()
 
     @property
     def neural_policy_supported(self):
-        return (self.player_count == 3 and
-                set(self.active_factions) == set(neural_ai.TRAINABLE_FACTIONS))
+        trainable = set(neural_ai.TRAINABLE_FACTIONS)
+        if self.player_count == 3:
+            return set(self.active_factions) == trainable
+        if self.player_count == 4 and self.vs_ai:
+            bot_factions = set(self.active_factions)
+            bot_factions.discard(self.active_factions[self.human_slot])
+            return bot_factions == trainable
+        return False
 
     @property
     def can_toggle_neural_ai(self):
@@ -243,7 +250,7 @@ class MainMenu:
             window.text('menu_ai_label', 'PLAY AGAINST AI · CLICK YOUR FACTION ABOVE',
                         box_left + 34, ai_bottom + 6, 11, INK if self.vs_ai else MUTED)
             self._hit(('toggle_ai',), box_left, ai_bottom, width - 64, 24)
-            if self.player_count == 3:
+            if self.player_count in (3, 4):
                 neural_bottom = ai_bottom - 30
                 neural_available = self.can_toggle_neural_ai
                 arcade.draw_lrbt_rectangle_filled(
@@ -262,8 +269,12 @@ class MainMenu:
                               width - 64, 24)
                 elif not neural_ai.policy_ready():
                     label, color = 'NEURAL POLICY · TRAINING CHECKPOINT REQUIRED', MUTED
-                else:
+                elif self.player_count == 3:
                     label, color = 'NEURAL POLICY SUPPORTS SOL / JOL-NAR / LETNEV', MUTED
+                elif not self.vs_ai:
+                    label, color = 'ENABLE PLAY AGAINST AI FIRST', MUTED
+                else:
+                    label, color = 'NEURAL POLICY NEEDS SOL / JOL-NAR / LETNEV AS THE THREE AI RIVALS', MUTED
                 window.text('menu_neural_ai_label', label, box_left + 34,
                             neural_bottom + 6, 9, color)
 
