@@ -83,6 +83,8 @@ pub struct TacticalState {
     pub tokens: BTreeMap<Hex, BTreeSet<Seat>>,
     pub reserves: BTreeMap<Seat, u8>,
     pub terrain: BTreeMap<Hex, Terrain>,
+    pub planets: BTreeMap<Hex, BTreeSet<String>>,
+    pub planet_owners: BTreeMap<(Hex, String), Seat>,
     active: Option<(Seat, Hex)>,
 }
 
@@ -101,6 +103,8 @@ impl TacticalState {
             tokens: BTreeMap::new(),
             reserves,
             terrain: BTreeMap::new(),
+            planets: BTreeMap::new(),
+            planet_owners: BTreeMap::new(),
             active: None,
         }
     }
@@ -137,6 +141,84 @@ impl TacticalState {
 
     fn terrain_at(&self, hex: Hex) -> Terrain {
         self.terrain.get(&hex).cloned().unwrap_or_default()
+    }
+
+    /// Land selected ground forces on one planet. Control is resolved separately
+    /// if opposing ground forces are present.
+    pub fn land(
+        &mut self,
+        activation: &Activation,
+        planet: &str,
+        units: &[UnitId],
+    ) -> Result<(), &'static str> {
+        if self.active != Some((activation.owner, activation.target)) {
+            return Err("Activation is not current");
+        }
+        if !self
+            .planets
+            .get(&activation.target)
+            .is_some_and(|p| p.contains(planet))
+        {
+            return Err("Unknown planet");
+        }
+        let mut unique = BTreeSet::new();
+        for id in units {
+            let unit = self.units.get(id).ok_or("Unknown unit")?;
+            if !unique.insert(*id)
+                || unit.owner != activation.owner
+                || !matches!(unit.kind, Kind::Infantry | Kind::Mech)
+            {
+                return Err("Invalid landing unit");
+            }
+            let Location::Cargo { carrier } = unit.location else {
+                return Err("Unit is not transported");
+            };
+            if !self
+                .units
+                .get(&carrier)
+                .is_some_and(|c| c.location == Location::Space(activation.target))
+            {
+                return Err("Carrier is not in the active system");
+            }
+        }
+        for id in units {
+            self.units.get_mut(id).unwrap().location = Location::Planet {
+                system: activation.target,
+                planet: planet.into(),
+            };
+        }
+        Ok(())
+    }
+
+    /// Claim a planet only after all hostile ground forces have been removed.
+    pub fn claim(&mut self, activation: &Activation, planet: &str) -> Result<(), &'static str> {
+        if self.active != Some((activation.owner, activation.target)) {
+            return Err("Activation is not current");
+        }
+        if !self
+            .planets
+            .get(&activation.target)
+            .is_some_and(|p| p.contains(planet))
+        {
+            return Err("Unknown planet");
+        }
+        let mut friendly = false;
+        for u in self.units.values() {
+            if matches!(&u.location, Location::Planet { system, planet: p } if *system == activation.target && p == planet)
+                && matches!(u.kind, Kind::Infantry | Kind::Mech)
+            {
+                if u.owner != activation.owner {
+                    return Err("Hostile ground forces remain");
+                }
+                friendly = true;
+            }
+        }
+        if !friendly {
+            return Err("No ground forces on planet");
+        }
+        self.planet_owners
+            .insert((activation.target, planet.into()), activation.owner);
+        Ok(())
     }
 
     fn adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {

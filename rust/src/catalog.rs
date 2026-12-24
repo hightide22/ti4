@@ -108,6 +108,14 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
             return Err("Invalid system ID".into());
         }
         let system: System = read(&resources.join("systems").join(format!("{}.json", tile.id)))?;
+        let planets = if system.id == "82a" {
+            vec!["mallice".to_owned()]
+        } else {
+            system.planets.clone()
+        };
+        state
+            .planets
+            .insert(tile.position, planets.into_iter().collect());
         state.terrain.insert(
             tile.position,
             Terrain {
@@ -157,6 +165,9 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
             tile.position
         };
         let system = &systems[&home];
+        for planet in &system.planets {
+            state.planet_owners.insert((home, planet.clone()), seat);
+        }
         let mut planets = Vec::new();
         for id in &system.planets {
             if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {

@@ -47,15 +47,17 @@ provide useful boundaries and should be preserved conceptually.
 
 The crate loads map geometry, terrain and starting fleets, and contains a basic
 draft and turn scheduler. Tactical state supports activation, route validation,
-cargo pickup and cancellation. Base space combat rounds and hit assignment are
+cargo pickup, planetary landing, control and cancellation. Base combat rounds and hit assignment are
 available in the viewer. The GPU viewer displays tile and unit art and exposes experimental
 movement controls: select a system, choose a seat with 1–6, press A, select a
 ship and optional cargo, then press M. C cancels; Enter finishes movement or
-opens space combat. In combat, R rolls, clicking a unit then S or D assigns a hit,
-and Enter applies the result when combat ends.
+opens space combat. After space combat, L opens landing: select a planet and
+ground forces, then press M. Ground combat uses the same controls as space
+combat: R rolls, clicking a unit then S or D assigns a hit, and Enter applies
+the result when combat ends. Enter again finishes the tactical action.
 
 This is still a development viewer. Faction and technology modifiers, combat
-abilities, fleet limits, invasion, production, strategy
+abilities, fleet limits, bombardment, production, strategy
 resolution and AI are not yet integrated. The movement controls do not enforce
 the turn scheduler or all game rules. Do not use the viewer as a complete game.
 The Python launcher remains the playable version. With Rust installed, run

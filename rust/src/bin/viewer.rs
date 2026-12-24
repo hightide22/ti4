@@ -118,6 +118,11 @@ async fn main() {
     let mut cargo: Vec<u64> = Vec::new();
     let mut battle: Option<Battle> = None;
     let mut battle_choice: Option<(usize, u64)> = None;
+    let mut space_ready = false;
+    let mut landing = false;
+    let mut landing_planet: Option<String> = None;
+    let mut landing_units: Vec<u64> = Vec::new();
+    let mut ground_battle: Option<String> = None;
     let mut rng = 0x71_04_2026_u64;
     let mut systems = BTreeMap::new();
     for tile in board.tiles() {
@@ -221,6 +226,7 @@ async fn main() {
                 match tactical.activate(&board, seat, target) {
                     Ok(a) => {
                         activation = Some(a);
+                        space_ready = false;
                         notice = "Activation started".into();
                     }
                     Err(e) => notice = e.into(),
@@ -234,8 +240,14 @@ async fn main() {
             }
             chosen_ship = None;
             cargo.clear();
+            landing = false;
+            landing_planet = None;
+            landing_units.clear();
+            ground_battle = None;
+            space_ready = false;
         }
-        if is_key_pressed(KeyCode::Enter) && battle.is_none() {
+        let was_space_ready = space_ready;
+        if is_key_pressed(KeyCode::Enter) && battle.is_none() && !landing && !space_ready {
             if let Some(a) = activation.as_ref() {
                 match Battle::space(&tactical, a.target(), seat) {
                     Ok(Some(b)) => {
@@ -243,8 +255,8 @@ async fn main() {
                         notice = "Space combat".into();
                     }
                     Ok(None) => {
-                        activation.take().unwrap().finish(&mut tactical);
-                        notice = "Movement finished".into();
+                        space_ready = true;
+                        notice = "Space clear. L: land".into();
                     }
                     Err(e) => notice = e.into(),
                 }
@@ -252,7 +264,70 @@ async fn main() {
             chosen_ship = None;
             cargo.clear();
         }
-        let ships: Vec<_> = if activation.is_some() {
+        if is_key_pressed(KeyCode::L) && space_ready && battle.is_none() && activation.is_some() {
+            landing = !landing;
+        }
+        if is_key_pressed(KeyCode::Enter) && was_space_ready && !landing && battle.is_none() {
+            if let Some(a) = activation.take() {
+                a.finish(&mut tactical);
+            }
+            space_ready = false;
+            notice = "Tactical movement finished".into();
+        }
+        let landing_planets: Vec<_> = activation
+            .as_ref()
+            .and_then(|a| tactical.planets.get(&a.target()))
+            .map(|p| p.iter().cloned().collect())
+            .unwrap_or_default();
+        let landing_cargo: Vec<_> = if landing {
+            tactical.units.values().filter(|u| u.owner == seat && matches!(u.kind, Kind::Infantry | Kind::Mech) &&
+                matches!(u.location, Location::Cargo { carrier } if tactical.units.get(&carrier)
+                    .is_some_and(|c| activation.as_ref().is_some_and(|a| c.location == Location::Space(a.target())))))
+                .map(|u| (u.id, u.kind)).collect()
+        } else {
+            Vec::new()
+        };
+        if landing && is_mouse_button_pressed(MouseButton::Left) {
+            let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+            if row >= 0 {
+                if let Some(p) = landing_planets.get(row as usize) {
+                    landing_planet = Some(p.clone());
+                } else if let Some((id, _)) =
+                    landing_cargo.get(row as usize - landing_planets.len())
+                {
+                    if let Some(i) = landing_units.iter().position(|u| u == id) {
+                        landing_units.remove(i);
+                    } else {
+                        landing_units.push(*id);
+                    }
+                }
+            }
+        }
+        if landing && is_key_pressed(KeyCode::M) && !landing_units.is_empty() {
+            if let (Some(a), Some(planet)) = (activation.as_ref(), landing_planet.as_ref()) {
+                match tactical.land(a, planet, &landing_units) {
+                    Ok(()) => {
+                        match Battle::ground(&tactical, a.target(), planet, seat) {
+                            Ok(Some(b)) => {
+                                battle = Some(b);
+                                ground_battle = Some(planet.clone());
+                            }
+                            Ok(None) => {
+                                if let Err(e) = tactical.claim(a, planet) {
+                                    notice = e.into();
+                                }
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                        landing = false;
+                        landing_units.clear();
+                        landing_planet = None;
+                    }
+                    Err(e) => notice = e.into(),
+                }
+            }
+        }
+        let ships: Vec<_> = if activation.is_some() && !space_ready {
             tactical
                 .units
                 .values()
@@ -377,9 +452,16 @@ async fn main() {
                 .is_some_and(|b| b.outcome() != Outcome::Ongoing)
         {
             if let Some(b) = battle.take() {
+                let outcome = b.outcome();
                 if b.apply(&mut tactical).is_ok() {
-                    if let Some(a) = activation.take() {
-                        a.finish(&mut tactical);
+                    if let Some(planet) = ground_battle.take() {
+                        if outcome == Outcome::Winner(0) {
+                            if let Some(a) = activation.as_ref() {
+                                let _ = tactical.claim(a, &planet);
+                            }
+                        }
+                    } else {
+                        space_ready = true;
                     }
                     notice = "Combat resolved".into();
                 }
@@ -574,7 +656,17 @@ async fn main() {
         }
         if let Some(b) = &battle {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 242));
-            draw_text("SPACE COMBAT", 32.0, 42.0, 28.0, SKYBLUE);
+            draw_text(
+                if ground_battle.is_some() {
+                    "GROUND COMBAT"
+                } else {
+                    "SPACE COMBAT"
+                },
+                32.0,
+                42.0,
+                28.0,
+                SKYBLUE,
+            );
             draw_text(&format!("Round {}", b.round()), 32.0, 74.0, 20.0, LIGHTGRAY);
             for side in 0..2 {
                 let x = size.x * 0.5 * side as f32 + 32.0;
@@ -617,6 +709,56 @@ async fn main() {
                 "R: roll combat dice"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
+        }
+        if landing {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 242));
+            draw_text("PLANETARY LANDING", 32.0, 42.0, 28.0, SKYBLUE);
+            draw_text(
+                "Select planet and ground forces",
+                32.0,
+                80.0,
+                20.0,
+                LIGHTGRAY,
+            );
+            for (i, planet) in landing_planets.iter().enumerate() {
+                draw_text(
+                    &format!(
+                        "{} {planet}",
+                        if landing_planet.as_ref() == Some(planet) {
+                            ">"
+                        } else {
+                            " "
+                        }
+                    ),
+                    32.0,
+                    169.0 + i as f32 * 25.0,
+                    20.0,
+                    GOLD,
+                );
+            }
+            for (i, (id, kind)) in landing_cargo.iter().enumerate() {
+                draw_text(
+                    &format!(
+                        "{} {kind:?} #{id}",
+                        if landing_units.contains(id) {
+                            "[x]"
+                        } else {
+                            "[ ]"
+                        }
+                    ),
+                    32.0,
+                    169.0 + (i + landing_planets.len()) as f32 * 25.0,
+                    18.0,
+                    WHITE,
+                );
+            }
+            draw_text(
+                "M: land selected units | L: close",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
         }
         if smoke {
             frames += 1;

@@ -41,6 +41,29 @@ pub struct Battle {
 }
 
 impl Battle {
+    pub fn ground(
+        state: &crate::tactical::TacticalState,
+        target: crate::hex::Hex,
+        planet: &str,
+        attacker: usize,
+    ) -> Result<Option<Self>, &'static str> {
+        use crate::tactical::{Kind, Location};
+        let mut sides = [BTreeMap::new(), BTreeMap::new()];
+        let mut defender = None;
+        for unit in state.units.values().filter(|u| matches!(u.kind, Kind::Infantry | Kind::Mech) &&
+            matches!(&u.location, Location::Planet { system, planet: p } if *system == target && p == planet)) {
+            let side = if unit.owner == attacker { 0 } else {
+                if defender.is_some_and(|owner| owner != unit.owner) { return Err("Multiple defending factions"); }
+                defender = Some(unit.owner);
+                1
+            };
+            sides[side].insert(unit.id, Combatant::from_unit(unit).ok_or("Missing combat profile")?);
+        }
+        if sides[0].is_empty() || sides[1].is_empty() {
+            return Ok(None);
+        }
+        Self::new(sides).map(Some)
+    }
     pub fn space(
         state: &crate::tactical::TacticalState,
         target: crate::hex::Hex,

@@ -136,3 +136,57 @@ fn pickup_along_route_respects_command_tokens() {
         )
         .is_ok());
 }
+
+#[test]
+fn landing_claims_only_after_defenders_are_removed() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::from([(0, 1)]));
+    state
+        .planets
+        .entry(hex(2))
+        .or_default()
+        .insert("planet".into());
+    state
+        .units
+        .insert(1, unit(1, Kind::Carrier, Location::Space(hex(0))));
+    state.units.insert(
+        2,
+        unit(
+            2,
+            Kind::Infantry,
+            Location::Planet {
+                system: hex(0),
+                planet: "home".into(),
+            },
+        ),
+    );
+    let mut defender = unit(
+        3,
+        Kind::Infantry,
+        Location::Planet {
+            system: hex(2),
+            planet: "planet".into(),
+        },
+    );
+    defender.owner = 1;
+    state.units.insert(3, defender);
+    let mut activation = state.activate(&board, 0, hex(2)).unwrap();
+    state
+        .move_ship(
+            &board,
+            &mut activation,
+            1,
+            &[2],
+            &Abilities::default(),
+            false,
+        )
+        .unwrap();
+    assert!(state.land(&activation, "missing", &[2]).is_err());
+    state.land(&activation, "planet", &[2]).unwrap();
+    assert!(state.claim(&activation, "planet").is_err());
+    state.units.remove(&3);
+    state.claim(&activation, "planet").unwrap();
+    assert_eq!(state.planet_owners[&(hex(2), "planet".into())], 0);
+    activation.cancel(&mut state);
+    assert!(state.planet_owners.is_empty());
+}
