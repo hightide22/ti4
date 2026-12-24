@@ -1,4 +1,5 @@
 //! Platform independent game state. Rendering must consume state, never mutate it.
+pub mod agenda;
 pub mod board;
 pub mod bot;
 pub mod catalog;

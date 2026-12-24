@@ -81,6 +81,7 @@ async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
+    let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
     let setup_result = if setup_smoke || args.iter().any(|a| a == "--setup") {
@@ -230,7 +231,12 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::F9) {
                 match ti4_core::save::read(&save_path, &board) {
-                    Ok((loaded_game, loaded_state)) => {
+                    Ok((mut loaded_game, loaded_state)) => {
+                        if let Err(e) = loaded_game.migrate_agendas(&resources) {
+                            save_feedback = format!("Agenda migration failed: {e}");
+                            feedback_frames = 240;
+                            continue;
+                        }
                         game = Some(loaded_game);
                         tactical = loaded_state;
                         play = play_ui::PlayUi::default();
@@ -1211,6 +1217,64 @@ async fn main() {
         }
         if feedback_frames > 0 {
             draw_text(&save_feedback, 32.0, 92.0, 20.0, GOLD);
+        }
+        if agenda_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Agenda smoke test requires a starting map");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                loop {
+                    let seat = g.turns.active();
+                    if let Some(card) = g
+                        .turns
+                        .cards(seat)
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .find(|&c| !g.turns.used(seat, c))
+                    {
+                        g.turns.use_strategy(card, false).unwrap();
+                    }
+                    g.end_turn(&tactical).unwrap();
+                    if g.turns.phase() == &ti4_core::turns::Phase::Status {
+                        break;
+                    }
+                }
+                g.custodians_removed = true;
+                g.finish_status(&mut tactical).unwrap();
+                while let Some((seat, count)) = g.pending_allocation() {
+                    g.allocate_status(
+                        &mut tactical,
+                        seat,
+                        ti4_core::game::Allocation {
+                            tactical: count,
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                }
+                let i = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .position(|c| c.alias == "economic_equality")
+                    .unwrap();
+                let card = g.agenda.deck.remove(i);
+                g.agenda.deck.push(card);
+                g.next_round(&board).unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data()
+                    .export_png(&directory.join("rust-agenda-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
         }
         if game_smoke {
             frames += 1;

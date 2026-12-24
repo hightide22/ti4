@@ -1,0 +1,547 @@
+//! Agenda voting and the supported laws and directives. Voting exhausts
+//! planets until the end of the second agenda.
+use crate::{
+    board::Board,
+    game::Game,
+    hex::Hex,
+    tactical::{Kind, Location, Seat, TacticalState},
+};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Card {
+    pub alias: String,
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub target: String,
+    pub text1: String,
+    #[serde(default)]
+    pub text2: String,
+}
+
+// Only cards whose effects are implemented are included in the current deck.
+const SUPPORTED: &[&str] = &[
+    "secret",
+    "economic_equality",
+    "mutiny",
+    "unconventional",
+    "plowshares",
+    "standardization",
+    "minister_antiquities",
+    "minister_policy",
+    "minister_sciences",
+    "minister_exploration",
+    "senate_sanctuary",
+    "terraforming_initiative",
+    "representative_government",
+    "seed_empire",
+    "minister_commerce",
+];
+
+pub fn load(resources: &Path) -> Result<Vec<Card>, String> {
+    let mut cards = Vec::new();
+    for file in ["base.json", "pok.json"] {
+        let path = resources.join("data/agendas").join(file);
+        let data = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let entries: Vec<Card> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+        cards.extend(
+            entries
+                .into_iter()
+                .filter(|c| SUPPORTED.contains(&c.alias.as_str())),
+        );
+    }
+    Ok(cards)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Law {
+    pub card: Card,
+    pub target: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Vote {
+    pub seat: Seat,
+    pub outcome: Option<String>,
+    pub votes: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Session {
+    pub card: Card,
+    pub number: u8,
+    pub order: Vec<Seat>,
+    pub votes: Vec<Vote>,
+    pub tied: Vec<String>,
+    #[serde(default)]
+    pub pending_outcome: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct State {
+    pub deck: Vec<Card>,
+    pub discard: Vec<Card>,
+    pub laws: Vec<Law>,
+    pub session: Option<Session>,
+    #[serde(default)]
+    pub exhaust_cultural: BTreeSet<Seat>,
+}
+
+impl State {
+    pub fn new(deck: Vec<Card>) -> Self {
+        Self {
+            deck,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn open(
+        &mut self,
+        board: &Board,
+        speaker: Seat,
+        count: usize,
+        number: u8,
+    ) -> Result<(), &'static str> {
+        let card = self.deck.pop().ok_or("No agenda available")?;
+        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+        homes.sort_by_key(|t| t.position);
+        if homes.len() != count {
+            return Err("Invalid agenda seating");
+        }
+        let mut order: Vec<_> = (0..count).collect();
+        order.sort_by(|&a, &b| {
+            let angle = |i: usize| {
+                let (x, y) = homes[i].position.world();
+                y.atan2(x)
+            };
+            angle(b).total_cmp(&angle(a))
+        });
+        let speaker_index = order
+            .iter()
+            .position(|&s| s == speaker)
+            .ok_or("Invalid speaker")?;
+        order.rotate_left((speaker_index + 1) % count);
+        self.session = Some(Session {
+            card,
+            number,
+            order,
+            votes: Vec::new(),
+            tied: Vec::new(),
+            pending_outcome: None,
+        });
+        Ok(())
+    }
+
+    pub fn owned_by(&self, alias: &str, seat: Seat) -> bool {
+        self.laws
+            .iter()
+            .any(|l| l.card.alias == alias && l.target == format!("player:{seat}"))
+    }
+
+    pub fn has_law(&self, alias: &str) -> bool {
+        self.laws.iter().any(|l| l.card.alias == alias)
+    }
+
+    pub fn current(&self, speaker: Seat) -> Option<Seat> {
+        let s = self.session.as_ref()?;
+        if !s.tied.is_empty() {
+            Some(speaker)
+        } else {
+            s.order.get(s.votes.len()).copied()
+        }
+    }
+}
+
+impl Game {
+    pub fn agenda_options(&self, state: &TacticalState) -> Vec<(String, String)> {
+        let Some(s) = &self.agenda.session else {
+            return Vec::new();
+        };
+        if s.pending_outcome.is_some() {
+            return self
+                .players
+                .iter()
+                .enumerate()
+                .filter_map(|(i, p)| {
+                    let id = format!("player:{i}");
+                    s.tied.contains(&id).then(|| (id, p.faction.clone()))
+                })
+                .collect();
+        }
+        match s.card.target.as_str() {
+            "For/Against" => vec![
+                ("for".into(), "For".into()),
+                ("against".into(), "Against".into()),
+            ],
+            "Elect Player" => self
+                .players
+                .iter()
+                .enumerate()
+                .map(|(i, p)| (format!("player:{i}"), p.faction.clone()))
+                .collect(),
+            "Elect Planet" => state
+                .planet_owners
+                .keys()
+                .map(|(_, p)| (format!("planet:{p}"), p.clone()))
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Cast all selected planets for one outcome, or abstain with None.
+    pub fn cast_vote(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        outcome: Option<&str>,
+        planets: &BTreeSet<String>,
+    ) -> Result<(), &'static str> {
+        let mut game = self.clone();
+        let mut next = state.clone();
+        game.cast_vote_inner(&mut next, board, seat, outcome, planets)?;
+        *self = game;
+        *state = next;
+        Ok(())
+    }
+
+    fn cast_vote_inner(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        outcome: Option<&str>,
+        planets: &BTreeSet<String>,
+    ) -> Result<(), &'static str> {
+        if self.agenda.current(self.speaker) != Some(seat)
+            || self
+                .agenda
+                .session
+                .as_ref()
+                .is_some_and(|s| !s.tied.is_empty())
+        {
+            return Err("It is not this player's vote");
+        }
+        let votes = if let Some(outcome) = outcome {
+            if !self
+                .agenda_options(state)
+                .iter()
+                .any(|(id, _)| id == outcome)
+            {
+                return Err("Invalid agenda outcome");
+            }
+            let single_vote = self.agenda.has_law("representative_government");
+            if single_vote && !planets.is_empty() {
+                return Err("Planets cannot be exhausted under Representative Government");
+            }
+            let mut votes = u32::from(single_vote);
+            for planet in planets {
+                if state.production.exhausted.contains(&(seat, planet.clone())) {
+                    return Err("Planet exhausted");
+                }
+                let key = state
+                    .planet_owners
+                    .iter()
+                    .find_map(|(k, &o)| (o == seat && &k.1 == planet).then_some(k))
+                    .ok_or("Planet not controlled")?;
+                votes += u32::from(
+                    *state
+                        .production
+                        .influence
+                        .get(key)
+                        .ok_or("Missing influence")?,
+                );
+            }
+            if votes == 0 {
+                return Err("Select planets with influence or abstain");
+            }
+            for planet in planets {
+                state.production.exhausted.insert((seat, planet.clone()));
+            }
+            votes
+        } else {
+            if !planets.is_empty() {
+                return Err("Abstaining cannot exhaust planets");
+            }
+            0
+        };
+        let session = self.agenda.session.as_mut().ok_or("No agenda")?;
+        session.votes.push(Vote {
+            seat,
+            outcome: outcome.map(str::to_owned),
+            votes,
+        });
+        if session.votes.len() == session.order.len() {
+            let mut tally: BTreeMap<String, u32> = self
+                .agenda_options(state)
+                .into_iter()
+                .map(|(k, _)| (k, 0))
+                .collect();
+            for vote in &self.agenda.session.as_ref().unwrap().votes {
+                if let Some(id) = &vote.outcome {
+                    *tally.get_mut(id).ok_or("Invalid vote")? += vote.votes;
+                }
+            }
+            let max = tally.values().copied().max().ok_or("No outcomes")?;
+            let tied: Vec<_> = tally
+                .into_iter()
+                .filter(|(_, v)| *v == max)
+                .map(|(k, _)| k)
+                .collect();
+            if tied.len() == 1 {
+                self.resolve_agenda(state, board, &tied[0], None)?;
+            } else {
+                self.agenda.session.as_mut().unwrap().tied = tied;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn break_agenda_tie(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        outcome: &str,
+    ) -> Result<(), &'static str> {
+        if seat != self.speaker
+            || !self
+                .agenda
+                .session
+                .as_ref()
+                .is_some_and(|s| s.tied.contains(&outcome.to_owned()))
+        {
+            return Err("Invalid tie decision");
+        }
+        let mut game = self.clone();
+        let mut next = state.clone();
+        let pending = game
+            .agenda
+            .session
+            .as_ref()
+            .and_then(|s| s.pending_outcome.clone());
+        if let Some(original) = pending {
+            let elected = outcome
+                .strip_prefix("player:")
+                .and_then(|s| s.parse().ok())
+                .ok_or("Invalid player")?;
+            game.resolve_agenda(&mut next, board, &original, Some(elected))?;
+        } else {
+            game.resolve_agenda(&mut next, board, outcome, None)?;
+        }
+        *self = game;
+        *state = next;
+        Ok(())
+    }
+
+    fn resolve_agenda(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        outcome: &str,
+        award: Option<Seat>,
+    ) -> Result<(), &'static str> {
+        let mut session = self.agenda.session.take().ok_or("No agenda")?;
+        let alias = session.card.alias.as_str();
+        let elected = outcome
+            .strip_prefix("player:")
+            .and_then(|s| s.parse::<usize>().ok());
+        let for_voters: Vec<_> = session
+            .votes
+            .iter()
+            .filter(|v| v.outcome.as_deref() == Some("for"))
+            .map(|v| v.seat)
+            .collect();
+        match alias {
+            "economic_equality" => {
+                for seat in 0..self.players.len() {
+                    state
+                        .production
+                        .trade_goods
+                        .insert(seat, if outcome == "for" { 5 } else { 0 });
+                }
+            }
+            "mutiny" => {
+                for seat in for_voters {
+                    if outcome == "for" {
+                        self.players[seat].points = self.players[seat].points.saturating_add(1);
+                    } else {
+                        self.players[seat].points = self.players[seat].points.saturating_sub(1);
+                    }
+                }
+            }
+            "unconventional" => {
+                for seat in for_voters {
+                    if outcome == "for" {
+                        self.draw_actions(seat, 2);
+                    } else {
+                        self.discard_actions(seat);
+                    }
+                }
+            }
+            "representative_government" => {
+                if outcome == "against" {
+                    self.agenda.exhaust_cultural.extend(
+                        session
+                            .votes
+                            .iter()
+                            .filter(|v| v.outcome.as_deref() == Some("against"))
+                            .map(|v| v.seat),
+                    );
+                }
+            }
+            "seed_empire" => {
+                let points = if outcome == "for" {
+                    self.players.iter().map(|p| p.points).max()
+                } else {
+                    self.players.iter().map(|p| p.points).min()
+                }
+                .ok_or("No players")?;
+                let tied: Vec<_> = self
+                    .players
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, p)| p.points == points)
+                    .map(|(i, _)| i)
+                    .collect();
+                let seat = if let Some(seat) = award {
+                    if !tied.contains(&seat) {
+                        return Err("Invalid elected player");
+                    }
+                    seat
+                } else if tied.len() == 1 {
+                    tied[0]
+                } else {
+                    session.tied = tied.iter().map(|s| format!("player:{s}")).collect();
+                    session.pending_outcome = Some(outcome.into());
+                    self.agenda.session = Some(session);
+                    return Ok(());
+                };
+                self.players[seat].points = self.players[seat].points.saturating_add(1);
+            }
+            "secret" => self.draw_secret(elected.ok_or("Missing elected player")?),
+            "minister_antiquities" => self.draw_relic(elected.ok_or("Missing elected player")?),
+            "plowshares" => {
+                if outcome == "for" {
+                    let mut groups: BTreeMap<(Seat, Hex, String), Vec<u64>> = BTreeMap::new();
+                    for u in state.units.values().filter(|u| u.kind == Kind::Infantry) {
+                        if let Location::Planet { system, ref planet } = u.location {
+                            groups
+                                .entry((u.owner, system, planet.clone()))
+                                .or_default()
+                                .push(u.id);
+                        }
+                    }
+                    for ((seat, _, _), units) in groups {
+                        let n = (units.len() + 1) / 2;
+                        for id in units.into_iter().take(n) {
+                            state.units.remove(&id);
+                        }
+                        *state.production.trade_goods.entry(seat).or_default() += n as u16;
+                    }
+                } else {
+                    let planets: Vec<_> = state
+                        .planet_owners
+                        .iter()
+                        .map(|((h, p), &s)| (*h, p.clone(), s))
+                        .collect();
+                    for (system, planet, seat) in planets {
+                        Self::place_unit(
+                            state,
+                            seat,
+                            Kind::Infantry,
+                            Location::Planet { system, planet },
+                        )?;
+                    }
+                }
+            }
+            "standardization" => {
+                let seat = elected.ok_or("Missing elected player")?;
+                let tactical = state.reserves.entry(seat).or_default();
+                *tactical = (*tactical).min(3);
+                let fleet = state.production.fleet_supply.entry(seat).or_default();
+                *fleet = (*fleet).min(3);
+                self.players[seat].strategic = self.players[seat].strategic.min(2);
+                let mut free = self.reinforcements(state, seat);
+                let t = (3 - state.reserves[&seat]).min(free as u8);
+                *state.reserves.entry(seat).or_default() += t;
+                free -= u16::from(t);
+                let f = (3 - state.production.fleet_supply[&seat]).min(free);
+                *state.production.fleet_supply.entry(seat).or_default() += f;
+                free -= f;
+                self.players[seat].strategic += (2 - self.players[seat].strategic).min(free as u8);
+            }
+            "minister_policy"
+            | "minister_sciences"
+            | "minister_exploration"
+            | "minister_commerce" => {
+                elected.ok_or("Missing elected player")?;
+            }
+            "senate_sanctuary" | "terraforming_initiative" => {
+                let planet = outcome
+                    .strip_prefix("planet:")
+                    .ok_or("Missing elected planet")?;
+                let key = state
+                    .planet_owners
+                    .keys()
+                    .find(|k| k.1 == planet)
+                    .cloned()
+                    .ok_or("Planet unavailable")?;
+                *state
+                    .production
+                    .influence
+                    .get_mut(&key)
+                    .ok_or("Missing influence")? += if alias == "senate_sanctuary" { 2 } else { 1 };
+                if alias == "terraforming_initiative" {
+                    *state
+                        .production
+                        .resources
+                        .get_mut(&key)
+                        .ok_or("Missing resources")? += 1;
+                }
+                if let Some(info) = state.planet_info.get_mut(&key) {
+                    info.attachments = info.attachments.saturating_add(1);
+                }
+            }
+            _ => return Err("Unsupported agenda"),
+        }
+        if session.card.kind == "Law" && (session.card.target != "For/Against" || outcome == "for")
+        {
+            self.agenda.laws.push(Law {
+                card: session.card,
+                target: outcome.into(),
+            });
+        } else {
+            self.agenda.discard.push(session.card);
+        }
+        if let Some(seat) = self.players.iter().position(|p| p.points >= 10) {
+            self.winner = Some(seat);
+            return Ok(());
+        }
+        if session.number == 1 {
+            self.open_agenda(board, 2)?;
+        } else {
+            state.production.exhausted.clear();
+            for (key, &seat) in &state.planet_owners {
+                if self.agenda.exhaust_cultural.contains(&seat)
+                    && state
+                        .planet_info
+                        .get(key)
+                        .and_then(|p| p.trait_name.as_deref())
+                        .is_some_and(|t| t.split(',').any(|v| v.trim() == "CULTURAL"))
+                {
+                    state.production.exhausted.insert((seat, key.1.clone()));
+                }
+            }
+            self.agenda.exhaust_cultural.clear();
+            self.begin_draft()?;
+        }
+        Ok(())
+    }
+}

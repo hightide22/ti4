@@ -133,7 +133,7 @@ fn status_and_public_scoring_validate_payments() {
         )
         .unwrap();
     }
-    game.next_round().unwrap();
+    game.next_round(&board).unwrap();
     assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
     assert_eq!(game.turns.round(), 2);
 }
@@ -171,7 +171,7 @@ fn computer_players_complete_multiple_rounds() {
             if !game.status_started() {
                 game.finish_status(&mut state).unwrap();
             } else if game.pending_allocation().is_none() {
-                game.next_round().unwrap();
+                game.next_round(&board).unwrap();
             } else {
                 panic!("Bot failed to allocate commands");
             }
@@ -329,4 +329,242 @@ fn starter_setup_loads_each_supported_faction() {
             factions[1].clone()
         ])
         .is_err());
+}
+
+fn enter_agenda(board: &Board, state: &mut ti4_core::tactical::TacticalState, game: &mut Game) {
+    draft(game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.custodians_removed = true;
+    game.finish_status(state).unwrap();
+    while let Some((seat, count)) = game.pending_allocation() {
+        game.allocate_status(
+            state,
+            seat,
+            Allocation {
+                tactical: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    game.next_round(board).unwrap();
+    assert_eq!(game.turns.phase(), &Phase::Agenda);
+}
+
+#[test]
+fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![card("minister_policy"), card("economic_equality")];
+    enter_agenda(&board, &mut state, &mut game);
+    let first = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote(&mut state, &board, first, Some("invalid"), &BTreeSet::new())
+        .is_err());
+    assert_eq!(game.agenda.current(game.speaker), Some(first));
+    let mut spent = Vec::new();
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(k, &s)| {
+                s == seat && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+            })
+            .unwrap()
+            .0
+             .1
+            .clone();
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            Some("for"),
+            &[planet.clone()].into(),
+        )
+        .unwrap();
+        spent.push((seat, planet));
+    }
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+    assert!(spent.iter().all(|p| state.production.exhausted.contains(p)));
+    assert!(state.production.trade_goods.values().all(|&n| n == 5));
+    let seat = game.agenda.current(game.speaker).unwrap();
+    let invalid: BTreeSet<_> = [spent.iter().find(|(s, _)| *s == seat).unwrap().1.clone()].into();
+    assert!(game
+        .cast_vote(&mut state, &board, seat, Some("player:0"), &invalid)
+        .is_err());
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    assert!(!game.agenda.session.as_ref().unwrap().tied.is_empty());
+    game.break_agenda_tie(&mut state, &board, game.speaker, "player:0")
+        .unwrap();
+    assert!(game.agenda.owned_by("minister_policy", 0));
+    assert!(state.production.exhausted.is_empty());
+    assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
+}
+
+#[test]
+fn agenda_planet_law_updates_values() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "terraforming_initiative")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "secret")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, first];
+    enter_agenda(&board, &mut state, &mut game);
+    let key = state.planet_owners.keys().next().unwrap().clone();
+    let old = (
+        state.production.resources[&key],
+        state.production.influence[&key],
+    );
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(
+        &mut state,
+        &board,
+        game.speaker,
+        &format!("planet:{}", key.1),
+    )
+    .unwrap();
+    assert_eq!(state.production.resources[&key], old.0 + 1);
+    assert_eq!(state.production.influence[&key], old.1 + 1);
+    assert_eq!(state.planet_info[&key].attachments, 1);
+}
+
+#[test]
+fn representative_government_changes_the_second_vote() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "representative_government")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, first];
+    enter_agenda(&board, &mut state, &mut game);
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+        .unwrap();
+    assert!(game.agenda.has_law("representative_government"));
+    let seat = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(_, &owner)| owner == seat)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    assert!(game
+        .cast_vote(&mut state, &board, seat, Some("for"), &[planet].into())
+        .is_err());
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, Some("for"), &BTreeSet::new())
+            .unwrap();
+    }
+    assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
+    assert!(state.production.exhausted.is_empty());
+}
+
+#[test]
+fn seed_empire_requires_speaker_to_choose_tied_players() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "seed_empire")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "secret")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, first];
+    enter_agenda(&board, &mut state, &mut game);
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+        .unwrap();
+    assert!(game
+        .agenda
+        .session
+        .as_ref()
+        .unwrap()
+        .pending_outcome
+        .is_some());
+    game.break_agenda_tie(&mut state, &board, game.speaker, "player:1")
+        .unwrap();
+    assert_eq!(game.players[1].points, 1);
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
 }

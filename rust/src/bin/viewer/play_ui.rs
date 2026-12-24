@@ -25,6 +25,7 @@ enum Mode {
     Strategies,
     Strategy,
     Status(Seat),
+    Agenda,
     Score(Seat, String),
     SecretScore(Seat, String),
     Allocate(Seat, u8),
@@ -69,6 +70,7 @@ enum Op {
     TradePartner(Seat),
     TradeAmount(u8, i8),
     TradeCard(bool, usize),
+    AgendaOption(String),
     UnitId(u64),
     GroundAt(Hex, String),
     Forge(Kind),
@@ -508,6 +510,51 @@ impl PlayUi {
                 }
                 format!("Seat {} | Play strategy", seat + 1)
             }
+            Mode::Agenda => {
+                let Some(session) = game.agenda.session.as_ref() else {
+                    return ("Agenda".into(), rows);
+                };
+                let seat = game.agenda.current(game.speaker).unwrap_or(game.speaker);
+                for (id, label) in game.agenda_options(state) {
+                    if session.tied.is_empty() || session.tied.contains(&id) {
+                        rows.push(row(
+                            format!("{} {label}", mark(self.form.public.as_ref() == Some(&id))),
+                            Op::AgendaOption(id),
+                        ));
+                    }
+                }
+                if session.tied.is_empty() && !game.agenda.has_law("representative_government") {
+                    for (key, &owner) in &state.planet_owners {
+                        if owner == seat
+                            && !state.production.exhausted.contains(&(seat, key.1.clone()))
+                        {
+                            let influence =
+                                state.production.influence.get(key).copied().unwrap_or(0);
+                            if influence > 0 {
+                                rows.push(row(
+                                    format!(
+                                        "{} {} ({influence} votes)",
+                                        mark(self.form.payment.planets.contains(&key.1)),
+                                        key.1
+                                    ),
+                                    Op::PayPlanet(key.1.clone(), 5),
+                                ));
+                            }
+                        }
+                    }
+                }
+                format!(
+                    "Agenda {} | {} | Seat {}{}",
+                    session.number,
+                    session.card.name,
+                    seat + 1,
+                    if session.tied.is_empty() {
+                        " votes"
+                    } else {
+                        " breaks tie"
+                    }
+                )
+            }
             Mode::Status(seat) => {
                 for card in &game.public {
                     if !game.players[*seat].scored_public.contains(&card.alias) {
@@ -895,6 +942,26 @@ impl PlayUi {
                 game.score_secret(state, board, seat, &alias, &self.form.discard)
             }
             Mode::Allocate(seat, _) => game.allocate_status(state, seat, self.form.allocation),
+            Mode::Agenda => (|| -> Result<(), &'static str> {
+                let seat = game.agenda.current(game.speaker).ok_or("No agenda vote")?;
+                if game
+                    .agenda
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.tied.is_empty())
+                {
+                    let outcome = self.form.public.as_deref().ok_or("Choose a tied outcome")?;
+                    game.break_agenda_tie(state, board, seat, outcome)
+                } else {
+                    game.cast_vote(
+                        state,
+                        board,
+                        seat,
+                        self.form.public.as_deref(),
+                        &self.form.payment.planets,
+                    )
+                }
+            })(),
             Mode::Trade => game.trade(state, board, self.form.trade.clone()),
             Mode::Explore => game.resolve_exploration(state, None),
             Mode::Custodians => game.resolve_custodians(state, Some(&self.form.payment)),
@@ -955,7 +1022,7 @@ impl PlayUi {
             Mode::Score(seat, _) => self.advance_status(game, state, seat),
             Mode::SecretScore(seat, _) => self.advance_status(game, state, seat),
             Mode::Allocate(_, _) => self.mode(Mode::Idle),
-            Mode::Explore | Mode::Custodians => self.mode(Mode::Idle),
+            Mode::Explore | Mode::Custodians | Mode::Agenda => self.mode(Mode::Idle),
             Mode::Freelancers | Mode::Fragments | Mode::Component(_) | Mode::Trade => {
                 self.mode(Mode::Idle)
             }
@@ -1009,6 +1076,7 @@ impl PlayUi {
                     cards.insert(index);
                 }
             }
+            Op::AgendaOption(id) => self.form.public = Some(id),
             Op::Influence => {
                 self.form.influence = !self.form.influence;
                 self.form.payment = Payment::default();
@@ -1139,6 +1207,21 @@ impl PlayUi {
                     Ok(()) => self.mode(Mode::Idle),
                     Err(e) => self.error = e.into(),
                 },
+                Mode::Agenda => {
+                    if let Some(seat) = game.agenda.current(game.speaker) {
+                        if game
+                            .agenda
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| s.tied.is_empty())
+                        {
+                            match game.cast_vote(state, board, seat, None, &Default::default()) {
+                                Ok(()) => self.mode(Mode::Idle),
+                                Err(e) => self.error = e.into(),
+                            }
+                        }
+                    }
+                }
                 Mode::Status(seat) => self.advance_status(game, state, seat),
                 Mode::Strategy => match game.decline() {
                     Ok(()) if game.strategy.is_some() => self.strategy_mode(game, state),
@@ -1169,6 +1252,8 @@ impl PlayUi {
                 self.strategy_mode(game, state);
             } else if matches!(game.turns.phase(), Phase::Draft { .. }) {
                 self.mode(Mode::Draft);
+            } else if game.turns.phase() == &Phase::Agenda {
+                self.mode(Mode::Agenda);
             } else if game.turns.phase() == &Phase::Status {
                 if !game.status_started() {
                     self.mode(Mode::Status(self.human.unwrap_or(0)));
@@ -1176,8 +1261,8 @@ impl PlayUi {
                     self.mode(Mode::Allocate(seat, count));
                     self.form.allocation.tactical = count;
                 } else {
-                    match game.next_round() {
-                        Ok(()) => self.mode(Mode::Draft),
+                    match game.next_round(board) {
+                        Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }
                 }
@@ -1311,6 +1396,35 @@ impl PlayUi {
                 if i == self.cursor { GOLD } else { WHITE },
             );
         }
+        if matches!(self.mode, Mode::Agenda) {
+            if let Some(session) = &game.agenda.session {
+                let x = screen_width() * 0.55;
+                let text = if session.card.text2.is_empty() {
+                    session.card.text1.clone()
+                } else {
+                    format!("{}  {}", session.card.text1, session.card.text2)
+                };
+                let mut line = String::new();
+                let mut y = 130.0;
+                for word in text.split_whitespace() {
+                    let next = if line.is_empty() {
+                        word.to_owned()
+                    } else {
+                        format!("{line} {word}")
+                    };
+                    if !line.is_empty()
+                        && measure_text(&next, None, 18, 1.0).width > screen_width() - x - 28.0
+                    {
+                        draw_text(&line, x, y, 18.0, LIGHTGRAY);
+                        y += 23.0;
+                        line = word.to_owned();
+                    } else {
+                        line = next;
+                    }
+                }
+                draw_text(&line, x, y, 18.0, LIGHTGRAY);
+            }
+        }
         if matches!(self.mode, Mode::Explore) {
             if let Some(offer) = game.exploration.pending.front() {
                 let x = screen_width() * 0.53;
@@ -1337,6 +1451,10 @@ impl PlayUi {
         }
         draw_text(&self.error, 32.0, screen_height() - 55.0, 18.0, ORANGE);
         let hint = match self.mode {
+            Mode::Agenda if game.agenda.has_law("representative_government") => {
+                "Select outcome | Enter: cast 1 vote | D: abstain"
+            }
+            Mode::Agenda => "Select outcome and planets | Enter: vote | D: abstain",
             Mode::Draft | Mode::Strategies | Mode::Status(_) => {
                 "Click / Space: select | Arrows: navigate | D: skip status"
             }

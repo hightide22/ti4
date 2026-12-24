@@ -181,6 +181,51 @@ impl Bot {
                 }
                 Ok(false)
             }
+            Phase::Agenda => {
+                let seat = game.agenda.current(game.speaker).ok_or("No agenda vote")?;
+                if seat == human {
+                    return Ok(false);
+                }
+                let session = game.agenda.session.as_ref().ok_or("No agenda")?;
+                let options = game.agenda_options(state);
+                if !session.tied.is_empty() {
+                    let choice = session.tied[0].clone();
+                    game.break_agenda_tie(state, board, seat, &choice)?;
+                } else {
+                    let choice = options
+                        .iter()
+                        .find(|(id, _)| id == &format!("player:{seat}"))
+                        .or_else(|| {
+                            options.iter().find(|(id, _)| {
+                                id.strip_prefix("planet:").is_some_and(|p| {
+                                    state
+                                        .planet_owners
+                                        .iter()
+                                        .any(|((_, name), &owner)| owner == seat && name == p)
+                                })
+                            })
+                        })
+                        .or_else(|| options.first());
+                    let planets: BTreeSet<_> = state
+                        .planet_owners
+                        .iter()
+                        .filter(|(key, &owner)| {
+                            owner == seat
+                                && !state.production.exhausted.contains(&(seat, key.1.clone()))
+                                && state.production.influence.get(*key).copied().unwrap_or(0) > 0
+                        })
+                        .map(|(key, _)| key.1.clone())
+                        .collect();
+                    let single = game.agenda.has_law("representative_government");
+                    if let Some((id, _)) = choice.filter(|_| single || !planets.is_empty()) {
+                        let votes = if single { BTreeSet::new() } else { planets };
+                        game.cast_vote(state, board, seat, Some(id), &votes)?;
+                    } else {
+                        game.cast_vote(state, board, seat, None, &BTreeSet::new())?;
+                    }
+                }
+                Ok(true)
+            }
         }
     }
 
@@ -385,7 +430,10 @@ impl Bot {
                 }
             }
             7 => {
-                let cost = if s.primary || game.players[seat].faction == "jolnar" {
+                let cost = if s.primary
+                    || game.players[seat].faction == "jolnar"
+                    || game.agenda.owned_by("minister_sciences", seat)
+                {
                     0
                 } else {
                     4

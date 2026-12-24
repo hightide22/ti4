@@ -28,18 +28,21 @@ Pass a map path before the options to use another starting map. The viewer reads
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Press **E** to end the turn or pass when eligible. Press **F5** between actions to save and **F9** to load. Loading replaces the current game. The local save is `saves/rust-game.json` and includes hidden decks and random state. Keep it private.
+- After the custodians token is removed, two agendas are resolved after each status phase. Select an outcome and ready planets to exhaust for votes. Press **Enter** to vote or **D** to abstain. The speaker breaks ties.
 
 The old unrestricted tactical viewer is available with `--sandbox`.
 
 ## Implemented systems
 
-The Rust core includes draft and initiative, strategy cards and secondaries, tactical movement and transport, basic space and ground combat, production, technology research and upgrades, planet exploration, fragments and relic draws, public and several secret objectives, status allocation, basic transactions and local saves. The computer opponents use the same game commands and can advance through rounds. The viewer retains the existing asset identifiers and uses a GPU-rendered window.
+The Rust core includes draft and initiative, strategy cards and secondaries, tactical movement and transport, basic space and ground combat, production, technology research and upgrades, planet exploration, fragments and relic draws, public and several secret objectives, status allocation, basic transactions, agenda voting and local saves. The computer opponents use the same game commands and can advance through rounds. The viewer retains the existing asset identifiers and uses a GPU-rendered window.
 
-Rules still requiring work include many faction and leader abilities, most action-card effects, several technology and relic effects, advanced combat steps such as space cannon, bombardment and retreat, event-based secret objectives, and complete transaction reactions. The Rust game has no agenda phase or Thunder's Edge implementation. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
+Rules still requiring work include many faction and leader abilities, most action-card effects, several technology and relic effects, advanced combat steps such as space cannon, bombardment and retreat, event-based secret objectives, and complete transaction reactions. The agenda deck currently contains 14 supported cards from the base game and Prophecy of Kings. Other agendas and their effects remain to be ported. Agenda-phase transactions and riders are not implemented. Thunder's Edge is still pending. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
+
+Agenda timing and voting follow the [Fantasy Flight Games rules reference](https://images-cdn.fantasyflightgames.com/filer_public/e3/ae/e3ae7182-66db-4d58-ad20-83a6b87dec25/ti4_living_rules_reference_v1_3_web.pdf). Card text is loaded from the local component data.
 
 ## Architecture and expansion work
 
-`game.rs` owns the game lifecycle, decks and scoring. `turns.rs` schedules turns. `tactical.rs`, `combat.rs`, `production.rs`, `technology.rs`, `exploration.rs`, `objectives.rs`, `secrets.rs` and `transactions.rs` implement rules without a window. `bot.rs` submits commands to the same controllers as the UI. `save.rs` stores a versioned snapshot and checks the map on load. The viewer and its forms live under `src/bin/`.
+`game.rs` owns the game lifecycle, decks and scoring. `turns.rs` schedules turns. `tactical.rs`, `combat.rs`, `production.rs`, `technology.rs`, `exploration.rs`, `objectives.rs`, `secrets.rs`, `agenda.rs` and `transactions.rs` implement rules without a window. `bot.rs` submits commands to the same controllers as the UI. `save.rs` stores a versioned snapshot and checks the map on load. The viewer and its forms live under `src/bin/`.
 
 For an expansion, add its catalog data and explicit rules to the relevant core modules, then add UI choices and bot decisions. New phases and persistent state also need save-version and regression tests. Thunder's Edge needs additional systems, including breakthroughs, the expedition, the Fracture and Galactic Events. Twilight's Fall needs its own setup and turn rules.
 
@@ -50,6 +53,7 @@ cargo test --locked --manifest-path rust/Cargo.toml --features viewer
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --game-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --setup-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --agenda-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

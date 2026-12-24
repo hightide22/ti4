@@ -6,6 +6,7 @@ pub enum Phase {
     Draft { cursor: usize },
     Action,
     Status,
+    Agenda,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -164,8 +165,16 @@ impl TurnOrder {
     }
 
     /// The caller must resolve status and command allocation before this call.
+    pub(crate) fn begin_agenda(&mut self) -> Result<(), &'static str> {
+        if self.phase != Phase::Status {
+            return Err("Status is not active");
+        }
+        self.phase = Phase::Agenda;
+        Ok(())
+    }
+
     pub fn begin_next_draft(&mut self, speaker: usize) -> Result<(), &'static str> {
-        if self.phase != Phase::Status || speaker >= self.seats {
+        if !matches!(self.phase, Phase::Status | Phase::Agenda) || speaker >= self.seats {
             return Err("Cannot start draft");
         }
         self.speaker = speaker;

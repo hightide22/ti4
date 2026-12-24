@@ -1,6 +1,7 @@
 //! Game lifecycle and resumable strategy-card resolution. UI and AI submit
 //! the same choices. A rejected choice leaves both game and board unchanged.
 use crate::{
+    agenda,
     board::Board,
     exploration,
     hex::Hex,
@@ -32,6 +33,7 @@ pub struct Card {
 
 #[derive(Debug, Clone, Default)]
 pub struct Decks {
+    pub agendas: Vec<agenda::Card>,
     pub actions: Vec<Card>,
     pub secrets: Vec<Card>,
     pub public: Vec<Card>,
@@ -52,6 +54,7 @@ impl Decks {
                 .collect())
         }
         Ok(Self {
+            agendas: agenda::load(resources)?,
             exploration: exploration::Decks::load(resources)?,
             relics: {
                 let mut relics = cards(resources, "relics/pok.json", &["pok"])?;
@@ -265,6 +268,8 @@ pub struct Game {
     pub exploration: exploration::Decks,
     pub custodians: Option<(Seat, Hex, String)>,
     pub custodians_removed: bool,
+    #[serde(default)]
+    pub agenda: agenda::State,
     pub(crate) traded_with: BTreeSet<Seat>,
     public_deck: Vec<Card>,
     action_deck: Vec<Card>,
@@ -278,6 +283,19 @@ pub struct Game {
 }
 
 impl Game {
+    /// Populate the agenda deck when loading a save from before agendas existed.
+    pub fn migrate_agendas(&mut self, resources: &Path) -> Result<(), String> {
+        if self.agenda.deck.is_empty()
+            && self.agenda.discard.is_empty()
+            && self.agenda.laws.is_empty()
+            && self.agenda.session.is_none()
+        {
+            self.agenda.deck = agenda::load(resources)?;
+            Self::shuffle(&mut self.rng, &mut self.agenda.deck);
+        }
+        Ok(())
+    }
+
     pub fn new(
         players: Vec<(String, u8)>,
         speaker: Seat,
@@ -309,6 +327,7 @@ impl Game {
             exploration: decks.exploration,
             custodians: None,
             custodians_removed: false,
+            agenda: agenda::State::new(decks.agendas),
             traded_with: BTreeSet::new(),
             public_deck: decks.public,
             action_deck: decks.actions,
@@ -323,6 +342,7 @@ impl Game {
         Self::shuffle(&mut game.rng, &mut game.action_deck);
         Self::shuffle(&mut game.rng, &mut game.secret_deck);
         Self::shuffle(&mut game.rng, &mut game.relic_deck);
+        Self::shuffle(&mut game.rng, &mut game.agenda.deck);
         for deck in game.exploration.decks.values_mut() {
             Self::shuffle(&mut game.rng, deck);
         }
@@ -371,7 +391,7 @@ impl Game {
         }
     }
 
-    fn draw_secret(&mut self, seat: Seat) {
+    pub(crate) fn draw_secret(&mut self, seat: Seat) {
         if self.players[seat].secrets.len() + self.players[seat].scored_secrets.len() < 3 {
             if let Some(card) = self.secret_deck.pop() {
                 self.players[seat].secrets.push(card);
@@ -379,7 +399,7 @@ impl Game {
         }
     }
 
-    fn draw_actions(&mut self, seat: Seat, count: usize) {
+    pub(crate) fn draw_actions(&mut self, seat: Seat, count: usize) {
         let limit = if self.players[seat].faction == "yssaril" {
             usize::MAX
         } else {
@@ -449,6 +469,9 @@ impl Game {
                 self.custodians = Some((seat, system, planet));
                 continue;
             }
+            if self.agenda.owned_by("minister_exploration", seat) {
+                *state.production.trade_goods.entry(seat).or_default() += 1;
+            }
             let Some(info) = state.planet_info.get(&(system, planet.clone())) else {
                 continue;
             };
@@ -498,7 +521,7 @@ impl Game {
         Ok(())
     }
 
-    fn place_unit(
+    pub(crate) fn place_unit(
         state: &mut TacticalState,
         seat: Seat,
         kind: Kind,
@@ -988,6 +1011,12 @@ impl Game {
                     return Err("Only primary selects trade recipients");
                 }
                 self.players[seat].commodities = self.players[seat].commodity_limit;
+                if self.agenda.owned_by("minister_commerce", seat) {
+                    let neighbors = (0..self.players.len())
+                        .filter(|&other| self.are_neighbors(state, board, seat, other))
+                        .count();
+                    *state.production.trade_goods.entry(seat).or_default() += neighbors as u16;
+                }
             }
             (6, Choice::Warfare { remove, allocation }) if s.primary => {
                 if remove.is_none()
@@ -1039,7 +1068,9 @@ impl Game {
                     return Err("Invalid research count");
                 }
                 for (i, r) in research.into_iter().enumerate() {
-                    let cost = if !s.primary && i == 0 && self.players[seat].faction != "jolnar" {
+                    let cost = if self.agenda.owned_by("minister_sciences", seat) {
+                        0
+                    } else if !s.primary && i == 0 && self.players[seat].faction != "jolnar" {
                         4
                     } else if i == 1 {
                         6
@@ -1137,6 +1168,9 @@ impl Game {
             next.planet_owners.insert((system, planet), seat);
             *state = next;
             self.custodians_removed = true;
+            if self.agenda.owned_by("minister_exploration", seat) {
+                *state.production.trade_goods.entry(seat).or_default() += 1;
+            }
             self.players[seat].points = self.players[seat].points.saturating_add(1);
             if self.players[seat].points >= 10 {
                 self.winner = Some(seat);
@@ -1303,7 +1337,7 @@ impl Game {
         Ok(())
     }
 
-    fn draw_relic(&mut self, seat: Seat) {
+    pub(crate) fn draw_relic(&mut self, seat: Seat) {
         if let Some(card) = self.relic_deck.pop() {
             if card.alias == "shard" {
                 self.players[seat].points = self.players[seat].points.saturating_add(1);
@@ -1546,6 +1580,9 @@ impl Game {
                 1
             };
             self.draw_actions(seat, count);
+            if self.agenda.owned_by("minister_policy", seat) {
+                self.draw_actions(seat, 1);
+            }
         }
         let mut pending = BTreeMap::new();
         for seat in 0..self.players.len() {
@@ -1589,10 +1626,35 @@ impl Game {
         Ok(())
     }
 
-    pub fn next_round(&mut self) -> Result<(), &'static str> {
+    pub fn next_round(&mut self, board: &Board) -> Result<(), &'static str> {
         if self.status_pending.is_none() || self.pending_allocation().is_some() {
             return Err("Allocate command tokens first");
         }
+        if self.custodians_removed
+            && (!self.agenda.deck.is_empty() || !self.agenda.discard.is_empty())
+        {
+            self.turns.begin_agenda()?;
+            self.status_pending = None;
+            self.open_agenda(board, 1)?;
+            return Ok(());
+        }
+        self.begin_draft()
+    }
+
+    pub(crate) fn open_agenda(&mut self, board: &Board, number: u8) -> Result<(), &'static str> {
+        if self.agenda.deck.is_empty() {
+            self.agenda.deck.append(&mut self.agenda.discard);
+            Self::shuffle(&mut self.rng, &mut self.agenda.deck);
+        }
+        self.agenda
+            .open(board, self.speaker, self.players.len(), number)
+    }
+
+    pub(crate) fn discard_actions(&mut self, seat: Seat) {
+        self.action_discard.append(&mut self.players[seat].actions);
+    }
+
+    pub(crate) fn begin_draft(&mut self) -> Result<(), &'static str> {
         self.turns.begin_next_draft(self.speaker)?;
         self.status_pending = None;
         self.scored_status.clear();

@@ -55,8 +55,17 @@ impl Game {
         if a == "hacan" || b == "hacan" {
             return true;
         }
-        let first = occupied(state, active);
-        let second = occupied(state, partner);
+        self.are_neighbors(state, board, active, partner)
+    }
+
+    pub fn are_neighbors(&self, state: &TacticalState, board: &Board, a: Seat, b: Seat) -> bool {
+        if a == b || a >= self.players.len() || b >= self.players.len() {
+            return false;
+        }
+        let first = occupied(state, a);
+        let second = occupied(state, b);
+        let a = &self.players[a].faction;
+        let b = &self.players[b].faction;
         let ghost = a == "ghost" || b == "ghost";
         first.iter().any(|h| {
             second.iter().any(|other| {
