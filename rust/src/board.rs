@@ -1,9 +1,9 @@
 use crate::hex::Hex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fmt;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Tile {
     #[serde(flatten)]
     pub position: Hex,
@@ -46,6 +46,15 @@ pub struct Board {
     setup: Option<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct FactionSetup {
+    pub alias: String,
+    #[serde(rename = "factionName")]
+    pub name: String,
+    #[serde(rename = "homeSystem")]
+    pub home: String,
+}
+
 impl Board {
     pub fn from_json(json: &str) -> Result<Self, MapError> {
         let map: MapFile = serde_json::from_str(json).map_err(MapError::Json)?;
@@ -67,6 +76,60 @@ impl Board {
 
     pub fn starting_fleets(&self) -> bool {
         self.setup.as_deref() == Some("starting_fleets")
+    }
+
+    /// Replace the starter home systems while preserving their seat colors.
+    pub fn with_factions(&self, factions: &[FactionSetup]) -> Result<Self, String> {
+        let mut board = self.clone();
+        let seats: Vec<_> = board
+            .tiles
+            .values()
+            .filter(|t| t.faction.is_some())
+            .map(|t| t.position)
+            .collect();
+        let unique: std::collections::BTreeSet<_> = factions.iter().map(|f| &f.alias).collect();
+        if seats.len() != factions.len() || unique.len() != factions.len() {
+            return Err("Choose a distinct faction for each seat".into());
+        }
+        if factions.iter().any(|f| f.alias.starts_with("keleres")) {
+            return Err("Council Keleres setup is not supported yet".into());
+        }
+        // Remove the old Creuss home if this board was already configured.
+        board.tiles.retain(|_, t| t.id != "51");
+        for (i, (&position, faction)) in seats.iter().zip(factions).enumerate() {
+            let tile = board
+                .tiles
+                .get_mut(&position)
+                .ok_or("Missing home system")?;
+            tile.id = faction.home.clone();
+            tile.faction = Some(faction.alias.clone());
+            tile.player = Some(format!("Player {} · {}", i + 1, faction.name));
+        }
+        if let Some(index) = factions.iter().position(|f| f.alias == "ghost") {
+            let gate = seats[index];
+            let home = gate
+                .neighbors()
+                .into_iter()
+                .find(|h| !board.tiles.contains_key(h))
+                .or_else(|| {
+                    gate.neighbors()
+                        .into_iter()
+                        .flat_map(|h| h.neighbors())
+                        .find(|h| !board.tiles.contains_key(h))
+                })
+                .ok_or("No space for the Creuss home system")?;
+            let gate_tile = board.tiles.get(&gate).ok_or("Missing Creuss gate")?;
+            let tile = Tile {
+                position: home,
+                id: "51".into(),
+                player: Some("The Ghosts of Creuss".into()),
+                faction: None,
+                unit_color: None,
+                color: gate_tile.color,
+            };
+            board.tiles.insert(home, tile);
+        }
+        Ok(board)
     }
 
     pub fn get(&self, position: Hex) -> Option<&Tile> {

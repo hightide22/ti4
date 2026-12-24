@@ -5,7 +5,7 @@ use crate::{
     production::Profile,
     tactical::{Abilities, Kind, Seat, TacticalState},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -13,7 +13,7 @@ use std::{
 
 type Planet = (Hex, String);
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Technology {
     pub alias: String,
     pub types: Vec<String>,
@@ -30,7 +30,7 @@ impl Technology {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Upgrade {
     pub technology: String,
     pub faction: Option<String>,
@@ -38,7 +38,7 @@ pub struct Upgrade {
     pub profile: Profile,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Catalog {
     pub cards: BTreeMap<String, Technology>,
     pub upgrades: Vec<Upgrade>,
@@ -58,12 +58,13 @@ impl Catalog {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Research {
     pub catalog: Arc<Catalog>,
     pub factions: BTreeMap<Seat, String>,
     pub owned: BTreeMap<Seat, BTreeSet<String>>,
     pub exhausted: BTreeSet<(Seat, String)>,
+    #[serde(with = "crate::serde_pairs")]
     pub specialties: BTreeMap<Planet, Vec<String>>,
 }
 

@@ -2,12 +2,18 @@ use macroquad::prelude::*;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 use ti4_core::{
     board::Board,
-    catalog::load_tactical,
+    catalog::{load_players, load_tactical},
     combat::{Battle, Outcome},
+    game::{Decks, Game},
     hex::Hex,
     production::Order,
     tactical::{Activation, Kind, Location},
 };
+
+#[path = "viewer/play_ui.rs"]
+mod play_ui;
+#[path = "viewer/setup.rs"]
+mod setup;
 
 #[derive(serde::Deserialize)]
 struct System {
@@ -74,15 +80,55 @@ async fn main() {
     let root = root();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke-test");
+    let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
+    let setup_result = if setup_smoke || args.iter().any(|a| a == "--setup") {
+        match setup::choose(&root, &resources, setup_smoke).await {
+            Some(result) => Some(result),
+            None => return,
+        }
+    } else {
+        None
+    };
+    let setup_human = setup_result.as_ref().and_then(|(_, human)| *human);
     let map = args
         .iter()
-        .find(|a| a.as_str() != "--smoke-test")
+        .find(|a| !a.starts_with("--"))
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("maps/three_player.json"));
-    let board =
-        Board::from_json(&fs::read_to_string(map).expect("Cannot read map")).expect("Invalid map");
-    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    let board = if let Some((board, _)) = setup_result {
+        board
+    } else {
+        Board::from_json(&fs::read_to_string(map).expect("Cannot read map")).expect("Invalid map")
+    };
     let mut tactical = load_tactical(&board, &resources).expect("Cannot load tactical catalog");
+    let mut game = if args.iter().any(|a| a == "--sandbox")
+        || smoke
+        || board.tiles().filter(|t| t.faction.is_some()).count() < 3
+    {
+        None
+    } else {
+        Some(
+            Game::new(
+                load_players(&board, &resources).expect("Cannot load players"),
+                0,
+                Decks::load(&resources).expect("Cannot load decks"),
+                0x71_04_2026,
+            )
+            .expect("Cannot start game"),
+        )
+    };
+    let mut play = play_ui::PlayUi::default();
+    let mut human = setup_human.or_else(|| {
+        args.iter()
+            .find_map(|a| a.strip_prefix("--human="))
+            .and_then(|n| n.parse::<usize>().ok())
+            .and_then(|n| n.checked_sub(1))
+            .filter(|&n| game.as_ref().is_some_and(|g| n < g.players.len()))
+    });
+    play.human = human;
+    let mut bot = ti4_core::bot::Bot::default();
     let mut sprites = BTreeMap::new();
     let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
     homes.sort_by_key(|t| t.position);
@@ -115,10 +161,13 @@ async fn main() {
     let mut activation: Option<Activation> = None;
     let mut seat = 0usize;
     let mut notice = String::new();
+    let mut save_feedback = String::new();
+    let mut feedback_frames = 0u32;
     let mut chosen_ship: Option<u64> = None;
     let mut cargo: Vec<u64> = Vec::new();
     let mut battle: Option<Battle> = None;
     let mut battle_choice: Option<(usize, u64)> = None;
+    let mut combat_menu = false;
     let mut space_ready = false;
     let mut landing = false;
     let mut landing_planet: Option<String> = None;
@@ -158,6 +207,45 @@ async fn main() {
     let mut drag: Option<Vec2> = None;
     let mut frames = 0;
     loop {
+        let save_path = root.join("saves/rust-game.json");
+        if feedback_frames > 0 {
+            feedback_frames -= 1;
+        }
+        if activation.is_none() && battle.is_none() && game.is_some() {
+            if is_key_pressed(KeyCode::F5) {
+                save_feedback = if !play.is_idle() {
+                    "Close the current form before saving".into()
+                } else {
+                    match ti4_core::save::write(
+                        &save_path,
+                        &board,
+                        game.as_ref().unwrap(),
+                        &tactical,
+                    ) {
+                        Ok(()) => "Game saved".into(),
+                        Err(e) => format!("Save failed: {e}"),
+                    }
+                };
+                feedback_frames = 240;
+            }
+            if is_key_pressed(KeyCode::F9) {
+                match ti4_core::save::read(&save_path, &board) {
+                    Ok((loaded_game, loaded_state)) => {
+                        game = Some(loaded_game);
+                        tactical = loaded_state;
+                        play = play_ui::PlayUi::default();
+                        play.human = human;
+                        bot = ti4_core::bot::Bot::default();
+                        selected = None;
+                        chosen_ship = None;
+                        cargo.clear();
+                        save_feedback = "Game loaded".into();
+                    }
+                    Err(e) => save_feedback = format!("Load failed: {e}"),
+                }
+                feedback_frames = 240;
+            }
+        }
         let size = vec2(screen_width(), screen_height());
         let panel = 280.0_f32.min(size.x * 0.32);
         let area = size.x - panel;
@@ -168,6 +256,49 @@ async fn main() {
         last_size = size;
         let origin = vec2(area * 0.5, size.y * 0.5);
         let mouse: Vec2 = mouse_position().into();
+        if let Some(g) = game.as_ref() {
+            if activation.is_none() {
+                seat = g.turns.active();
+            }
+        }
+        let bot_acted = if let (Some(g), Some(h)) = (game.as_mut(), human) {
+            match bot.step(g, &mut tactical, &board, h) {
+                Ok(acted) => acted,
+                Err(e) => {
+                    notice = format!("Computer paused: {e}");
+                    human = None;
+                    play.human = None;
+                    false
+                }
+            }
+        } else {
+            false
+        };
+        if bot_acted {
+            play = play_ui::PlayUi::default();
+            play.human = human;
+        }
+        let modal = bot_acted
+            || game.as_mut().is_some_and(|g| {
+                play.update(
+                    g,
+                    &mut tactical,
+                    &board,
+                    activation.is_some() || battle.is_some(),
+                )
+            });
+        // The game form owns input while visible.
+        let is_key_pressed = |key| !modal && macroquad::prelude::is_key_pressed(key);
+        let is_mouse_button_pressed =
+            |key| !modal && macroquad::prelude::is_mouse_button_pressed(key);
+        let is_mouse_button_down = |key| !modal && macroquad::prelude::is_mouse_button_down(key);
+        let mouse_wheel = || {
+            if modal {
+                (0.0, 0.0)
+            } else {
+                macroquad::prelude::mouse_wheel()
+            }
+        };
         if mouse.x < area && !production_open && !landing && battle.is_none() {
             let wheel = mouse_wheel().1;
             if wheel != 0.0 {
@@ -219,14 +350,22 @@ async fn main() {
             (KeyCode::Key5, 4),
             (KeyCode::Key6, 5),
         ] {
-            if is_key_pressed(key) && activation.is_none() && tactical.reserves.contains_key(&index)
+            if game.is_none()
+                && is_key_pressed(key)
+                && activation.is_none()
+                && tactical.reserves.contains_key(&index)
             {
                 seat = index;
             }
         }
         if is_key_pressed(KeyCode::A) && activation.is_none() {
             if let Some(target) = selected {
-                match tactical.activate(&board, seat, target) {
+                let result = if let Some(g) = game.as_ref() {
+                    g.activate(&mut tactical, &board, target)
+                } else {
+                    tactical.activate(&board, seat, target)
+                };
+                match result {
                     Ok(a) => {
                         activation = Some(a);
                         space_ready = false;
@@ -236,7 +375,7 @@ async fn main() {
                 }
             }
         }
-        if is_key_pressed(KeyCode::C) {
+        if is_key_pressed(KeyCode::C) && battle.is_none() && !combat_menu {
             if let Some(a) = activation.take() {
                 a.cancel(&mut tactical);
                 notice = "Activation cancelled".into();
@@ -289,10 +428,18 @@ async fn main() {
             && !production_open
         {
             if let Some(a) = activation.take() {
-                a.finish(&mut tactical);
+                if let Some(g) = game.as_mut() {
+                    if let Err(e) = g.finish_tactical(&mut tactical, a) {
+                        notice = e.into();
+                    } else {
+                        notice = "Tactical action finished".into();
+                    }
+                } else {
+                    a.finish(&mut tactical);
+                    notice = "Tactical action finished".into();
+                }
             }
             space_ready = false;
-            notice = "Tactical movement finished".into();
         }
         if is_key_pressed(KeyCode::P) && space_ready && !landing && battle.is_none() {
             if activation
@@ -515,21 +662,75 @@ async fn main() {
                 };
             }
         }
-        if let Some(b) = battle.as_mut() {
+        if battle.is_some() && game.is_some() && is_key_pressed(KeyCode::K) {
+            combat_menu = !combat_menu;
+        }
+        let combat_rows = || -> Vec<(usize, String, String)> {
+            let (Some(b), Some(g)) = (battle.as_ref(), game.as_ref()) else {
+                return Vec::new();
+            };
+            let mut rows = Vec::new();
+            for side in 0..2 {
+                let Some(owner) = b
+                    .side(side)
+                    .and_then(|s| s.keys().next())
+                    .and_then(|id| tactical.units.get(id))
+                    .map(|u| u.owner)
+                else {
+                    continue;
+                };
+                for card in &g.players[owner].actions {
+                    if b.clone().card_effect(side, &card.name).is_ok() {
+                        rows.push((
+                            side,
+                            card.alias.clone(),
+                            format!(
+                                "{}: {}",
+                                if side == 0 { "Attacker" } else { "Defender" },
+                                card.name
+                            ),
+                        ));
+                    }
+                }
+            }
+            rows
+        };
+        let combat_cards = if combat_menu {
+            combat_rows()
+        } else {
+            Vec::new()
+        };
+        let combat_input = combat_menu;
+        if combat_menu {
+            if is_key_pressed(KeyCode::Escape) {
+                combat_menu = false;
+            }
+            if is_mouse_button_pressed(MouseButton::Left) {
+                let index = ((mouse.y - 105.0) / 28.0).floor() as i32;
+                if index >= 0 {
+                    if let (Some((side, alias, _)), Some(g), Some(b)) = (
+                        combat_cards.get(index as usize),
+                        game.as_mut(),
+                        battle.as_mut(),
+                    ) {
+                        if let Err(e) = g.combat_card(&tactical, b, *side, alias) {
+                            notice = e.into();
+                        }
+                        combat_menu = false;
+                    }
+                }
+            }
+        }
+        if let Some(b) = battle.as_mut().filter(|_| !combat_input) {
             if is_key_pressed(KeyCode::R) && b.pending(0) == Some(0) && b.pending(1) == Some(0) {
                 let mut rolls = [Vec::new(), Vec::new()];
                 for (side, values) in rolls.iter_mut().enumerate() {
                     for _ in 0..b.dice_count(side) {
-                        // Reject the incomplete tail to keep each d10 face equally likely.
-                        loop {
-                            rng ^= rng << 13;
-                            rng ^= rng >> 7;
-                            rng ^= rng << 17;
-                            if rng < u64::MAX - u64::MAX % 10 {
-                                values.push((rng % 10 + 1) as u8);
-                                break;
-                            }
-                        }
+                        values.push(if let Some(g) = game.as_mut() {
+                            g.roll_d10()
+                        } else {
+                            ti4_core::game::Game::random_d10(&mut rng)
+                        });
                     }
                 }
                 if let Err(e) = b.roll([&rolls[0], &rolls[1]], [0, 0]) {
@@ -555,11 +756,12 @@ async fn main() {
                 }
             }
         }
-        if is_key_pressed(KeyCode::C) {
+        if is_key_pressed(KeyCode::C) && !combat_input {
             battle = None;
             battle_choice = None;
         }
         if is_key_pressed(KeyCode::Enter)
+            && !combat_input
             && battle
                 .as_ref()
                 .is_some_and(|b| b.outcome() != Outcome::Ongoing)
@@ -750,12 +952,20 @@ async fn main() {
         );
         draw_text(&notice, area + 18.0, size.y - 137.0, 15.0, GOLD);
         for (i, hint) in [
-            "1-6: seat | A: activate",
+            if game.is_some() {
+                "A: activate | S: strategy"
+            } else {
+                "1-6: seat | A: activate"
+            },
             "M: move | C: cancel",
             "L: land | P: production",
             "Enter: finish movement",
             "Wheel: zoom | F: fit",
-            "Right drag: pan",
+            if game.is_some() {
+                "E: end | X: actions"
+            } else {
+                "Right drag: pan"
+            },
         ]
         .iter()
         .enumerate()
@@ -818,11 +1028,34 @@ async fn main() {
             let hint = if b.outcome() != Outcome::Ongoing {
                 "Enter: resolve battle"
             } else if b.pending(0) != Some(0) || b.pending(1) != Some(0) {
-                "Click unit | S: sustain | D: destroy"
+                "Click unit | S: sustain | D: destroy | K: cards"
             } else {
-                "R: roll combat dice"
+                "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
+        }
+        if combat_menu {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("COMBAT ACTION CARDS", 32.0, 45.0, 28.0, SKYBLUE);
+            if combat_cards.is_empty() {
+                draw_text(
+                    "No cards available in this window",
+                    32.0,
+                    120.0,
+                    20.0,
+                    LIGHTGRAY,
+                );
+            }
+            for (i, (_, _, label)) in combat_cards.iter().enumerate() {
+                draw_text(label, 32.0, 125.0 + i as f32 * 28.0, 20.0, WHITE);
+            }
+            draw_text(
+                "Click a card | Escape: close",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
         }
         if landing {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 242));
@@ -972,6 +1205,32 @@ async fn main() {
                 20.0,
                 SKYBLUE,
             );
+        }
+        if let Some(g) = game.as_ref() {
+            play.draw(g, &tactical, &board);
+        }
+        if feedback_frames > 0 {
+            draw_text(&save_feedback, 32.0, 92.0, 20.0, GOLD);
+        }
+        if game_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Game smoke test requires a starting map");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).expect("Draft failed");
+                }
+                g.start_strategy(&tactical, 1).expect("Strategy failed");
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data()
+                    .export_png(&directory.join("rust-game-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
         }
         if smoke {
             frames += 1;

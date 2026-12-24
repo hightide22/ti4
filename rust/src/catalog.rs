@@ -2,7 +2,7 @@
 use crate::{
     board::Board,
     production::{Production, Profile as BuildProfile},
-    tactical::{Kind, Location, TacticalState, Terrain, Unit},
+    tactical::{Kind, Location, PlanetInfo, TacticalState, Terrain, Unit},
     technology::{Catalog as TechCatalog, Technology, Upgrade},
 };
 use serde::Deserialize;
@@ -35,7 +35,10 @@ struct Planet {
     id: String,
     name: String,
     resources: u16,
+    influence: u16,
     tech_specialties: Option<Vec<String>>,
+    planet_type: Option<String>,
+    legendary_ability_name: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +50,45 @@ struct Faction {
     units: Vec<String>,
     #[serde(default)]
     starting_tech: Vec<String>,
+    commodities: u8,
+}
+
+pub fn load_faction_setup(resources: &Path) -> Result<Vec<crate::board::FactionSetup>, String> {
+    let mut result = Vec::new();
+    for file in ["base.json", "pok.json"] {
+        let entries: Vec<crate::board::FactionSetup> =
+            read(&resources.join("data/factions").join(file))?;
+        result.extend(
+            entries
+                .into_iter()
+                .filter(|f| !f.alias.starts_with("keleres")),
+        );
+    }
+    result.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(result)
+}
+
+/// Load the player order and commodity limits used by the game controller.
+pub fn load_players(board: &Board, resources: &Path) -> Result<Vec<(String, u8)>, String> {
+    let mut factions = BTreeMap::new();
+    for file in ["base.json", "pok.json", "keleres.json"] {
+        let entries: Vec<Faction> = read(&resources.join("data/factions").join(file))?;
+        for faction in entries {
+            factions.insert(faction.alias, faction.commodities);
+        }
+    }
+    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+    homes.sort_by_key(|t| t.position);
+    homes
+        .into_iter()
+        .map(|tile| {
+            let alias = tile.faction.as_ref().unwrap();
+            factions
+                .get(alias)
+                .map(|&limit| (alias.clone(), limit))
+                .ok_or_else(|| format!("Unknown faction: {alias}"))
+        })
+        .collect()
 }
 
 #[derive(Deserialize)]
@@ -172,15 +214,35 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
         } else {
             system.planets.clone()
         };
+        if planets.is_empty() {
+            state.frontier.insert(tile.position);
+        }
         for id in &planets {
-            if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if id.contains("..")
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
+            {
                 return Err("Invalid planet ID".into());
             }
             let planet: Planet = read(&resources.join("planets").join(format!("{id}.json")))?;
+            state.planet_info.insert(
+                (tile.position, id.clone()),
+                PlanetInfo {
+                    trait_name: planet.planet_type,
+                    legendary: planet.legendary_ability_name.is_some(),
+                    attachments: 0,
+                    blocked: false,
+                },
+            );
             state
                 .production
                 .resources
                 .insert((tile.position, id.clone()), planet.resources);
+            state
+                .production
+                .influence
+                .insert((tile.position, id.clone()), planet.influence);
             if let Some(specialties) = planet.tech_specialties {
                 state
                     .technology
@@ -297,7 +359,11 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
         }
         let mut planets = Vec::new();
         for id in &system.planets {
-            if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            if id.contains("..")
+                || !id
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.'))
+            {
                 return Err("Invalid planet ID".into());
             }
             planets.push(read::<Planet>(

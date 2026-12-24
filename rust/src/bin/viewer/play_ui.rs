@@ -1,0 +1,1361 @@
+//! Keyboard and mouse forms for the game controller. The map remains visible
+//! behind the form while tactical actions use the normal map controls.
+use macroquad::prelude::*;
+use ti4_core::{
+    board::Board,
+    game::{Allocation, Choice, Component, Game, Payment, ResearchOrder, ScorePayment, TradeOffer},
+    hex::Hex,
+    tactical::{Kind, Seat, TacticalState},
+    turns::Phase,
+};
+
+#[derive(Clone)]
+enum Mode {
+    Idle,
+    Draft,
+    Winner,
+    Explore,
+    Custodians,
+    Freelancers,
+    Fragments,
+    Components,
+    Component(String),
+    TradePartners,
+    Trade,
+    Strategies,
+    Strategy,
+    Status(Seat),
+    Score(Seat, String),
+    SecretScore(Seat, String),
+    Allocate(Seat, u8),
+}
+
+#[derive(Default)]
+struct Form {
+    system: Option<Hex>,
+    ready: Vec<String>,
+    speaker: Option<Seat>,
+    placements: Vec<(Kind, Hex, String)>,
+    free: Vec<Seat>,
+    allocation: Allocation,
+    extra: u8,
+    payment: Payment,
+    score: ScorePayment,
+    public: Option<String>,
+    tech: Option<String>,
+    specialties: Vec<String>,
+    aida: bool,
+    research: Vec<ResearchOrder>,
+    production: ti4_core::production::Order,
+    discard: Vec<String>,
+    unit: Option<Kind>,
+    influence: bool,
+    fragments: Vec<usize>,
+    units: Vec<u64>,
+    trade: TradeOffer,
+}
+
+#[derive(Clone)]
+enum Op {
+    Pick(u8),
+    Start(u8),
+    StatusScore(String),
+    SecretScore(String),
+    Explore(String),
+    Unit(Kind),
+    Influence,
+    Fragment(usize),
+    Component(String),
+    TradePartner(Seat),
+    TradeAmount(u8, i8),
+    TradeCard(bool, usize),
+    UnitId(u64),
+    GroundAt(Hex, String),
+    Forge(Kind),
+    Discard(String),
+    System(Hex),
+    Ready(String),
+    Speaker(Seat),
+    Place(Kind, Hex, String),
+    Free(Seat),
+    Allocate(usize, i8),
+    Extra(i8),
+    PayPlanet(String, u8),
+    Goods(u8, i8),
+    Commands(bool, i8),
+    Tech(String),
+    Specialty(String),
+    Aida,
+    AddTech,
+    Public(String),
+    Build(Kind, i8),
+    Ground(String),
+    Submit,
+    Skip,
+}
+
+struct Row {
+    label: String,
+    op: Op,
+}
+fn row(label: impl Into<String>, op: Op) -> Row {
+    Row {
+        label: label.into(),
+        op,
+    }
+}
+fn mark(on: bool) -> &'static str {
+    if on {
+        "[x]"
+    } else {
+        "[ ]"
+    }
+}
+fn toggle<T: PartialEq>(items: &mut Vec<T>, item: T) {
+    if let Some(i) = items.iter().position(|x| *x == item) {
+        items.remove(i);
+    } else {
+        items.push(item);
+    }
+}
+fn adjust(n: u8, d: i8) -> u8 {
+    if d > 0 {
+        n.saturating_add(1)
+    } else {
+        n.saturating_sub(1)
+    }
+}
+fn adjust16(n: u16, d: i8) -> u16 {
+    if d > 0 {
+        n.saturating_add(1)
+    } else {
+        n.saturating_sub(1)
+    }
+}
+
+pub struct PlayUi {
+    mode: Mode,
+    form: Form,
+    cursor: usize,
+    scroll: usize,
+    error: String,
+    pub human: Option<Seat>,
+}
+
+impl Default for PlayUi {
+    fn default() -> Self {
+        Self {
+            mode: Mode::Idle,
+            form: Form::default(),
+            cursor: 0,
+            scroll: 0,
+            error: String::new(),
+            human: None,
+        }
+    }
+}
+
+impl PlayUi {
+    pub fn is_idle(&self) -> bool {
+        matches!(self.mode, Mode::Idle)
+    }
+
+    fn mode(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.form = Form::default();
+        self.cursor = 0;
+        self.scroll = 0;
+        self.error.clear();
+    }
+
+    fn payment_rows(&self, rows: &mut Vec<Row>, state: &TacticalState, seat: Seat, kind: u8) {
+        let pay = match kind {
+            0 | 5 => &self.form.payment,
+            1 => &self.form.score.resources,
+            _ => &self.form.score.influence,
+        };
+        let influence = kind == 2 || kind == 5;
+        let values = if influence {
+            &state.production.influence
+        } else {
+            &state.production.resources
+        };
+        let label = match kind {
+            0 => "Payment",
+            1 => "Resources",
+            _ => "Influence",
+        };
+        for (key, &owner) in &state.planet_owners {
+            if owner != seat || state.production.exhausted.contains(&(seat, key.1.clone())) {
+                continue;
+            }
+            rows.push(row(
+                format!(
+                    "{} {} {} ({})",
+                    mark(pay.planets.contains(&key.1)),
+                    label,
+                    key.1,
+                    values.get(key).unwrap_or(&0)
+                ),
+                Op::PayPlanet(key.1.clone(), kind),
+            ));
+        }
+        rows.push(row(
+            format!("{label} trade goods + ({})", pay.goods),
+            Op::Goods(kind, 1),
+        ));
+        rows.push(row(
+            format!("{label} trade goods - ({})", pay.goods),
+            Op::Goods(kind, -1),
+        ));
+    }
+
+    fn allocation_rows(&self, rows: &mut Vec<Row>) {
+        let a = self.form.allocation;
+        for (i, (name, n)) in [
+            ("Tactical", a.tactical),
+            ("Fleet", a.fleet),
+            ("Strategy", a.strategic),
+        ]
+        .iter()
+        .enumerate()
+        {
+            rows.push(row(format!("{name} + ({n})"), Op::Allocate(i, 1)));
+            rows.push(row(format!("{name} - ({n})"), Op::Allocate(i, -1)));
+        }
+    }
+
+    fn score_rows(&self, rows: &mut Vec<Row>, state: &TacticalState, seat: Seat) {
+        self.payment_rows(rows, state, seat, 1);
+        self.payment_rows(rows, state, seat, 2);
+        for (label, kind, n) in [("Trade goods", 3, self.form.score.goods)] {
+            rows.push(row(format!("{label} + ({n})"), Op::Goods(kind, 1)));
+            rows.push(row(format!("{label} - ({n})"), Op::Goods(kind, -1)));
+        }
+        for (tactical, n) in [
+            (true, self.form.score.tactical),
+            (false, self.form.score.strategic),
+        ] {
+            rows.push(row(
+                format!(
+                    "{} command + ({n})",
+                    if tactical { "Tactical" } else { "Strategy" }
+                ),
+                Op::Commands(tactical, 1),
+            ));
+            rows.push(row(
+                format!(
+                    "{} command - ({n})",
+                    if tactical { "Tactical" } else { "Strategy" }
+                ),
+                Op::Commands(tactical, -1),
+            ));
+        }
+    }
+
+    fn rows(&self, game: &Game, state: &TacticalState, board: &Board) -> (String, Vec<Row>) {
+        let mut rows = Vec::new();
+        let title = match &self.mode {
+            Mode::Idle => String::new(),
+            Mode::Draft => {
+                for card in 1..=8 {
+                    if !(0..game.players.len())
+                        .any(|s| game.turns.cards(s).is_some_and(|c| c.contains(&card)))
+                    {
+                        rows.push(row(strategy_name(card), Op::Pick(card)));
+                    }
+                }
+                format!("Seat {} | Choose strategy", game.turns.active() + 1)
+            }
+            Mode::Winner => "Game complete".into(),
+            Mode::Explore => {
+                if let Some(offer) = game.exploration.pending.front() {
+                    for choice in
+                        ti4_core::exploration::choices(offer, state, &game.players[offer.seat])
+                    {
+                        rows.push(row(choice.replace('_', " "), Op::Explore(choice)));
+                    }
+                    format!("Seat {} | Explore: {}", offer.seat + 1, offer.card.name)
+                } else {
+                    "Exploration".into()
+                }
+            }
+            Mode::Custodians => {
+                if let Some((seat, _, _)) = game.custodians {
+                    self.payment_rows(&mut rows, state, seat, 5);
+                    format!("Seat {} | Custodians: spend 6 influence", seat + 1)
+                } else {
+                    "Custodians".into()
+                }
+            }
+            Mode::Freelancers => {
+                if let Some(offer) = game.exploration.pending.front() {
+                    for kind in [
+                        Kind::Carrier,
+                        Kind::Cruiser,
+                        Kind::Destroyer,
+                        Kind::Dreadnought,
+                        Kind::Fighter,
+                        Kind::Infantry,
+                        Kind::Mech,
+                        Kind::Flagship,
+                        Kind::WarSun,
+                    ] {
+                        rows.push(row(
+                            format!("{} {kind:?}", mark(self.form.unit == Some(kind))),
+                            Op::Unit(kind),
+                        ));
+                    }
+                    for ((h, p), &owner) in &state.planet_owners {
+                        if *h == offer.system && owner == offer.seat {
+                            rows.push(row(
+                                format!(
+                                    "{} Ground: {p}",
+                                    mark(self.form.production.planet.as_ref() == Some(p))
+                                ),
+                                Op::Ground(p.clone()),
+                            ));
+                        }
+                    }
+                    rows.push(row(
+                        format!("{} Pay with influence", mark(self.form.influence)),
+                        Op::Influence,
+                    ));
+                    self.payment_rows(
+                        &mut rows,
+                        state,
+                        offer.seat,
+                        if self.form.influence { 5 } else { 0 },
+                    );
+                }
+                "Freelancers | Produce one unit".into()
+            }
+            Mode::Fragments => {
+                let seat = game.turns.active();
+                if let Some(cards) = game.exploration.fragments.get(&seat) {
+                    for (i, card) in cards.iter().enumerate() {
+                        rows.push(row(
+                            format!(
+                                "{} {} ({})",
+                                mark(self.form.fragments.contains(&i)),
+                                card.name,
+                                card.trait_name
+                            ),
+                            Op::Fragment(i),
+                        ));
+                    }
+                }
+                format!("Seat {} | Purge three fragments", seat + 1)
+            }
+            Mode::TradePartners => {
+                for (seat, player) in game.players.iter().enumerate() {
+                    if game.can_trade(state, board, seat) {
+                        rows.push(row(player.faction.clone(), Op::TradePartner(seat)));
+                    }
+                }
+                "Choose a trading partner".into()
+            }
+            Mode::Trade => {
+                let offer = &self.form.trade;
+                let a = game.turns.active();
+                let b = offer.partner;
+                for (i, label, n) in [
+                    (0, "Give trade goods", offer.give_goods),
+                    (1, "Give commodities", u16::from(offer.give_commodities)),
+                    (2, "Receive trade goods", offer.take_goods),
+                    (3, "Receive commodities", u16::from(offer.take_commodities)),
+                ] {
+                    rows.push(row(format!("{label} + ({n})"), Op::TradeAmount(i, 1)));
+                    rows.push(row(format!("{label} - ({n})"), Op::TradeAmount(i, -1)));
+                }
+                if game.players[a].faction == "hacan" || game.players[b].faction == "hacan" {
+                    for (give, seat, selected) in
+                        [(true, a, &offer.give_cards), (false, b, &offer.take_cards)]
+                    {
+                        for (i, card) in game.players[seat].actions.iter().enumerate() {
+                            rows.push(row(
+                                format!(
+                                    "{} {}: {}",
+                                    mark(selected.contains(&i)),
+                                    if give { "Give" } else { "Receive" },
+                                    card.name
+                                ),
+                                Op::TradeCard(give, i),
+                            ));
+                        }
+                    }
+                }
+                format!(
+                    "Trade with {} | Enter to confirm both sides",
+                    game.players[b].faction
+                )
+            }
+            Mode::Components => {
+                let seat = game.turns.active();
+                if game.players[seat].faction == "sol" {
+                    rows.push(row("Orbital Drop", Op::Component("orbital".into())));
+                }
+                if game.players[seat].faction == "muaat" {
+                    rows.push(row("Star Forge", Op::Component("forge".into())));
+                }
+                for card in &game.players[seat].actions {
+                    if matches!(
+                        card.name.as_str(),
+                        "War Effort" | "Refit Troops" | "Fighter Conscription"
+                    ) {
+                        rows.push(row(card.name.clone(), Op::Component(card.alias.clone())));
+                    }
+                }
+                format!("Seat {} | Component actions", seat + 1)
+            }
+            Mode::Component(id) => {
+                let seat = game.turns.active();
+                match id.as_str() {
+                    "orbital" => {
+                        for ((h, p), &owner) in &state.planet_owners {
+                            if owner == seat {
+                                rows.push(row(
+                                    format!(
+                                        "{} {p}",
+                                        mark(
+                                            self.form.system == Some(*h)
+                                                && self.form.production.planet.as_ref() == Some(p)
+                                        )
+                                    ),
+                                    Op::GroundAt(*h, p.clone()),
+                                ));
+                            }
+                        }
+                    }
+                    "forge" => {
+                        for u in state
+                            .units
+                            .values()
+                            .filter(|u| u.owner == seat && u.kind == Kind::WarSun)
+                        {
+                            if let ti4_core::tactical::Location::Space(h) = u.location {
+                                rows.push(row(
+                                    format!(
+                                        "{} System {},{}",
+                                        mark(self.form.system == Some(h)),
+                                        h.q,
+                                        h.r
+                                    ),
+                                    Op::System(h),
+                                ));
+                            }
+                        }
+                        for kind in [Kind::Destroyer, Kind::Fighter] {
+                            rows.push(row(
+                                format!("{} {kind:?}", mark(self.form.unit == Some(kind))),
+                                Op::Forge(kind),
+                            ));
+                        }
+                    }
+                    _ => {
+                        let name = game.players[seat]
+                            .actions
+                            .iter()
+                            .find(|c| &c.alias == id)
+                            .map(|c| c.name.as_str());
+                        if name == Some("War Effort") {
+                            let systems: std::collections::BTreeSet<_> = state
+                                .units
+                                .values()
+                                .filter(|u| u.owner == seat && u.kind.is_ship())
+                                .filter_map(|u| match u.location {
+                                    ti4_core::tactical::Location::Space(h) => Some(h),
+                                    _ => None,
+                                })
+                                .collect();
+                            for h in systems {
+                                rows.push(row(
+                                    format!(
+                                        "{} System {},{}",
+                                        mark(self.form.system == Some(h)),
+                                        h.q,
+                                        h.r
+                                    ),
+                                    Op::System(h),
+                                ));
+                            }
+                        } else if name == Some("Refit Troops") {
+                            for u in state
+                                .units
+                                .values()
+                                .filter(|u| u.owner == seat && u.kind == Kind::Infantry)
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} Infantry #{}",
+                                        mark(self.form.units.contains(&u.id)),
+                                        u.id
+                                    ),
+                                    Op::UnitId(u.id),
+                                ));
+                            }
+                        }
+                    }
+                }
+                format!("Component action | {id}")
+            }
+            Mode::Strategies => {
+                let seat = game.turns.active();
+                for &card in game.turns.cards(seat).unwrap_or(&[]) {
+                    if !game.turns.used(seat, card) {
+                        rows.push(row(strategy_name(card), Op::Start(card)));
+                    }
+                }
+                format!("Seat {} | Play strategy", seat + 1)
+            }
+            Mode::Status(seat) => {
+                for card in &game.public {
+                    if !game.players[*seat].scored_public.contains(&card.alias) {
+                        rows.push(row(
+                            format!("{} ({} VP)", card.name, card.points),
+                            Op::StatusScore(card.alias.clone()),
+                        ));
+                    }
+                }
+                for card in &game.players[*seat].secrets {
+                    if card.phase == "Status" {
+                        rows.push(row(
+                            format!("Secret: {} ({} VP)", card.name, card.points),
+                            Op::SecretScore(card.alias.clone()),
+                        ));
+                    }
+                }
+                format!("Seat {} | Score public objective", seat + 1)
+            }
+            Mode::Score(seat, alias) => {
+                self.score_rows(&mut rows, state, *seat);
+                format!("Seat {} | Score {alias}", seat + 1)
+            }
+            Mode::SecretScore(seat, alias) => {
+                if alias == "fsn" {
+                    for card in &game.players[*seat].actions {
+                        rows.push(row(
+                            format!(
+                                "{} Discard {}",
+                                mark(self.form.discard.contains(&card.alias)),
+                                card.name
+                            ),
+                            Op::Discard(card.alias.clone()),
+                        ));
+                    }
+                }
+                format!("Seat {} | Secret: {alias}", seat + 1)
+            }
+            Mode::Allocate(seat, count) => {
+                self.allocation_rows(&mut rows);
+                format!("Seat {} | Allocate {count} commands", seat + 1)
+            }
+            Mode::Strategy => {
+                let Some(s) = game.strategy.as_ref() else {
+                    return (String::new(), rows);
+                };
+                let seat = s.actor;
+                match s.card {
+                    1 => {
+                        rows.push(row(
+                            format!("Buy command + ({})", self.form.extra),
+                            Op::Extra(1),
+                        ));
+                        rows.push(row(
+                            format!("Buy command - ({})", self.form.extra),
+                            Op::Extra(-1),
+                        ));
+                        self.payment_rows(&mut rows, state, seat, 5);
+                        self.allocation_rows(&mut rows);
+                    }
+                    2 => {
+                        if s.primary {
+                            for tile in board.tiles().filter(|t| {
+                                t.id != "18"
+                                    && state
+                                        .planet_owners
+                                        .iter()
+                                        .any(|((h, _), &o)| *h == t.position && o == seat)
+                            }) {
+                                rows.push(row(
+                                    format!(
+                                        "{} System {}",
+                                        mark(self.form.system == Some(tile.position)),
+                                        tile.id
+                                    ),
+                                    Op::System(tile.position),
+                                ));
+                            }
+                        }
+                        for ((_, p), &owner) in &state.planet_owners {
+                            if owner == seat
+                                && state.production.exhausted.contains(&(seat, p.clone()))
+                            {
+                                rows.push(row(
+                                    format!("{} Ready {p}", mark(self.form.ready.contains(p))),
+                                    Op::Ready(p.clone()),
+                                ));
+                            }
+                        }
+                    }
+                    3 if s.primary => {
+                        for (i, p) in game
+                            .players
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| *i != game.speaker)
+                        {
+                            rows.push(row(
+                                format!(
+                                    "{} Speaker: {}",
+                                    mark(self.form.speaker == Some(i)),
+                                    p.faction
+                                ),
+                                Op::Speaker(i),
+                            ));
+                        }
+                    }
+                    4 => {
+                        for ((h, p), &owner) in &state.planet_owners {
+                            if owner != seat {
+                                continue;
+                            }
+                            for kind in [Kind::SpaceDock, Kind::Pds] {
+                                let key = (kind, *h, p.clone());
+                                rows.push(row(
+                                    format!(
+                                        "{} {kind:?} on {p}",
+                                        mark(self.form.placements.contains(&key))
+                                    ),
+                                    Op::Place(kind, *h, p.clone()),
+                                ));
+                            }
+                        }
+                    }
+                    5 if s.primary => {
+                        for (i, p) in game.players.iter().enumerate().filter(|(i, _)| *i != seat) {
+                            rows.push(row(
+                                format!(
+                                    "{} Free trade: {}",
+                                    mark(self.form.free.contains(&i)),
+                                    p.faction
+                                ),
+                                Op::Free(i),
+                            ));
+                        }
+                    }
+                    6 if s.primary => {
+                        for (h, _) in state
+                            .tokens
+                            .iter()
+                            .filter(|(_, seats)| seats.contains(&seat))
+                        {
+                            rows.push(row(
+                                format!(
+                                    "{} Remove token {},{}",
+                                    mark(self.form.system == Some(*h)),
+                                    h.q,
+                                    h.r
+                                ),
+                                Op::System(*h),
+                            ));
+                        }
+                        self.allocation_rows(&mut rows);
+                    }
+                    6 => {
+                        for tile in board
+                            .tiles()
+                            .filter(|t| t.faction.as_deref() == Some(&game.players[seat].faction))
+                        {
+                            rows.push(row(
+                                format!(
+                                    "{} Home system {}",
+                                    mark(self.form.system == Some(tile.position)),
+                                    tile.id
+                                ),
+                                Op::System(tile.position),
+                            ));
+                        }
+                        for kind in [
+                            Kind::Carrier,
+                            Kind::Cruiser,
+                            Kind::Destroyer,
+                            Kind::Dreadnought,
+                            Kind::Fighter,
+                            Kind::Infantry,
+                            Kind::Mech,
+                            Kind::Flagship,
+                            Kind::WarSun,
+                        ] {
+                            let n = self.form.production.units.get(&kind).copied().unwrap_or(0);
+                            rows.push(row(format!("{kind:?} + ({n})"), Op::Build(kind, 1)));
+                            rows.push(row(format!("{kind:?} - ({n})"), Op::Build(kind, -1)));
+                        }
+                        for ((_, p), &owner) in &state.planet_owners {
+                            if owner == seat {
+                                rows.push(row(
+                                    format!(
+                                        "{} Ground: {p}",
+                                        mark(self.form.production.planet.as_ref() == Some(p))
+                                    ),
+                                    Op::Ground(p.clone()),
+                                ));
+                            }
+                        }
+                        for ((_, p), &owner) in &state.planet_owners {
+                            if owner == seat
+                                && !state.production.exhausted.contains(&(seat, p.clone()))
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} Pay {p}",
+                                        mark(self.form.production.pay_planets.contains(p))
+                                    ),
+                                    Op::PayPlanet(p.clone(), 4),
+                                ));
+                            }
+                        }
+                        rows.push(row("Trade goods +", Op::Goods(4, 1)));
+                        rows.push(row("Trade goods -", Op::Goods(4, -1)));
+                    }
+                    7 if game.players[seat].faction == "nekro" => {
+                        self.allocation_rows(&mut rows);
+                    }
+                    7 => {
+                        if let Some(tech) = &self.form.tech {
+                            rows.push(row(format!("Research: {tech}"), Op::Tech(tech.clone())));
+                            for (key, &owner) in &state.planet_owners {
+                                if owner != seat {
+                                    continue;
+                                }
+                                if state.technology.specialties.contains_key(key) {
+                                    rows.push(row(
+                                        format!(
+                                            "{} Specialty {}",
+                                            mark(self.form.specialties.contains(&key.1)),
+                                            key.1
+                                        ),
+                                        Op::Specialty(key.1.clone()),
+                                    ));
+                                }
+                            }
+                            rows.push(row(
+                                format!("{} AI Development Algorithm", mark(self.form.aida)),
+                                Op::Aida,
+                            ));
+                            self.payment_rows(&mut rows, state, seat, 0);
+                            rows.push(row("Add research to order", Op::AddTech));
+                        } else {
+                            let mut cards: Vec<_> = state
+                                .technology
+                                .catalog
+                                .cards
+                                .values()
+                                .filter(|c| state.technology.available(seat, &c.alias))
+                                .collect();
+                            cards.sort_by_key(|c| &c.alias);
+                            for c in cards {
+                                rows.push(row(
+                                    format!(
+                                        "{} [{}]",
+                                        c.alias,
+                                        c.requirements.as_deref().unwrap_or("-")
+                                    ),
+                                    Op::Tech(c.alias.clone()),
+                                ));
+                            }
+                        }
+                    }
+                    8 if s.primary => {
+                        for card in &game.public {
+                            rows.push(row(
+                                format!(
+                                    "{} {}",
+                                    mark(self.form.public.as_ref() == Some(&card.alias)),
+                                    card.name
+                                ),
+                                Op::Public(card.alias.clone()),
+                            ));
+                        }
+                        if self.form.public.is_some() {
+                            self.score_rows(&mut rows, state, seat);
+                        }
+                    }
+                    _ => {}
+                }
+                format!(
+                    "Seat {} | {} | {}",
+                    seat + 1,
+                    strategy_name(s.card),
+                    if s.primary { "Primary" } else { "Secondary" }
+                )
+            }
+        };
+        (title, rows)
+    }
+
+    fn strategy_mode(&mut self, game: &Game, state: &TacticalState) {
+        self.mode(Mode::Strategy);
+        if let Some(s) = &game.strategy {
+            self.form.allocation.tactical = match s.card {
+                1 if s.primary => {
+                    let seat = s.actor;
+                    let on_board =
+                        state.tokens.values().filter(|t| t.contains(&seat)).count() as u16;
+                    let in_pools = u16::from(*state.reserves.get(&seat).unwrap_or(&0))
+                        + *state.production.fleet_supply.get(&seat).unwrap_or(&0)
+                        + u16::from(game.players[seat].strategic);
+                    16u16.saturating_sub(on_board + in_pools).min(3) as u8
+                }
+                6 if s.primary => 1,
+                7 if game.players[s.actor].faction == "nekro" => {
+                    let limit = if s.primary { 6 } else { 3 };
+                    (game.reinforcements(state, s.actor).min(limit) / 3 * 3) as u8
+                }
+                _ => 0,
+            };
+        }
+    }
+
+    fn choice(&self, game: &Game) -> Result<Choice, &'static str> {
+        let s = game.strategy.as_ref().ok_or("No strategy")?;
+        let f = &self.form;
+        Ok(match s.card {
+            1 => Choice::Leadership {
+                extra: f.extra,
+                payment: f.payment.clone(),
+                allocation: f.allocation,
+            },
+            2 => Choice::Diplomacy {
+                system: f.system,
+                ready: f.ready.clone(),
+            },
+            3 => Choice::Politics { speaker: f.speaker },
+            4 => Choice::Construction {
+                placements: f.placements.clone(),
+            },
+            5 => Choice::Trade {
+                free: f.free.clone(),
+            },
+            6 if s.primary => Choice::Warfare {
+                remove: f.system,
+                allocation: f.allocation,
+            },
+            6 => Choice::WarfareProduction {
+                system: f.system.ok_or("Choose a home system")?,
+                order: f.production.clone(),
+            },
+            7 if game.players[s.actor].faction == "nekro" => Choice::Propagation {
+                allocation: f.allocation,
+            },
+            7 => {
+                let mut research = f.research.clone();
+                if let Some(technology) = &f.tech {
+                    research.push(ResearchOrder {
+                        technology: technology.clone(),
+                        specialties: f.specialties.clone(),
+                        aida: f.aida,
+                        payment: f.payment.clone(),
+                    });
+                }
+                Choice::Technology { research }
+            }
+            8 => Choice::Imperial {
+                public: f.public.clone(),
+                payment: f.score.clone(),
+            },
+            _ => return Err("Unknown strategy"),
+        })
+    }
+
+    fn advance_status(&mut self, game: &mut Game, state: &mut TacticalState, seat: Seat) {
+        if game.winner.is_some() {
+            self.mode(Mode::Idle);
+            return;
+        }
+        if self.human.is_none() && seat + 1 < game.players.len() {
+            self.mode(Mode::Status(seat + 1));
+        } else {
+            match game.finish_status(state) {
+                Ok(()) => self.mode(Mode::Idle),
+                Err(e) => self.error = e.into(),
+            }
+        }
+    }
+
+    fn submit(&mut self, game: &mut Game, state: &mut TacticalState, board: &Board) {
+        let result = match self.mode.clone() {
+            Mode::Strategy => self
+                .choice(game)
+                .and_then(|c| game.resolve(state, c, board)),
+            Mode::Score(seat, alias) => {
+                game.score_public(state, board, seat, &alias, &self.form.score)
+            }
+            Mode::SecretScore(seat, alias) => {
+                game.score_secret(state, board, seat, &alias, &self.form.discard)
+            }
+            Mode::Allocate(seat, _) => game.allocate_status(state, seat, self.form.allocation),
+            Mode::Trade => game.trade(state, board, self.form.trade.clone()),
+            Mode::Explore => game.resolve_exploration(state, None),
+            Mode::Custodians => game.resolve_custodians(state, Some(&self.form.payment)),
+            Mode::Freelancers => self.form.unit.ok_or("Choose a unit").and_then(|kind| {
+                game.resolve_freelancers(
+                    state,
+                    kind,
+                    self.form.production.planet.clone(),
+                    &self.form.payment,
+                    self.form.influence,
+                )
+            }),
+            Mode::Fragments => game.purge_fragments(state, &self.form.fragments),
+            Mode::Component(id) => {
+                let seat = game.turns.active();
+                let card_name = game.players[seat]
+                    .actions
+                    .iter()
+                    .find(|c| c.alias == id)
+                    .map(|c| c.name.as_str());
+                let choice = match id.as_str() {
+                    "orbital" => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::OrbitalDrop { system, planet }),
+                    "forge" => self
+                        .form
+                        .system
+                        .zip(self.form.unit)
+                        .map(|(system, kind)| Component::StarForge { system, kind }),
+                    _ if card_name == Some("War Effort") => self
+                        .form
+                        .system
+                        .map(|system| Component::WarEffort { card: id, system }),
+                    _ if card_name == Some("Refit Troops") => Some(Component::Refit {
+                        card: id,
+                        infantry: self.form.units.clone(),
+                    }),
+                    _ if card_name == Some("Fighter Conscription") => {
+                        Some(Component::FighterConscription { card: id })
+                    }
+                    _ => None,
+                };
+                choice
+                    .ok_or("Choose a target")
+                    .and_then(|c| game.component(state, c))
+            }
+            _ => return,
+        };
+        if let Err(e) = result {
+            self.error = e.into();
+            return;
+        }
+        match self.mode.clone() {
+            Mode::Strategy if game.strategy.is_some() => self.strategy_mode(game, state),
+            Mode::Strategy => self.mode(Mode::Idle),
+            Mode::Score(seat, _) => self.advance_status(game, state, seat),
+            Mode::SecretScore(seat, _) => self.advance_status(game, state, seat),
+            Mode::Allocate(_, _) => self.mode(Mode::Idle),
+            Mode::Explore | Mode::Custodians => self.mode(Mode::Idle),
+            Mode::Freelancers | Mode::Fragments | Mode::Component(_) | Mode::Trade => {
+                self.mode(Mode::Idle)
+            }
+            _ => {}
+        }
+    }
+
+    fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
+        match op {
+            Op::Pick(card) => match game.pick(card) {
+                Ok(()) => self.mode(Mode::Idle),
+                Err(e) => self.error = e.into(),
+            },
+            Op::Start(card) => match game.start_strategy(state, card) {
+                Ok(()) => self.strategy_mode(game, state),
+                Err(e) => self.error = e.into(),
+            },
+            Op::StatusScore(alias) => {
+                if let Mode::Status(seat) = self.mode {
+                    self.mode(Mode::Score(seat, alias));
+                }
+            }
+            Op::SecretScore(alias) => {
+                if let Mode::Status(seat) = self.mode {
+                    self.mode(Mode::SecretScore(seat, alias));
+                }
+            }
+            Op::Explore(choice) if choice == "produce" => self.mode(Mode::Freelancers),
+            Op::Explore(choice) => match game.resolve_exploration(state, Some(&choice)) {
+                Ok(()) => self.mode(Mode::Idle),
+                Err(e) => self.error = e.into(),
+            },
+            Op::Unit(kind) => self.form.unit = Some(kind),
+            Op::TradePartner(seat) => {
+                self.mode(Mode::Trade);
+                self.form.trade.partner = seat;
+            }
+            Op::TradeAmount(kind, d) => match kind {
+                0 => self.form.trade.give_goods = adjust16(self.form.trade.give_goods, d),
+                1 => self.form.trade.give_commodities = adjust(self.form.trade.give_commodities, d),
+                2 => self.form.trade.take_goods = adjust16(self.form.trade.take_goods, d),
+                _ => self.form.trade.take_commodities = adjust(self.form.trade.take_commodities, d),
+            },
+            Op::TradeCard(give, index) => {
+                let cards = if give {
+                    &mut self.form.trade.give_cards
+                } else {
+                    &mut self.form.trade.take_cards
+                };
+                if !cards.remove(&index) {
+                    cards.insert(index);
+                }
+            }
+            Op::Influence => {
+                self.form.influence = !self.form.influence;
+                self.form.payment = Payment::default();
+            }
+            Op::Fragment(index) => toggle(&mut self.form.fragments, index),
+            Op::Component(id) => self.mode(Mode::Component(id)),
+            Op::UnitId(id) => toggle(&mut self.form.units, id),
+            Op::GroundAt(h, p) => {
+                self.form.system = Some(h);
+                self.form.production.planet = Some(p);
+            }
+            Op::Forge(kind) => self.form.unit = Some(kind),
+            Op::Discard(alias) => toggle(&mut self.form.discard, alias),
+            Op::System(h) => {
+                self.form.system = if self.form.system == Some(h) {
+                    None
+                } else {
+                    Some(h)
+                };
+            }
+            Op::Ready(p) => toggle(&mut self.form.ready, p),
+            Op::Speaker(s) => self.form.speaker = Some(s),
+            Op::Place(k, h, p) => toggle(&mut self.form.placements, (k, h, p)),
+            Op::Free(s) => toggle(&mut self.form.free, s),
+            Op::Allocate(i, d) => {
+                let a = &mut self.form.allocation;
+                let n = match i {
+                    0 => &mut a.tactical,
+                    1 => &mut a.fleet,
+                    _ => &mut a.strategic,
+                };
+                *n = adjust(*n, d);
+            }
+            Op::Extra(d) => {
+                self.form.extra = adjust(self.form.extra, d);
+                if d > 0 {
+                    self.form.allocation.tactical = self.form.allocation.tactical.saturating_add(1);
+                } else {
+                    self.form.allocation.tactical = self.form.allocation.tactical.saturating_sub(1);
+                }
+            }
+            Op::PayPlanet(p, kind) => match kind {
+                0 | 5 => {
+                    if !self.form.payment.planets.remove(&p) {
+                        self.form.payment.planets.insert(p);
+                    }
+                }
+                1 => {
+                    if !self.form.score.resources.planets.remove(&p) {
+                        self.form.score.resources.planets.insert(p);
+                    }
+                }
+                2 => {
+                    if !self.form.score.influence.planets.remove(&p) {
+                        self.form.score.influence.planets.insert(p);
+                    }
+                }
+                4 => {
+                    if !self.form.production.pay_planets.remove(&p) {
+                        self.form.production.pay_planets.insert(p);
+                    }
+                }
+                _ => {}
+            },
+            Op::Goods(kind, d) => {
+                let n = match kind {
+                    0 | 5 => &mut self.form.payment.goods,
+                    1 => &mut self.form.score.resources.goods,
+                    2 => &mut self.form.score.influence.goods,
+                    3 => &mut self.form.score.goods,
+                    _ => &mut self.form.production.trade_goods,
+                };
+                *n = adjust16(*n, d);
+            }
+            Op::Commands(tactical, d) => {
+                let n = if tactical {
+                    &mut self.form.score.tactical
+                } else {
+                    &mut self.form.score.strategic
+                };
+                *n = adjust(*n, d);
+            }
+            Op::Tech(t) => {
+                self.form.tech = if self.form.tech.as_ref() == Some(&t) {
+                    None
+                } else {
+                    Some(t)
+                };
+                self.form.specialties.clear();
+                self.form.payment = Payment::default();
+                self.form.aida = false;
+            }
+            Op::Specialty(p) => toggle(&mut self.form.specialties, p),
+            Op::Aida => self.form.aida = !self.form.aida,
+            Op::AddTech => {
+                if let Some(technology) = self.form.tech.take() {
+                    self.form.research.push(ResearchOrder {
+                        technology,
+                        specialties: std::mem::take(&mut self.form.specialties),
+                        aida: self.form.aida,
+                        payment: std::mem::take(&mut self.form.payment),
+                    });
+                    self.form.aida = false;
+                    self.cursor = 0;
+                    self.scroll = 0;
+                }
+            }
+            Op::Public(p) => {
+                self.form.public = if self.form.public.as_ref() == Some(&p) {
+                    None
+                } else {
+                    Some(p)
+                };
+                self.form.score = ScorePayment::default();
+            }
+            Op::Build(kind, d) => {
+                let n = self.form.production.units.entry(kind).or_default();
+                *n = if d > 0 {
+                    n.saturating_add(1)
+                } else {
+                    n.saturating_sub(1)
+                };
+            }
+            Op::Ground(p) => self.form.production.planet = Some(p),
+            Op::Submit => self.submit(game, state, board),
+            Op::Skip => match self.mode.clone() {
+                Mode::Custodians => match game.resolve_custodians(state, None) {
+                    Ok(()) => self.mode(Mode::Idle),
+                    Err(e) => self.error = e.into(),
+                },
+                Mode::Status(seat) => self.advance_status(game, state, seat),
+                Mode::Strategy => match game.decline() {
+                    Ok(()) if game.strategy.is_some() => self.strategy_mode(game, state),
+                    Ok(()) => self.mode(Mode::Idle),
+                    Err(e) => self.error = e.into(),
+                },
+                _ => {}
+            },
+        }
+    }
+
+    /// Return true while the form owns input.
+    pub fn update(
+        &mut self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        busy: bool,
+    ) -> bool {
+        if matches!(self.mode, Mode::Idle) {
+            if game.winner.is_some() {
+                self.mode(Mode::Winner);
+            } else if game.custodians.is_some() {
+                self.mode(Mode::Custodians);
+            } else if !game.exploration.pending.is_empty() {
+                self.mode(Mode::Explore);
+            } else if game.strategy.is_some() {
+                self.strategy_mode(game, state);
+            } else if matches!(game.turns.phase(), Phase::Draft { .. }) {
+                self.mode(Mode::Draft);
+            } else if game.turns.phase() == &Phase::Status {
+                if !game.status_started() {
+                    self.mode(Mode::Status(self.human.unwrap_or(0)));
+                } else if let Some((seat, count)) = game.pending_allocation() {
+                    self.mode(Mode::Allocate(seat, count));
+                    self.form.allocation.tactical = count;
+                } else {
+                    match game.next_round() {
+                        Ok(()) => self.mode(Mode::Draft),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            } else if !busy {
+                if is_key_pressed(KeyCode::S) && game.can_act(state) {
+                    self.mode(Mode::Strategies);
+                } else if is_key_pressed(KeyCode::R) && game.can_act(state) {
+                    self.mode(Mode::Fragments);
+                } else if is_key_pressed(KeyCode::X) && game.can_act(state) {
+                    self.mode(Mode::Components);
+                } else if is_key_pressed(KeyCode::T) {
+                    self.mode(Mode::TradePartners);
+                } else if is_key_pressed(KeyCode::E) {
+                    if let Err(e) = game.end_turn(state) {
+                        self.error = e.into();
+                    }
+                    return true;
+                }
+            }
+        }
+        if matches!(self.mode, Mode::Idle) {
+            return false;
+        }
+        if matches!(self.mode, Mode::Winner) {
+            return true;
+        }
+        let (_, rows) = self.rows(game, state, board);
+        let visible = (((screen_height() - 190.0) / 27.0) as usize).max(1);
+        if is_key_pressed(KeyCode::Up) {
+            self.cursor = self.cursor.saturating_sub(1);
+        }
+        if is_key_pressed(KeyCode::Down) {
+            self.cursor = (self.cursor + 1).min(rows.len().saturating_sub(1));
+        }
+        let wheel = mouse_wheel().1;
+        if wheel > 0.0 {
+            self.scroll = self.scroll.saturating_sub(3);
+        }
+        if wheel < 0.0 {
+            self.scroll = (self.scroll + 3).min(rows.len().saturating_sub(visible));
+        }
+        if is_key_pressed(KeyCode::Up) || is_key_pressed(KeyCode::Down) {
+            if self.cursor < self.scroll {
+                self.scroll = self.cursor;
+            }
+            if self.cursor >= self.scroll + visible {
+                self.scroll = self.cursor + 1 - visible;
+            }
+        }
+        let mouse: Vec2 = mouse_position().into();
+        if is_mouse_button_pressed(MouseButton::Left) {
+            let index = ((mouse.y - 104.0) / 27.0).floor() as i32;
+            if index >= 0 && (index as usize) < visible && mouse.y >= 104.0 {
+                self.cursor = self.scroll + index as usize;
+                if let Some(item) = rows.get(self.cursor) {
+                    self.operate(item.op.clone(), game, state, board);
+                }
+                return true;
+            }
+        }
+        if is_key_pressed(KeyCode::Escape) {
+            match self.mode.clone() {
+                Mode::Strategies => self.mode(Mode::Idle),
+                Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
+                Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
+                Mode::Freelancers => self.mode(Mode::Explore),
+                Mode::Fragments => self.mode(Mode::Idle),
+                Mode::Components => self.mode(Mode::Idle),
+                Mode::Component(_) => self.mode(Mode::Components),
+                Mode::TradePartners | Mode::Trade => self.mode(Mode::Idle),
+                _ => {}
+            }
+        } else if is_key_pressed(KeyCode::D) {
+            self.operate(Op::Skip, game, state, board);
+        } else if is_key_pressed(KeyCode::Space)
+            || (is_key_pressed(KeyCode::Enter)
+                && matches!(self.mode, Mode::Draft | Mode::Strategies | Mode::Status(_)))
+        {
+            if let Some(item) = rows.get(self.cursor) {
+                self.operate(item.op.clone(), game, state, board);
+            }
+        } else if is_key_pressed(KeyCode::Enter) {
+            self.operate(Op::Submit, game, state, board);
+        }
+        true
+    }
+
+    pub fn draw(&self, game: &Game, state: &TacticalState, board: &Board) {
+        if matches!(self.mode, Mode::Idle) {
+            return;
+        }
+        draw_rectangle(
+            0.0,
+            0.0,
+            screen_width(),
+            screen_height(),
+            Color::from_rgba(8, 13, 23, 245),
+        );
+        let (title, rows) = self.rows(game, state, board);
+        draw_text(&title, 32.0, 45.0, 28.0, SKYBLUE);
+        draw_text("TWILIGHT IMPERIUM", 32.0, 76.0, 16.0, LIGHTGRAY);
+        if matches!(self.mode, Mode::Winner) {
+            if let Some(seat) = game.winner {
+                draw_text(
+                    &format!("{} wins", game.players[seat].faction),
+                    32.0,
+                    128.0,
+                    26.0,
+                    GOLD,
+                );
+            }
+            return;
+        }
+        let visible = (((screen_height() - 190.0) / 27.0) as usize).max(1);
+        for (i, item) in rows.iter().enumerate().skip(self.scroll).take(visible) {
+            let y = 104.0 + (i - self.scroll) as f32 * 27.0;
+            if i == self.cursor {
+                draw_rectangle(
+                    24.0,
+                    y,
+                    screen_width() - 48.0,
+                    26.0,
+                    Color::from_rgba(32, 57, 79, 255),
+                );
+            }
+            draw_text(
+                &item.label,
+                36.0,
+                y + 20.0,
+                19.0,
+                if i == self.cursor { GOLD } else { WHITE },
+            );
+        }
+        if matches!(self.mode, Mode::Explore) {
+            if let Some(offer) = game.exploration.pending.front() {
+                let x = screen_width() * 0.53;
+                let mut line = String::new();
+                let mut y = 130.0;
+                for word in offer.card.text.split_whitespace() {
+                    let next = if line.is_empty() {
+                        word.to_owned()
+                    } else {
+                        format!("{line} {word}")
+                    };
+                    if !line.is_empty()
+                        && measure_text(&next, None, 20, 1.0).width > screen_width() - x - 32.0
+                    {
+                        draw_text(&line, x, y, 20.0, LIGHTGRAY);
+                        y += 25.0;
+                        line = word.to_owned();
+                    } else {
+                        line = next;
+                    }
+                }
+                draw_text(&line, x, y, 20.0, LIGHTGRAY);
+            }
+        }
+        draw_text(&self.error, 32.0, screen_height() - 55.0, 18.0, ORANGE);
+        let hint = match self.mode {
+            Mode::Draft | Mode::Strategies | Mode::Status(_) => {
+                "Click / Space: select | Arrows: navigate | D: skip status"
+            }
+            _ => "Click / Space: select | Enter: confirm | D: decline secondary | Esc: back",
+        };
+        draw_text(hint, 32.0, screen_height() - 25.0, 18.0, SKYBLUE);
+    }
+}
+
+fn strategy_name(card: u8) -> &'static str {
+    match card {
+        1 => "1  Leadership",
+        2 => "2  Diplomacy",
+        3 => "3  Politics",
+        4 => "4  Construction",
+        5 => "5  Trade",
+        6 => "6  Warfare",
+        7 => "7  Technology",
+        8 => "8  Imperial",
+        _ => "Unknown",
+    }
+}

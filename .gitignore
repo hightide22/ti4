@@ -16,3 +16,5 @@ previews/
 rust/target/
 .rust-toolchain/
 rustup-init.exe
+saves/rust-game.json
+saves/rust-game.json.tmp

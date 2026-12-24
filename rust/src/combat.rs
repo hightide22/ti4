@@ -38,6 +38,10 @@ pub struct Battle {
     participants: Vec<UnitId>,
     pending: [u32; 2],
     round: u32,
+    bonus: [i8; 2],
+    fighter_bonus: [i8; 2],
+    fighters: std::collections::BTreeSet<UnitId>,
+    space: bool,
 }
 
 impl Battle {
@@ -92,7 +96,15 @@ impl Battle {
         if sides[0].is_empty() || sides[1].is_empty() {
             return Ok(None);
         }
-        Self::new(sides).map(Some)
+        let mut battle = Self::new(sides)?;
+        battle.space = true;
+        battle.fighters = state
+            .units
+            .values()
+            .filter(|u| u.kind == crate::tactical::Kind::Fighter)
+            .map(|u| u.id)
+            .collect();
+        Ok(Some(battle))
     }
 
     pub fn dice_count(&self, side: usize) -> usize {
@@ -116,7 +128,33 @@ impl Battle {
             participants,
             pending: [0, 0],
             round: 0,
+            bonus: [0; 2],
+            fighter_bonus: [0; 2],
+            fighters: Default::default(),
+            space: false,
         })
+    }
+
+    pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
+        if side > 1 || self.outcome() != Outcome::Ongoing {
+            return Err("Combat card unavailable");
+        }
+        match name {
+            "Morale Boost" if self.pending == [0, 0] => self.bonus[side] += 1,
+            "Fighter Prototype" if self.space && self.round == 0 && self.pending == [0, 0] => {
+                self.fighter_bonus[side] += 2
+            }
+            "Emergency Repairs" if self.pending == [0, 0] => {
+                for unit in self.sides[side].values_mut() {
+                    unit.damaged = false;
+                }
+            }
+            "Shields Holding" if self.space && self.pending[side] > 0 => {
+                self.pending[side] = self.pending[side].saturating_sub(2);
+            }
+            _ => return Err("Card cannot be played in this combat window"),
+        }
+        Ok(())
     }
 
     pub fn outcome(&self) -> Outcome {
@@ -175,9 +213,17 @@ impl Battle {
                 return Err("Invalid dice");
             }
             let mut rolls = dice[side].iter();
-            for unit in self.sides[side].values() {
+            for (id, unit) in &self.sides[side] {
                 for _ in 0..unit.dice {
-                    if i16::from(*rolls.next().unwrap()) + i16::from(modifiers[side])
+                    let fighter_bonus = if self.fighters.contains(id) {
+                        self.fighter_bonus[side]
+                    } else {
+                        0
+                    };
+                    if i16::from(*rolls.next().unwrap())
+                        + i16::from(modifiers[side])
+                        + i16::from(self.bonus[side])
+                        + i16::from(fighter_bonus)
                         >= i16::from(unit.hits_on)
                     {
                         hits[side] += 1;
@@ -185,6 +231,8 @@ impl Battle {
                 }
             }
         }
+        self.bonus = [0; 2];
+        self.fighter_bonus = [0; 2];
         // Excess hits cannot be assigned beyond available hit points.
         for side in 0..2 {
             let hp: u32 = self.sides[side]

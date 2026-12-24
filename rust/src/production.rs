@@ -4,15 +4,16 @@ use crate::{
     hex::Hex,
     tactical::{Kind, Location, Seat, TacticalState, Unit},
 };
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum Production {
     Fixed(u16),
     PlanetPlus(u16),
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Profile {
     pub cost_halves: u16,
     pub move_value: u8,
@@ -24,10 +25,14 @@ pub struct Profile {
     pub production: Option<Production>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Economy {
+    #[serde(with = "crate::serde_pairs")]
     pub profiles: BTreeMap<(Seat, Kind), Profile>,
+    #[serde(with = "crate::serde_pairs")]
     pub resources: BTreeMap<(Hex, String), u16>,
+    #[serde(with = "crate::serde_pairs")]
+    pub influence: BTreeMap<(Hex, String), u16>,
     pub exhausted: BTreeSet<(Seat, String)>,
     pub trade_goods: BTreeMap<Seat, u16>,
     pub fleet_supply: BTreeMap<Seat, u16>,
@@ -35,7 +40,7 @@ pub struct Economy {
     pub sarween: BTreeSet<Seat>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Order {
     pub units: BTreeMap<Kind, u16>,
     pub planet: Option<String>,
@@ -51,7 +56,7 @@ pub struct Quote {
     pub payment: u16,
 }
 
-fn limit(kind: Kind) -> Option<usize> {
+pub(crate) fn limit(kind: Kind) -> Option<usize> {
     Some(match kind {
         Kind::Carrier => 4,
         Kind::Cruiser | Kind::Destroyer => 8,
@@ -168,6 +173,13 @@ impl TacticalState {
                 .ok_or("Choose a planet for infantry")?;
             if self.planet_owners.get(&(target, planet.clone())) != Some(&owner) {
                 return Err("Planet is not controlled");
+            }
+            if self
+                .planet_info
+                .get(&(target, planet.clone()))
+                .is_some_and(|p| p.blocked)
+            {
+                return Err("Planet is blocked");
             }
         }
         if order.units.get(&Kind::Infantry).copied().unwrap_or(0) > 0 {

@@ -1,14 +1,14 @@
 //! Turn scheduling without UI dependencies. Faction abilities and strategy
 //! resolution are handled by the rules layer before ending a turn.
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Phase {
     Draft { cursor: usize },
     Action,
     Status,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TurnOrder {
     seats: usize,
     speaker: usize,
@@ -50,6 +50,34 @@ impl TurnOrder {
     pub fn active(&self) -> usize {
         self.active
     }
+
+    pub fn actions_taken(&self) -> u8 {
+        self.actions
+    }
+
+    pub fn can_act(&self, fleet_logistics: bool) -> bool {
+        self.phase == Phase::Action
+            && !self.passed[self.active]
+            && self.actions < if fleet_logistics { 2 } else { 1 }
+    }
+
+    pub fn used(&self, seat: usize, card: u8) -> bool {
+        self.used
+            .get(seat)
+            .is_some_and(|cards| cards.contains(&card))
+    }
+
+    pub(crate) fn prioritize(&mut self, seat: usize) {
+        if self.phase == Phase::Action && self.initiative.contains(&seat) {
+            self.initiative.retain(|&s| s != seat);
+            self.initiative.insert(0, seat);
+            self.active = seat;
+        }
+    }
+
+    pub fn passed(&self, seat: usize) -> bool {
+        self.passed.get(seat).copied().unwrap_or(false)
+    }
     pub fn cards(&self, seat: usize) -> Option<&[u8]> {
         self.cards.get(seat).map(Vec::as_slice)
     }
@@ -86,8 +114,7 @@ impl TurnOrder {
     /// Call after a rules controller has completed an action.
     /// Fleet Logistics may raise the limit to two for the active player.
     pub fn complete_action(&mut self, fleet_logistics: bool) -> Result<(), &'static str> {
-        let limit = if fleet_logistics { 2 } else { 1 };
-        if self.phase != Phase::Action || self.actions >= limit {
+        if !self.can_act(fleet_logistics) {
             return Err("Action unavailable");
         }
         self.actions += 1;
@@ -151,3 +178,4 @@ impl TurnOrder {
         Ok(())
     }
 }
+use serde::{Deserialize, Serialize};

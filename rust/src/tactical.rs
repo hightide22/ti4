@@ -1,12 +1,13 @@
 //! Tactical movement state, independent of rendering. Special faction effects
 //! are supplied by the rules layer when constructing movement capabilities.
 use crate::{board::Board, hex::Hex};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub type Seat = usize;
 pub type UnitId = u64;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Kind {
     Carrier,
     Cruiser,
@@ -36,14 +37,14 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Location {
     Space(Hex),
     Planet { system: Hex, planet: String },
     Cargo { carrier: UnitId },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Unit {
     pub id: UnitId,
     pub owner: Seat,
@@ -58,7 +59,7 @@ pub struct Unit {
     pub sustain: bool,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Terrain {
     pub asteroid: bool,
     pub supernova: bool,
@@ -67,7 +68,15 @@ pub struct Terrain {
     pub wormholes: BTreeSet<String>,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PlanetInfo {
+    pub trait_name: Option<String>,
+    pub legendary: bool,
+    pub attachments: u8,
+    pub blocked: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Abilities {
     pub antimass: bool,
     pub light_wave: bool,
@@ -77,17 +86,24 @@ pub struct Abilities {
     pub exit_activated: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TacticalState {
     pub units: BTreeMap<UnitId, Unit>,
+    #[serde(with = "crate::serde_pairs")]
     pub tokens: BTreeMap<Hex, BTreeSet<Seat>>,
     pub reserves: BTreeMap<Seat, u8>,
+    #[serde(with = "crate::serde_pairs")]
     pub terrain: BTreeMap<Hex, Terrain>,
+    pub frontier: BTreeSet<Hex>,
+    #[serde(with = "crate::serde_pairs")]
     pub planets: BTreeMap<Hex, BTreeSet<String>>,
+    #[serde(with = "crate::serde_pairs")]
+    pub planet_info: BTreeMap<(Hex, String), PlanetInfo>,
+    #[serde(with = "crate::serde_pairs")]
     pub planet_owners: BTreeMap<(Hex, String), Seat>,
     pub production: crate::production::Economy,
     pub technology: crate::technology::Research,
-    active: Option<(Seat, Hex)>,
+    pub(crate) active: Option<(Seat, Hex)>,
 }
 
 #[derive(Debug)]
@@ -105,7 +121,9 @@ impl TacticalState {
             tokens: BTreeMap::new(),
             reserves,
             terrain: BTreeMap::new(),
+            frontier: BTreeSet::new(),
             planets: BTreeMap::new(),
+            planet_info: BTreeMap::new(),
             planet_owners: BTreeMap::new(),
             production: Default::default(),
             technology: Default::default(),
@@ -168,6 +186,13 @@ impl TacticalState {
             .is_some_and(|p| p.contains(planet))
         {
             return Err("Unknown planet");
+        }
+        if self
+            .planet_info
+            .get(&(activation.target, planet.into()))
+            .is_some_and(|p| p.blocked)
+        {
+            return Err("Planet is blocked");
         }
         let mut unique = BTreeSet::new();
         for id in units {
@@ -399,6 +424,18 @@ impl TacticalState {
 impl Activation {
     pub fn target(&self) -> Hex {
         self.target
+    }
+    pub fn newly_controlled(&self, state: &TacticalState) -> Vec<(Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter(|(key, &owner)| {
+                owner == self.owner
+                    && key.0 == self.target
+                    && !self.before.planet_owners.contains_key(*key)
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
     }
     pub fn cancel(self, state: &mut TacticalState) {
         *state = self.before;

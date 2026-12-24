@@ -1,0 +1,332 @@
+use std::path::PathBuf;
+use ti4_core::{
+    board::Board,
+    catalog::{load_players, load_tactical},
+    game::{Allocation, Choice, Decks, Game, ScorePayment},
+    objectives,
+    turns::Phase,
+};
+
+fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return None;
+    }
+    let board =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let state = load_tactical(&board, &resources).unwrap();
+    let game = Game::new(
+        load_players(&board, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    Some((board, state, game))
+}
+
+fn draft(game: &mut Game) {
+    for card in [1, 2, 3, 4, 5, 6] {
+        game.pick(card).unwrap();
+    }
+    assert_eq!(game.turns.phase(), &Phase::Action);
+}
+
+#[test]
+fn strategy_resolution_is_atomic_and_rotates_secondary_offers() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    game.start_strategy(&state, 1).unwrap();
+    let bad = Choice::Leadership {
+        extra: 0,
+        payment: Default::default(),
+        allocation: Allocation::default(),
+    };
+    assert!(game.resolve(&mut state, bad, &board).is_err());
+    assert_eq!(game.strategy.as_ref().unwrap().actor, 0);
+    let good = Choice::Leadership {
+        extra: 0,
+        payment: Default::default(),
+        allocation: Allocation {
+            tactical: 3,
+            ..Default::default()
+        },
+    };
+    game.resolve(&mut state, good, &board).unwrap();
+    assert_eq!(state.reserves[&0], 6);
+    assert_eq!(game.strategy.as_ref().unwrap().actor, 1);
+    game.decline().unwrap();
+    game.decline().unwrap();
+    game.end_turn(&state).unwrap();
+    assert_eq!(game.turns.active(), 1);
+}
+
+#[test]
+fn status_and_public_scoring_validate_payments() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    // Exercise the scheduler through a complete round.
+    loop {
+        let seat = game.turns.active();
+        let unused = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c));
+        if let Some(card) = unused {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.public.push(ti4_core::game::Card {
+        alias: "trade_routes".into(),
+        name: "Trade Routes".into(),
+        text: String::new(),
+        points: 1,
+        phase: "Status".into(),
+        source: "base".into(),
+    });
+    assert!(game
+        .score_public(
+            &mut state,
+            &board,
+            0,
+            "trade_routes",
+            &ScorePayment::default()
+        )
+        .is_err());
+    state.production.trade_goods.insert(0, 5);
+    let payment = ScorePayment {
+        goods: 5,
+        ..Default::default()
+    };
+    game.score_public(&mut state, &board, 0, "trade_routes", &payment)
+        .unwrap();
+    assert_eq!(game.players[0].points, 1);
+    assert_eq!(state.production.trade_goods[&0], 0);
+    assert!(game
+        .score_public(&mut state, &board, 0, "trade_routes", &payment)
+        .is_err());
+    game.finish_status(&mut state).unwrap();
+    while let Some((seat, count)) = game.pending_allocation() {
+        game.allocate_status(
+            &mut state,
+            seat,
+            Allocation {
+                tactical: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    game.next_round().unwrap();
+    assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
+    assert_eq!(game.turns.round(), 2);
+}
+
+#[test]
+fn objective_requirements_use_board_state() {
+    let Some((board, mut state, _)) = setup() else {
+        return;
+    };
+    let mut flagship = state.units.values().find(|u| u.owner == 0).unwrap().clone();
+    flagship.kind = ti4_core::tactical::Kind::Flagship;
+    state.units.insert(9999, flagship);
+    assert!(objectives::requirement("engineer_marvel", &state, &board, 0).is_some());
+    assert!(objectives::requirement("subdue", &state, &board, 0).is_none());
+    assert_eq!(
+        objectives::requirement("monument", &state, &board, 0)
+            .unwrap()
+            .resources,
+        8
+    );
+}
+
+#[test]
+fn computer_players_complete_multiple_rounds() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let mut bot = ti4_core::bot::Bot::default();
+    for _ in 0..500 {
+        if game.turns.round() >= 4 || game.winner.is_some() {
+            return;
+        }
+        if !bot.step(&mut game, &mut state, &board, usize::MAX).unwrap() {
+            assert_eq!(game.turns.phase(), &Phase::Status);
+            if !game.status_started() {
+                game.finish_status(&mut state).unwrap();
+            } else if game.pending_allocation().is_none() {
+                game.next_round().unwrap();
+            } else {
+                panic!("Bot failed to allocate commands");
+            }
+        }
+    }
+    panic!("Computer players stalled in round {}", game.turns.round());
+}
+
+#[test]
+fn exploration_choices_are_atomic_and_attachments_update_values() {
+    use ti4_core::exploration::{Card, Offer};
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let (&(system, ref planet), &seat) = state.planet_owners.iter().next().unwrap();
+    let key = (system, planet.clone());
+    let before = state.production.resources[&key];
+    game.exploration.pending.push_back(Offer {
+        seat,
+        system,
+        planet: Some(planet.clone()),
+        card: Card {
+            id: "ds".into(),
+            name: "Dyson Sphere".into(),
+            trait_name: "Cultural".into(),
+            resolution: "Attach".into(),
+            text: String::new(),
+        },
+    });
+    assert!(game
+        .resolve_exploration(&mut state, Some("invalid"))
+        .is_err());
+    assert_eq!(state.production.resources[&key], before);
+    assert_eq!(game.exploration.pending.len(), 1);
+    game.resolve_exploration(&mut state, None).unwrap();
+    assert_eq!(state.production.resources[&key], before + 2);
+    assert_eq!(state.planet_info[&key].attachments, 1);
+    assert!(game.exploration.pending.is_empty());
+}
+
+#[test]
+fn transactions_convert_commodities_and_validate_before_transfer() {
+    use ti4_core::game::TradeOffer;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let partner = (active + 1) % game.players.len();
+    game.players[partner].faction = "hacan".into();
+    game.players[partner].commodities = 2;
+    state.production.trade_goods.insert(active, 3);
+    let invalid = TradeOffer {
+        partner,
+        give_goods: 4,
+        take_commodities: 2,
+        ..Default::default()
+    };
+    assert!(game.trade(&mut state, &board, invalid).is_err());
+    assert_eq!(state.production.trade_goods[&active], 3);
+    assert_eq!(game.players[partner].commodities, 2);
+    let offer = TradeOffer {
+        partner,
+        give_goods: 1,
+        take_commodities: 2,
+        ..Default::default()
+    };
+    game.trade(&mut state, &board, offer.clone()).unwrap();
+    assert_eq!(state.production.trade_goods[&active], 4);
+    assert_eq!(state.production.trade_goods[&partner], 1);
+    assert_eq!(game.players[partner].commodities, 0);
+    assert!(!game.can_trade(&state, &board, partner));
+    assert!(game.trade(&mut state, &board, offer).is_err());
+}
+
+#[test]
+fn custodians_payment_is_atomic() {
+    use ti4_core::game::Payment;
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let (&(system, ref planet), _) = state.planet_owners.iter().next().unwrap();
+    let planet = planet.clone();
+    game.custodians = Some((0, system, "mr".into()));
+    assert!(game
+        .resolve_custodians(&mut state, Some(&Payment::default()))
+        .is_err());
+    assert!(game.custodians.is_some());
+    state
+        .production
+        .influence
+        .insert((system, planet.clone()), 6);
+    let pay = Payment {
+        planets: [planet].into(),
+        goods: 0,
+    };
+    game.resolve_custodians(&mut state, Some(&pay)).unwrap();
+    assert!(game.custodians_removed);
+    assert_eq!(game.players[0].points, 1);
+    assert_eq!(state.planet_owners[&(system, "mr".into())], 0);
+}
+
+#[test]
+fn save_round_trip_preserves_hidden_decks_and_board_state() {
+    let Some((board, state, game)) = setup() else {
+        return;
+    };
+    let encoded = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (mut restored_game, restored_state) = ti4_core::save::decode(&board, &encoded).unwrap();
+    assert_eq!(
+        ti4_core::save::encode(&board, &restored_game, &restored_state).unwrap(),
+        encoded
+    );
+    let mut original = game.clone();
+    for _ in 0..20 {
+        assert_eq!(original.roll_d10(), restored_game.roll_d10());
+    }
+    assert!(ti4_core::save::decode(&board, "invalid json").is_err());
+    let mut version: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+    version["version"] = 999.into();
+    assert!(ti4_core::save::decode(&board, &version.to_string()).is_err());
+}
+
+#[test]
+fn starter_setup_loads_each_supported_faction() {
+    let Some((board, _, _)) = setup() else {
+        return;
+    };
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    let factions = ti4_core::catalog::load_faction_setup(&resources).unwrap();
+    assert!(factions.len() >= 20);
+    for faction in &factions {
+        let mut picks = vec![faction.clone()];
+        picks.extend(
+            factions
+                .iter()
+                .filter(|f| f.alias != faction.alias)
+                .take(2)
+                .cloned(),
+        );
+        let configured = board.with_factions(&picks).unwrap();
+        let state = load_tactical(&configured, &resources)
+            .unwrap_or_else(|e| panic!("{}: {e}", faction.alias));
+        assert_eq!(state.technology.factions[&0], faction.alias);
+        assert!(state.units.values().any(|u| u.owner == 0));
+    }
+    assert!(board
+        .with_factions(&[
+            factions[0].clone(),
+            factions[0].clone(),
+            factions[1].clone()
+        ])
+        .is_err());
+}

@@ -1,5 +1,7 @@
 # Twilight Imperium IV: 2D board
 
+The [Rust game](docs/rust-migration.md) provides a GPU viewer, local play and saves. Its rules are still being ported; the linked guide lists the remaining limitations.
+
 Set up and run on Windows (Python 3.11):
 
 ```powershell

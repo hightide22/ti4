@@ -1,0 +1,545 @@
+//! Deterministic baseline opponent. Every decision is submitted through the
+//! same game commands used by the window.
+use crate::{
+    board::Board,
+    game::{Allocation, Choice, Game, Payment, ResearchOrder, ScorePayment},
+    hex::Hex,
+    objectives,
+    tactical::{Kind, Location, Seat, TacticalState},
+    turns::Phase,
+};
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub struct Bot {
+    scored_round: Option<u32>,
+}
+
+fn payment(
+    state: &TacticalState,
+    seat: Seat,
+    cost: u16,
+    influence: bool,
+    excluded: &BTreeSet<String>,
+) -> Payment {
+    let values = if influence {
+        &state.production.influence
+    } else {
+        &state.production.resources
+    };
+    let mut planets: Vec<_> = state
+        .planet_owners
+        .iter()
+        .filter(|(key, &owner)| {
+            owner == seat
+                && !excluded.contains(&key.1)
+                && !state.production.exhausted.contains(&(seat, key.1.clone()))
+        })
+        .map(|(key, _)| (key.1.clone(), *values.get(key).unwrap_or(&0)))
+        .collect();
+    planets.sort_by_key(|(name, value)| (std::cmp::Reverse(*value), name.clone()));
+    let mut p = Payment::default();
+    let mut value = 0;
+    for (name, n) in planets {
+        if value >= cost {
+            break;
+        }
+        if n > 0 {
+            p.planets.insert(name);
+            value += n;
+        }
+    }
+    p.goods = cost.saturating_sub(value);
+    p
+}
+
+fn score_payment(
+    state: &TacticalState,
+    seat: Seat,
+    cost: objectives::Cost,
+    strategic: u8,
+) -> ScorePayment {
+    let resources = payment(state, seat, cost.resources, false, &BTreeSet::new());
+    let influence = payment(state, seat, cost.influence, true, &resources.planets);
+    ScorePayment {
+        resources,
+        influence,
+        goods: cost.goods,
+        strategic: strategic.min(cost.commands),
+        tactical: cost.commands.saturating_sub(strategic),
+    }
+}
+
+impl Bot {
+    /// Advance a single computer decision. Returns false when the human must act.
+    pub fn step(
+        &mut self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        human: Seat,
+    ) -> Result<bool, &'static str> {
+        if game.winner.is_some() {
+            return Ok(false);
+        }
+        if let Some((seat, _, _)) = game.custodians {
+            if seat == human {
+                return Ok(false);
+            }
+            let pay = payment(state, seat, 6, true, &BTreeSet::new());
+            if game.resolve_custodians(state, Some(&pay)).is_err() {
+                game.resolve_custodians(state, None)?;
+            }
+            return Ok(true);
+        }
+        if let Some(offer) = game.exploration.pending.front() {
+            if offer.seat == human {
+                return Ok(false);
+            }
+            let choices = crate::exploration::choices(offer, state, &game.players[offer.seat]);
+            let choice = choices
+                .iter()
+                .find(|c| c.as_str() != "produce" && c.as_str() != "decline")
+                .or_else(|| choices.first())
+                .map(String::as_str);
+            game.resolve_exploration(state, choice)?;
+            return Ok(true);
+        }
+        if let Some(s) = &game.strategy {
+            if s.actor == human {
+                return Ok(false);
+            }
+            self.strategy(game, state, board)?;
+            return Ok(true);
+        }
+        match game.turns.phase() {
+            Phase::Draft { .. } => {
+                if game.turns.active() == human {
+                    return Ok(false);
+                }
+                let card = [1, 7, 5, 4, 8, 6, 3, 2]
+                    .into_iter()
+                    .find(|&card| {
+                        !(0..game.players.len())
+                            .any(|s| game.turns.cards(s).is_some_and(|c| c.contains(&card)))
+                    })
+                    .ok_or("No strategy cards")?;
+                game.pick(card)?;
+                Ok(true)
+            }
+            Phase::Action => {
+                let seat = game.turns.active();
+                if seat == human {
+                    return Ok(false);
+                }
+                if game.turns.actions_taken() > 0 {
+                    game.end_turn(state)?;
+                    return Ok(true);
+                }
+                if self.expand(game, state, board, seat)? {
+                    return Ok(true);
+                }
+                let card = game
+                    .turns
+                    .cards(seat)
+                    .unwrap_or(&[])
+                    .iter()
+                    .copied()
+                    .find(|&c| !game.turns.used(seat, c));
+                if let Some(card) = card {
+                    game.start_strategy(state, card)?;
+                } else if !self.produce(game, state, board, seat)? {
+                    game.end_turn(state)?;
+                }
+                Ok(true)
+            }
+            Phase::Status => {
+                if !game.status_started() && self.scored_round != Some(game.turns.round()) {
+                    for seat in 0..game.players.len() {
+                        if seat != human {
+                            self.score(game, state, board, seat);
+                        }
+                    }
+                    self.scored_round = Some(game.turns.round());
+                }
+                if let Some((seat, count)) = game.pending_allocation() {
+                    if seat != human {
+                        let fleet =
+                            u8::from(*state.production.fleet_supply.get(&seat).unwrap_or(&0) < 3)
+                                .min(count);
+                        game.allocate_status(
+                            state,
+                            seat,
+                            Allocation {
+                                tactical: count - fleet,
+                                fleet,
+                                strategic: 0,
+                            },
+                        )?;
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    fn produce(
+        &self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Result<bool, &'static str> {
+        let sites: Vec<_> = state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+            .filter_map(|u| match &u.location {
+                Location::Planet { system, planet } => Some((*system, planet.clone())),
+                _ => None,
+            })
+            .collect();
+        for (site, planet) in sites {
+            let mut next = state.clone();
+            let mut next_game = game.clone();
+            let Ok(activation) = next_game.activate(&mut next, board, site) else {
+                continue;
+            };
+            let pay = payment(&next, seat, 1, false, &BTreeSet::new());
+            let order = crate::production::Order {
+                units: [(Kind::Infantry, 2)].into(),
+                planet: Some(planet),
+                pay_planets: pay.planets,
+                trade_goods: pay.goods,
+            };
+            if next.produce(seat, site, &order).is_ok()
+                && next_game.finish_tactical(&mut next, activation).is_ok()
+            {
+                *state = next;
+                *game = next_game;
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn score(&self, game: &mut Game, state: &mut TacticalState, board: &Board, seat: Seat) {
+        let mut cards = game.public.clone();
+        cards.sort_by_key(|c| std::cmp::Reverse(c.points));
+        for card in cards {
+            if let Some(cost) = objectives::requirement(&card.alias, state, board, seat) {
+                let p = score_payment(state, seat, cost, game.players[seat].strategic);
+                if game
+                    .score_public(state, board, seat, &card.alias, &p)
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+        }
+        for card in game.players[seat].secrets.clone() {
+            if card.phase != "Status" {
+                continue;
+            }
+            if let Some(n) =
+                crate::secrets::requirement(&card.alias, state, board, seat, game.players.len())
+            {
+                let discard: Vec<_> = game.players[seat]
+                    .actions
+                    .iter()
+                    .take(n)
+                    .map(|c| c.alias.clone())
+                    .collect();
+                if game
+                    .score_secret(state, board, seat, &card.alias, &discard)
+                    .is_ok()
+                {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn strategy(
+        &self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+    ) -> Result<(), &'static str> {
+        let s = game.strategy.clone().ok_or("No strategy")?;
+        let seat = s.actor;
+        let mut candidates = Vec::new();
+        match s.card {
+            1 => {
+                if !s.primary {
+                    return game.decline();
+                }
+                let n = game.reinforcements(state, seat).min(3) as u8;
+                candidates.push(Choice::Leadership {
+                    extra: 0,
+                    payment: Payment::default(),
+                    allocation: Allocation {
+                        tactical: n,
+                        ..Default::default()
+                    },
+                });
+            }
+            2 => {
+                let system = if s.primary {
+                    board
+                        .tiles()
+                        .find(|t| {
+                            t.id != "18"
+                                && state
+                                    .planet_owners
+                                    .iter()
+                                    .any(|((h, _), &o)| *h == t.position && o == seat)
+                        })
+                        .map(|t| t.position)
+                } else {
+                    None
+                };
+                let ready = state
+                    .planet_owners
+                    .iter()
+                    .filter(|((_, p), &o)| {
+                        o == seat && state.production.exhausted.contains(&(seat, p.clone()))
+                    })
+                    .take(2)
+                    .map(|((_, p), _)| p.clone())
+                    .collect();
+                candidates.push(Choice::Diplomacy { system, ready });
+            }
+            3 => candidates.push(Choice::Politics {
+                speaker: s.primary.then_some(
+                    (0..game.players.len())
+                        .find(|&p| p != game.speaker)
+                        .unwrap(),
+                ),
+            }),
+            4 => {
+                for ((h, p), &owner) in &state.planet_owners {
+                    if owner == seat {
+                        for kind in [Kind::SpaceDock, Kind::Pds] {
+                            candidates.push(Choice::Construction {
+                                placements: vec![(kind, *h, p.clone())],
+                            });
+                        }
+                    }
+                }
+                candidates.push(Choice::Construction { placements: vec![] });
+            }
+            5 => candidates.push(Choice::Trade {
+                free: if s.primary {
+                    (0..game.players.len()).filter(|&p| p != seat).collect()
+                } else {
+                    vec![]
+                },
+            }),
+            6 if s.primary => {
+                let remove = state
+                    .tokens
+                    .iter()
+                    .find(|(_, t)| t.contains(&seat))
+                    .map(|(h, _)| *h);
+                candidates.push(Choice::Warfare {
+                    remove,
+                    allocation: Allocation {
+                        tactical: u8::from(remove.is_some()),
+                        ..Default::default()
+                    },
+                });
+            }
+            6 => {
+                for tile in board
+                    .tiles()
+                    .filter(|t| t.faction.as_ref() == Some(&game.players[seat].faction))
+                {
+                    for ((h, p), &o) in &state.planet_owners {
+                        if *h == tile.position && o == seat {
+                            let pay = payment(state, seat, 1, false, &BTreeSet::new());
+                            candidates.push(Choice::WarfareProduction {
+                                system: *h,
+                                order: crate::production::Order {
+                                    units: [(Kind::Infantry, 2)].into(),
+                                    planet: Some(p.clone()),
+                                    pay_planets: pay.planets,
+                                    trade_goods: pay.goods,
+                                },
+                            });
+                        }
+                    }
+                }
+            }
+            7 if game.players[seat].faction == "nekro" => {
+                let limit = if s.primary { 6 } else { 3 };
+                let n = (game.reinforcements(state, seat).min(limit) / 3 * 3) as u8;
+                if n > 0 {
+                    candidates.push(Choice::Propagation {
+                        allocation: Allocation {
+                            tactical: n,
+                            ..Default::default()
+                        },
+                    });
+                }
+            }
+            7 => {
+                let cost = if s.primary || game.players[seat].faction == "jolnar" {
+                    0
+                } else {
+                    4
+                };
+                for alias in ["gd", "nm", "st", "sar", "lwd", "aida", "cv2", "cr2"]
+                    .into_iter()
+                    .chain(state.technology.catalog.cards.keys().map(String::as_str))
+                {
+                    if state.technology.available(seat, alias) {
+                        candidates.push(Choice::Technology {
+                            research: vec![ResearchOrder {
+                                technology: alias.into(),
+                                specialties: vec![],
+                                aida: false,
+                                payment: payment(state, seat, cost, false, &BTreeSet::new()),
+                            }],
+                        });
+                    }
+                }
+                candidates.push(Choice::Technology { research: vec![] });
+            }
+            8 => {
+                if s.primary {
+                    for card in &game.public {
+                        if let Some(cost) = objectives::requirement(&card.alias, state, board, seat)
+                        {
+                            candidates.push(Choice::Imperial {
+                                public: Some(card.alias.clone()),
+                                payment: score_payment(
+                                    state,
+                                    seat,
+                                    cost,
+                                    game.players[seat].strategic,
+                                ),
+                            });
+                        }
+                    }
+                }
+                candidates.push(Choice::Imperial {
+                    public: None,
+                    payment: ScorePayment::default(),
+                });
+            }
+            _ => return Err("Unknown strategy"),
+        }
+        for choice in candidates {
+            if game.resolve(state, choice, board).is_ok() {
+                return Ok(());
+            }
+        }
+        if !s.primary {
+            return game.decline();
+        }
+        Err("No legal primary strategy choice")
+    }
+
+    fn expand(
+        &self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Result<bool, &'static str> {
+        let abilities = state.technology.movement(seat);
+        let targets: Vec<Hex> = state
+            .planets
+            .iter()
+            .filter(|(h, planets)| {
+                planets
+                    .iter()
+                    .any(|p| !state.planet_owners.contains_key(&(**h, p.clone())))
+                    && !state
+                        .units
+                        .values()
+                        .any(|u| u.owner != seat && u.location == Location::Space(**h))
+            })
+            .map(|(&h, _)| h)
+            .collect();
+        for target in targets {
+            for ship in state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind.is_ship() && u.capacity > 0)
+            {
+                let Some(path) = state.route(board, ship.id, target, &abilities, false) else {
+                    continue;
+                };
+                let occupied: u16 = state
+                    .units
+                    .values()
+                    .filter(|u| u.location == (Location::Cargo { carrier: ship.id }))
+                    .map(|u| u16::from(u.capacity_used))
+                    .sum();
+                let mut capacity = u16::from(ship.capacity).saturating_sub(occupied);
+                let mut cargo: Vec<_> = state.units.values().filter(|u| u.owner == seat &&
+                    matches!(u.kind, Kind::Infantry | Kind::Mech) &&
+                    matches!(u.location, Location::Cargo { carrier } if carrier == ship.id)).map(|u| u.id).collect();
+                for u in state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == seat && u.kind == Kind::Infantry)
+                {
+                    if let Location::Planet { system, .. } = u.location {
+                        if capacity > 0
+                            && path.contains(&system)
+                            && !state.tokens.get(&system).is_some_and(|t| t.contains(&seat))
+                        {
+                            cargo.push(u.id);
+                            capacity = capacity.saturating_sub(u16::from(u.capacity_used));
+                        }
+                    }
+                }
+                if cargo.is_empty() {
+                    continue;
+                }
+                let mut next = state.clone();
+                let mut next_game = game.clone();
+                let Ok(mut activation) = next_game.activate(&mut next, board, target) else {
+                    continue;
+                };
+                let pickup: Vec<_> = cargo
+                    .iter()
+                    .copied()
+                    .filter(|id| next.units[id].location != (Location::Cargo { carrier: ship.id }))
+                    .collect();
+                if next
+                    .move_ship(board, &mut activation, ship.id, &pickup, &abilities, false)
+                    .is_err()
+                {
+                    continue;
+                }
+                let planets: Vec<_> = next.planets[&target]
+                    .iter()
+                    .filter(|p| {
+                        !next.planet_owners.contains_key(&(target, (*p).clone()))
+                            && !next
+                                .planet_info
+                                .get(&(target, (*p).clone()))
+                                .is_some_and(|i| i.blocked)
+                    })
+                    .cloned()
+                    .collect();
+                for (planet, unit) in planets.iter().zip(cargo.iter()) {
+                    if next.land(&activation, planet, &[*unit]).is_ok() {
+                        let _ = next.claim(&activation, planet);
+                    }
+                }
+                if next_game.finish_tactical(&mut next, activation).is_ok() {
+                    *state = next;
+                    *game = next_game;
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+}
