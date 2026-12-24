@@ -1,0 +1,65 @@
+# Rust migration
+
+## Current structure
+
+The Python implementation remains the playable reference during migration.
+`app.py` (4,281 lines at review time) combines the Arcade window, input,
+presentation and orchestration of action controllers. `movement.py` (4,606
+lines) combines movement, combat and production flows with snapshots and undo.
+These are concrete boundaries to improve; file size alone does not prove a
+performance problem. The separate panels, catalogs and AI modules already
+provide useful boundaries and should be preserved conceptually.
+
+## Target architecture
+
+- **Core:** typed IDs, immutable component definitions, mutable game state,
+  hex coordinates and explicit phase state machines. Commands validate against
+  state and produce events. Keep random draws explicit and seeded for replay.
+- **Rules:** tactical, strategic, combat, exploration, technology and faction
+  modules operate on core state without a window or graphics dependency. Use
+  explicit choices for human and AI decisions. Apply transactions atomically;
+  undo restores state including random state and hidden decks.
+- **Presentation:** GPU rendering and a separate UI layer consume read-only
+  views. Cache tile textures and unit layouts; batch sprites. Keep camera,
+  selection and animation state outside the rules. Target visual improvements
+  through consistent typography, spacing, highlights and transitions.
+- **AI:** use the same legal commands as human players. Keep planning and
+  training outside the render loop. Preserve policy compatibility until a
+  versioned replacement is validated.
+- **Data:** retain existing map and asset identifiers; validate catalogs at
+  load time. Keep downloaded art and training reports out of source control.
+
+## Migration sequence
+
+1. Load existing maps into the independent Rust core (initial implementation
+   in `rust/`); validate coordinates and preserve system IDs.
+2. Port catalogs, units, player state and deterministic turn phases. Compare
+   outputs against the Python implementation with shared fixtures.
+3. Port tactical movement, combat, production and undo, then strategy cards,
+   faction abilities, objectives, exploration and other expansion rules.
+4. Add a GPU window, camera, input and UI; compare interaction flows and run
+   a GUI smoke test before switching the default launcher.
+5. Port AI and benchmark identical seeded matches. Measure frame time, load
+   time and decision latency before claiming a speed improvement.
+6. Retire Python only after feature parity and verified save/replay behavior.
+
+## Current Rust scope
+
+The crate loads map geometry, exposes neighbor queries and contains a basic
+draft and turn scheduler. The separate GPU viewer displays existing tile art,
+supports selection, zoom, pan and fit. It does not yet implement playable
+tactical actions, strategy resolution, faction exceptions, combat or AI.
+The Python launcher remains the playable version. With Rust installed, run
+from the repository root:
+
+```powershell
+cargo run --manifest-path rust/Cargo.toml -- maps/three_player.json
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer
+cargo test --locked --manifest-path rust/Cargo.toml --features viewer
+```
+
+The viewer requires the existing downloaded assets. Add `-- --smoke-test` to
+the viewer command to capture a frame in `previews/` and exit. On Windows,
+install the MSVC C++ build tools for the default Rust target, or configure a
+matching GNU toolchain and linker. Keep `Cargo.lock` committed for reproducible
+dependency versions.

@@ -1,0 +1,18 @@
+[package]
+name = "ti4-core"
+version = "0.1.0"
+edition = "2021"
+default-run = "ti4-core"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+macroquad = { version = "=0.4.14", optional = true }
+
+[features]
+viewer = ["dep:macroquad"]
+
+[[bin]]
+name = "ti4-viewer"
+path = "src/bin/viewer.rs"
+required-features = ["viewer"]

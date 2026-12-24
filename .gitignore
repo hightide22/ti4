@@ -13,3 +13,6 @@ board-home-preview.png
 *.log
 
 previews/
+rust/target/
+.rust-toolchain/
+rustup-init.exe
