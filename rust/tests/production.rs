@@ -23,6 +23,7 @@ fn setup() -> (Board, TacticalState, Hex) {
         combat_dice: 0,
         sustain: false,
         production: Some(Production::PlanetPlus(2)),
+        ..Profile::default()
     };
     state
         .production

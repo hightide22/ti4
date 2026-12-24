@@ -13,7 +13,13 @@ pub enum Production {
     PlanetPlus(u16),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Ability {
+    pub hits_on: u8,
+    pub dice: u8,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Profile {
     pub cost_halves: u16,
     pub move_value: u8,
@@ -23,6 +29,18 @@ pub struct Profile {
     pub combat_dice: u8,
     pub sustain: bool,
     pub production: Option<Production>,
+    #[serde(default)]
+    pub barrage: Option<Ability>,
+    #[serde(default)]
+    pub bombardment: Option<Ability>,
+    #[serde(default)]
+    pub space_cannon: Option<Ability>,
+    #[serde(default)]
+    pub deep_space_cannon: bool,
+    #[serde(default)]
+    pub planetary_shield: bool,
+    #[serde(default)]
+    pub disables_planetary_shield: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

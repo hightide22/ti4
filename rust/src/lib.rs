@@ -5,6 +5,7 @@ pub mod bot;
 pub mod catalog;
 pub mod combat;
 pub mod exploration;
+pub mod fire;
 pub mod game;
 pub mod hex;
 pub mod objectives;

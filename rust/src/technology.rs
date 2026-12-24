@@ -78,7 +78,7 @@ fn color(name: &str) -> Option<char> {
     }
 }
 
-fn faction_matches(player: &str, faction: Option<&str>) -> bool {
+pub(crate) fn faction_matches(player: &str, faction: Option<&str>) -> bool {
     faction.is_none()
         || faction == Some(player)
         || (faction == Some("keleres") && matches!(player, "keleresm" | "keleresx" | "keleresa"))

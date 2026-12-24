@@ -1,0 +1,254 @@
+use std::collections::BTreeMap;
+use ti4_core::{
+    board::Board,
+    combat::Battle,
+    fire::FireWindow,
+    hex::Hex,
+    production::{Ability, Profile},
+    tactical::{Kind, Location, TacticalState, Unit},
+};
+
+fn unit(id: u64, owner: usize, kind: Kind, location: Location) -> Unit {
+    Unit {
+        id,
+        owner,
+        kind,
+        location,
+        move_value: 1,
+        capacity: 0,
+        capacity_used: 1,
+        damaged: false,
+        combat_hits_on: 8,
+        combat_dice: 1,
+        sustain: false,
+    }
+}
+
+fn profile(barrage: Option<Ability>, cannon: Option<Ability>, deep: bool) -> Profile {
+    Profile {
+        barrage,
+        space_cannon: cannon,
+        deep_space_cannon: deep,
+        ..Profile::default()
+    }
+}
+
+#[test]
+fn barrage_is_simultaneous_and_validates_dice() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
+    for (id, owner, kind) in [
+        (1, 0, Kind::Destroyer),
+        (2, 0, Kind::Fighter),
+        (3, 1, Kind::Destroyer),
+        (4, 1, Kind::Fighter),
+    ] {
+        state
+            .units
+            .insert(id, unit(id, owner, kind, Location::Space(h)));
+    }
+    for owner in 0..2 {
+        state.production.profiles.insert(
+            (owner, Kind::Destroyer),
+            profile(
+                Some(Ability {
+                    hits_on: 9,
+                    dice: 2,
+                }),
+                None,
+                false,
+            ),
+        );
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert!(battle.barrage_pending());
+    assert!(battle.roll([&[1, 1], &[1, 1]], [0, 0]).is_err());
+    assert!(battle.roll_barrage([&[10, 1], &[0, 1]]).is_err());
+    assert!(battle.barrage_pending());
+    assert_eq!(battle.roll_barrage([&[10, 1], &[10, 1]]).unwrap(), [1, 1]);
+    assert!(!battle.side(0).unwrap().contains_key(&2));
+    assert!(!battle.side(1).unwrap().contains_key(&4));
+    assert!(battle.roll_barrage([&[10, 1], &[10, 1]]).is_err());
+    battle.roll([&[1], &[1]], [0, 0]).unwrap();
+}
+
+#[test]
+fn deep_cannon_uses_tech_and_assigns_sustain() {
+    let board =
+        Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"}]}"#).unwrap();
+    let h = Hex { q: 0, r: 0 };
+    let next = Hex { q: 1, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
+    let mut ship = unit(1, 0, Kind::Dreadnought, Location::Space(h));
+    ship.sustain = true;
+    state.units.insert(1, ship);
+    state.units.insert(
+        2,
+        unit(2, 0, Kind::Infantry, Location::Cargo { carrier: 1 }),
+    );
+    state.units.insert(
+        3,
+        unit(
+            3,
+            1,
+            Kind::Pds,
+            Location::Planet {
+                system: next,
+                planet: "planet".into(),
+            },
+        ),
+    );
+    state.production.profiles.insert(
+        (1, Kind::Pds),
+        profile(
+            None,
+            Some(Ability {
+                hits_on: 6,
+                dice: 1,
+            }),
+            true,
+        ),
+    );
+    state.technology.owned.insert(0, ["amd".into()].into());
+    state.technology.owned.insert(1, ["ps".into()].into());
+    let mut fire = FireWindow::offense(&state, &board, h, 0, 2).unwrap();
+    assert_eq!(fire.participants(), Some((1, 0)));
+    assert_eq!(fire.dice_count(&state), 2);
+    assert!(fire.roll(&state, &[6, 0]).is_err());
+    assert_eq!(fire.roll(&state, &[6, 7]).unwrap(), 1);
+    assert_eq!(fire.pending(), 1);
+    assert!(fire.assign(&mut state, 3, false).is_err());
+    fire.assign(&mut state, 1, true).unwrap();
+    assert!(state.units[&1].damaged);
+    assert!(fire.finished());
+    state
+        .production
+        .profiles
+        .get_mut(&(1, Kind::Pds))
+        .unwrap()
+        .deep_space_cannon = false;
+    assert!(FireWindow::offense(&state, &board, h, 0, 2).is_none());
+}
+
+#[test]
+fn defense_only_targets_invading_ground_forces_on_that_planet() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
+    for (id, owner, kind, planet) in [
+        (1, 0, Kind::Infantry, "a"),
+        (2, 0, Kind::Infantry, "b"),
+        (3, 1, Kind::Pds, "a"),
+    ] {
+        state.units.insert(
+            id,
+            unit(
+                id,
+                owner,
+                kind,
+                Location::Planet {
+                    system: h,
+                    planet: planet.into(),
+                },
+            ),
+        );
+    }
+    state.production.profiles.insert(
+        (1, Kind::Pds),
+        profile(
+            None,
+            Some(Ability {
+                hits_on: 6,
+                dice: 1,
+            }),
+            false,
+        ),
+    );
+    let mut fire = FireWindow::defense(&state, h, "a", 0).unwrap();
+    assert_eq!(fire.targets(&state), vec![1]);
+    fire.roll(&state, &[10]).unwrap();
+    fire.assign(&mut state, 1, false).unwrap();
+    assert!(fire.finished());
+    assert!(state.units.contains_key(&2));
+    assert!(FireWindow::defense(&state, h, "a", 0).is_none());
+}
+
+#[test]
+fn bombardment_respects_shields_and_limits_plasma_to_one_roll() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
+    state
+        .units
+        .insert(1, unit(1, 0, Kind::Dreadnought, Location::Space(h)));
+    state
+        .units
+        .insert(2, unit(2, 0, Kind::Dreadnought, Location::Space(h)));
+    for (id, kind, planet) in [
+        (3, Kind::Infantry, "a"),
+        (4, Kind::Infantry, "b"),
+        (5, Kind::Pds, "b"),
+    ] {
+        state.units.insert(
+            id,
+            unit(
+                id,
+                1,
+                kind,
+                Location::Planet {
+                    system: h,
+                    planet: planet.into(),
+                },
+            ),
+        );
+    }
+    state.production.profiles.insert(
+        (0, Kind::Dreadnought),
+        Profile {
+            bombardment: Some(Ability {
+                hits_on: 5,
+                dice: 1,
+            }),
+            ..Profile::default()
+        },
+    );
+    state.production.profiles.insert(
+        (1, Kind::Pds),
+        Profile {
+            planetary_shield: true,
+            ..Profile::default()
+        },
+    );
+    state.technology.owned.insert(0, ["ps".into()].into());
+    assert_eq!(FireWindow::bombard_targets(&state, h, 0), vec!["a"]);
+    assert!(FireWindow::bombardment(&state, h, 0, &BTreeMap::from([(1, "b".into())])).is_err());
+    state
+        .units
+        .insert(6, unit(6, 0, Kind::WarSun, Location::Space(h)));
+    state.production.profiles.insert(
+        (0, Kind::WarSun),
+        Profile {
+            disables_planetary_shield: true,
+            ..Profile::default()
+        },
+    );
+    assert_eq!(FireWindow::bombard_targets(&state, h, 0), vec!["a", "b"]);
+    let mut fire = FireWindow::bombardment(
+        &state,
+        h,
+        0,
+        &BTreeMap::from([(1, "a".into()), (2, "b".into())]),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(fire.dice_count(&state), 2);
+    fire.roll(&state, &[10, 1]).unwrap();
+    fire.assign(&mut state, 3, false).unwrap();
+    assert_eq!(fire.dice_count(&state), 1);
+    fire.roll(&state, &[10]).unwrap();
+    fire.assign(&mut state, 4, false).unwrap();
+    assert!(fire.finished());
+    assert!(state.units.contains_key(&5));
+    state
+        .units
+        .insert(7, unit(7, 1, Kind::Fighter, Location::Space(h)));
+    assert!(FireWindow::bombard_ships(&state, h, 0).is_empty());
+}

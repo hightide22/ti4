@@ -4,6 +4,7 @@ use ti4_core::{
     board::Board,
     catalog::{load_players, load_tactical},
     combat::{Battle, Outcome},
+    fire::FireWindow,
     game::{Decks, Game},
     hex::Hex,
     production::Order,
@@ -82,6 +83,8 @@ async fn main() {
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
+    let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
+    let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
     let setup_result = if setup_smoke || args.iter().any(|a| a == "--setup") {
@@ -105,6 +108,8 @@ async fn main() {
     };
     let mut tactical = load_tactical(&board, &resources).expect("Cannot load tactical catalog");
     let mut game = if args.iter().any(|a| a == "--sandbox")
+        || fire_smoke
+        || bombard_smoke
         || smoke
         || board.tiles().filter(|t| t.faction.is_some()).count() < 3
     {
@@ -174,6 +179,16 @@ async fn main() {
     let mut landing_planet: Option<String> = None;
     let mut landing_units: Vec<u64> = Vec::new();
     let mut ground_battle: Option<String> = None;
+    let mut cannon: Option<FireWindow> = None;
+    let mut cannon_ground: Option<String> = None;
+    let mut cannon_choice: Option<u64> = None;
+    let mut defended_planets = std::collections::BTreeSet::new();
+    let mut activation_locked = false;
+    let mut bombard_form = false;
+    let mut bombard_done = false;
+    let mut bombardment_active = false;
+    let mut bombard_choice = 0usize;
+    let mut bombard_orders: BTreeMap<u64, String> = BTreeMap::new();
     let mut production_open = false;
     let mut order = Order::default();
     let mut rng = 0x71_04_2026_u64;
@@ -231,9 +246,18 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::F9) {
                 match ti4_core::save::read(&save_path, &board) {
-                    Ok((mut loaded_game, loaded_state)) => {
+                    Ok((mut loaded_game, mut loaded_state)) => {
                         if let Err(e) = loaded_game.migrate_agendas(&resources) {
                             save_feedback = format!("Agenda migration failed: {e}");
+                            feedback_frames = 240;
+                            continue;
+                        }
+                        if let Err(e) = ti4_core::catalog::migrate_combat_profiles(
+                            &mut loaded_state,
+                            &board,
+                            &resources,
+                        ) {
+                            save_feedback = format!("Combat profile migration failed: {e}");
                             feedback_frames = 240;
                             continue;
                         }
@@ -285,6 +309,8 @@ async fn main() {
             play.human = human;
         }
         let modal = bot_acted
+            || cannon.is_some()
+            || bombard_form
             || game.as_mut().is_some_and(|g| {
                 play.update(
                     g,
@@ -374,6 +400,12 @@ async fn main() {
                 match result {
                     Ok(a) => {
                         activation = Some(a);
+                        defended_planets.clear();
+                        activation_locked = false;
+                        bombard_done = false;
+                        bombardment_active = false;
+                        bombard_form = false;
+                        bombard_orders.clear();
                         space_ready = false;
                         notice = "Activation started".into();
                     }
@@ -381,7 +413,7 @@ async fn main() {
                 }
             }
         }
-        if is_key_pressed(KeyCode::C) && battle.is_none() && !combat_menu {
+        if is_key_pressed(KeyCode::C) && battle.is_none() && !combat_menu && !activation_locked {
             if let Some(a) = activation.take() {
                 a.cancel(&mut tactical);
                 notice = "Activation cancelled".into();
@@ -392,6 +424,10 @@ async fn main() {
             landing_planet = None;
             landing_units.clear();
             ground_battle = None;
+            cannon = None;
+            cannon_ground = None;
+            cannon_choice = None;
+            defended_planets.clear();
             production_open = false;
             order = Order::default();
             space_ready = false;
@@ -404,16 +440,28 @@ async fn main() {
             && !production_open
         {
             if let Some(a) = activation.as_ref() {
-                match Battle::space(&tactical, a.target(), seat) {
-                    Ok(Some(b)) => {
-                        battle = Some(b);
-                        notice = "Space combat".into();
+                activation_locked = true;
+                if let Some(window) = FireWindow::offense(
+                    &tactical,
+                    &board,
+                    a.target(),
+                    seat,
+                    game.as_ref().map(|g| g.players.len()).unwrap_or(6),
+                ) {
+                    cannon = Some(window);
+                    cannon_ground = None;
+                } else {
+                    match Battle::space(&tactical, a.target(), seat) {
+                        Ok(Some(b)) => {
+                            battle = Some(b);
+                            notice = "Space combat".into();
+                        }
+                        Ok(None) => {
+                            space_ready = true;
+                            notice = "Space clear. L: land".into();
+                        }
+                        Err(e) => notice = e.into(),
                     }
-                    Ok(None) => {
-                        space_ready = true;
-                        notice = "Space clear. L: land".into();
-                    }
-                    Err(e) => notice = e.into(),
                 }
             }
             chosen_ship = None;
@@ -543,7 +591,12 @@ async fn main() {
         let landing_planets: Vec<_> = activation
             .as_ref()
             .and_then(|a| tactical.planets.get(&a.target()))
-            .map(|p| p.iter().cloned().collect())
+            .map(|p| {
+                p.iter()
+                    .filter(|p| !defended_planets.contains(*p))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
         let landing_cargo: Vec<_> = if landing {
             tactical.units.values().filter(|u| u.owner == seat && matches!(u.kind, Kind::Infantry | Kind::Mech) &&
@@ -573,17 +626,25 @@ async fn main() {
             if let (Some(a), Some(planet)) = (activation.as_ref(), landing_planet.as_ref()) {
                 match tactical.land(a, planet, &landing_units) {
                     Ok(()) => {
-                        match Battle::ground(&tactical, a.target(), planet, seat) {
-                            Ok(Some(b)) => {
-                                battle = Some(b);
-                                ground_battle = Some(planet.clone());
-                            }
-                            Ok(None) => {
-                                if let Err(e) = tactical.claim(a, planet) {
-                                    notice = e.into();
+                        defended_planets.insert(planet.clone());
+                        if let Some(window) =
+                            FireWindow::defense(&tactical, a.target(), planet, seat)
+                        {
+                            cannon = Some(window);
+                            cannon_ground = Some(planet.clone());
+                        } else {
+                            match Battle::ground(&tactical, a.target(), planet, seat) {
+                                Ok(Some(b)) => {
+                                    battle = Some(b);
+                                    ground_battle = Some(planet.clone());
                                 }
+                                Ok(None) => {
+                                    if let Err(e) = tactical.claim(a, planet) {
+                                        notice = e.into();
+                                    }
+                                }
+                                Err(e) => notice = e.into(),
                             }
-                            Err(e) => notice = e.into(),
                         }
                         landing = false;
                         landing_units.clear();
@@ -731,7 +792,12 @@ async fn main() {
             if is_key_pressed(KeyCode::R) && b.pending(0) == Some(0) && b.pending(1) == Some(0) {
                 let mut rolls = [Vec::new(), Vec::new()];
                 for (side, values) in rolls.iter_mut().enumerate() {
-                    for _ in 0..b.dice_count(side) {
+                    let count = if b.barrage_pending() {
+                        b.barrage_dice(side)
+                    } else {
+                        b.dice_count(side)
+                    };
+                    for _ in 0..count {
                         values.push(if let Some(g) = game.as_mut() {
                             g.roll_d10()
                         } else {
@@ -739,7 +805,12 @@ async fn main() {
                         });
                     }
                 }
-                if let Err(e) = b.roll([&rolls[0], &rolls[1]], [0, 0]) {
+                if b.barrage_pending() {
+                    match b.roll_barrage([&rolls[0], &rolls[1]]) {
+                        Ok(hits) => notice = format!("Barrage: {} / {} hits", hits[0], hits[1]),
+                        Err(e) => notice = e.into(),
+                    }
+                } else if let Err(e) = b.roll([&rolls[0], &rolls[1]], [0, 0]) {
                     notice = e.into();
                 }
                 battle_choice = None;
@@ -762,10 +833,6 @@ async fn main() {
                 }
             }
         }
-        if is_key_pressed(KeyCode::C) && !combat_input {
-            battle = None;
-            battle_choice = None;
-        }
         if is_key_pressed(KeyCode::Enter)
             && !combat_input
             && battle
@@ -785,6 +852,150 @@ async fn main() {
                         space_ready = true;
                     }
                     notice = "Combat resolved".into();
+                }
+            }
+        }
+        if bombard_form {
+            if let Some(a) = activation.as_ref() {
+                let ships = FireWindow::bombard_ships(&tactical, a.target(), seat);
+                let planets = FireWindow::bombard_targets(&tactical, a.target(), seat);
+                if macroquad::prelude::is_mouse_button_pressed(MouseButton::Left) {
+                    let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+                    if row >= 0 && (row as usize) < ships.len() {
+                        bombard_choice = row as usize;
+                    }
+                }
+                if macroquad::prelude::is_key_pressed(KeyCode::Down) && !ships.is_empty() {
+                    bombard_choice = (bombard_choice + 1) % ships.len();
+                }
+                if macroquad::prelude::is_key_pressed(KeyCode::Up) && !ships.is_empty() {
+                    bombard_choice = (bombard_choice + ships.len() - 1) % ships.len();
+                }
+                if let Some(id) = ships.get(bombard_choice).copied() {
+                    if macroquad::prelude::is_key_pressed(KeyCode::Space) {
+                        if bombard_orders.remove(&id).is_none() {
+                            if let Some(p) = planets.first() {
+                                bombard_orders.insert(id, p.clone());
+                            }
+                        }
+                    }
+                    let direction = if macroquad::prelude::is_key_pressed(KeyCode::Right) {
+                        1
+                    } else if macroquad::prelude::is_key_pressed(KeyCode::Left) {
+                        -1
+                    } else {
+                        0
+                    };
+                    if direction != 0 && !planets.is_empty() {
+                        let index = bombard_orders
+                            .get(&id)
+                            .and_then(|p| planets.iter().position(|v| v == p))
+                            .unwrap_or(0);
+                        let next =
+                            (index as i32 + direction).rem_euclid(planets.len() as i32) as usize;
+                        bombard_orders.insert(id, planets[next].clone());
+                    }
+                }
+                if macroquad::prelude::is_key_pressed(KeyCode::D) {
+                    bombard_form = false;
+                    bombard_done = true;
+                } else if macroquad::prelude::is_key_pressed(KeyCode::Enter) {
+                    match FireWindow::bombardment(&tactical, a.target(), seat, &bombard_orders) {
+                        Ok(window) => {
+                            bombardment_active = window.is_some();
+                            cannon = window;
+                            bombard_form = false;
+                            bombard_done = true;
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
+        }
+        // The fire window owns input until every player has resolved their fire.
+        if let Some(window) = cannon.as_mut() {
+            if macroquad::prelude::is_mouse_button_pressed(MouseButton::Left)
+                && window.pending() > 0
+            {
+                let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+                if row >= 0 {
+                    cannon_choice = window.targets(&tactical).get(row as usize).copied();
+                }
+            }
+            if window.pending() == 0 && macroquad::prelude::is_key_pressed(KeyCode::R) {
+                let rolls: Vec<_> = (0..window.dice_count(&tactical))
+                    .map(|_| {
+                        if let Some(g) = game.as_mut() {
+                            g.roll_d10()
+                        } else {
+                            Game::random_d10(&mut rng)
+                        }
+                    })
+                    .collect();
+                match window.roll(&tactical, &rolls) {
+                    Ok(hits) => notice = format!("Unit ability: {hits} hits"),
+                    Err(e) => notice = e.into(),
+                }
+                cannon_choice = None;
+            } else if window.pending() == 0 && macroquad::prelude::is_key_pressed(KeyCode::D) {
+                if let Err(e) = window.skip(&tactical) {
+                    notice = e.into();
+                }
+            } else if window.pending() > 0
+                && (macroquad::prelude::is_key_pressed(KeyCode::S)
+                    || macroquad::prelude::is_key_pressed(KeyCode::D))
+            {
+                if let Some(id) = cannon_choice {
+                    if let Err(e) = window.assign(
+                        &mut tactical,
+                        id,
+                        macroquad::prelude::is_key_pressed(KeyCode::S),
+                    ) {
+                        notice = e.into();
+                    }
+                    cannon_choice = None;
+                }
+            }
+        }
+        if cannon.as_ref().is_some_and(FireWindow::finished) {
+            cannon = None;
+            cannon_choice = None;
+            if bombardment_active {
+                bombardment_active = false;
+            } else if let Some(planet) = cannon_ground.take() {
+                if let Some(a) = activation.as_ref() {
+                    match Battle::ground(&tactical, a.target(), &planet, seat) {
+                        Ok(Some(b)) => {
+                            battle = Some(b);
+                            ground_battle = Some(planet);
+                        }
+                        Ok(None) => {
+                            let _ = tactical.claim(a, &planet);
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            } else if let Some(a) = activation.as_ref() {
+                match Battle::space(&tactical, a.target(), seat) {
+                    Ok(Some(b)) => battle = Some(b),
+                    Ok(None) => {
+                        space_ready = true;
+                        notice = "Space clear. L: land".into();
+                    }
+                    Err(e) => notice = e.into(),
+                }
+            }
+        }
+        if space_ready && !bombard_done && !bombard_form && battle.is_none() && cannon.is_none() {
+            if let Some(a) = activation.as_ref() {
+                let ships = FireWindow::bombard_ships(&tactical, a.target(), seat);
+                let planets = FireWindow::bombard_targets(&tactical, a.target(), seat);
+                if let Some(planet) = planets.first().filter(|_| !ships.is_empty()) {
+                    bombard_orders = ships.into_iter().map(|id| (id, planet.clone())).collect();
+                    bombard_choice = 0;
+                    bombard_form = true;
+                } else {
+                    bombard_done = true;
                 }
             }
         }
@@ -984,6 +1195,119 @@ async fn main() {
                 LIGHTGRAY,
             );
         }
+        if let Some(window) = &cannon {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 248));
+            draw_text(
+                if bombardment_active {
+                    "BOMBARDMENT"
+                } else if cannon_ground.is_some() {
+                    "SPACE CANNON DEFENSE"
+                } else {
+                    "SPACE CANNON OFFENSE"
+                },
+                32.0,
+                42.0,
+                28.0,
+                SKYBLUE,
+            );
+            if let Some((shooter, target)) = window.participants() {
+                draw_text(
+                    &format!(
+                        "Player {} fires at player {} | {} dice | {} hits to assign",
+                        shooter + 1,
+                        target + 1,
+                        window.dice_count(&tactical),
+                        window.pending()
+                    ),
+                    32.0,
+                    80.0,
+                    20.0,
+                    LIGHTGRAY,
+                );
+            }
+            for (i, id) in window.targets(&tactical).iter().enumerate() {
+                if let Some(unit) = tactical.units.get(id) {
+                    let selected = cannon_choice == Some(*id);
+                    draw_text(
+                        &format!(
+                            "{} {:?} #{} {}",
+                            if selected { ">" } else { " " },
+                            unit.kind,
+                            id,
+                            if unit.damaged { "damaged" } else { "" }
+                        ),
+                        32.0,
+                        169.0 + i as f32 * 25.0,
+                        18.0,
+                        if selected { GOLD } else { WHITE },
+                    );
+                }
+            }
+            draw_text(
+                if window.pending() > 0 {
+                    "Click unit | S: sustain | D: destroy"
+                } else {
+                    if bombardment_active {
+                        "R: roll bombardment"
+                    } else {
+                        "R: roll | D: decline"
+                    }
+                },
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
+        if bombard_form {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 248));
+            draw_text("BOMBARDMENT", 32.0, 42.0, 28.0, SKYBLUE);
+            draw_text(
+                "Declare a planet for each ship",
+                32.0,
+                80.0,
+                20.0,
+                LIGHTGRAY,
+            );
+            if let Some(a) = activation.as_ref() {
+                for (i, id) in FireWindow::bombard_ships(&tactical, a.target(), seat)
+                    .iter()
+                    .enumerate()
+                {
+                    let unit = &tactical.units[id];
+                    draw_text(
+                        &format!(
+                            "{} {:?} #{}  ->  {}",
+                            if i == bombard_choice { ">" } else { " " },
+                            unit.kind,
+                            id,
+                            bombard_orders
+                                .get(id)
+                                .map(String::as_str)
+                                .unwrap_or("Hold fire")
+                        ),
+                        32.0,
+                        169.0 + i as f32 * 25.0,
+                        18.0,
+                        if i == bombard_choice { GOLD } else { WHITE },
+                    );
+                }
+                draw_text("Eligible planets", size.x * 0.65, 126.0, 20.0, SKYBLUE);
+                for (i, planet) in FireWindow::bombard_targets(&tactical, a.target(), seat)
+                    .iter()
+                    .enumerate()
+                {
+                    draw_text(planet, size.x * 0.65, 169.0 + i as f32 * 25.0, 18.0, WHITE);
+                }
+            }
+            draw_text(
+                "Up/Down: ship | Left/Right: planet | Space: toggle | Enter: confirm | D: decline",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
         if let Some(b) = &battle {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 242));
             draw_text(
@@ -1031,7 +1355,9 @@ async fn main() {
                     }
                 }
             }
-            let hint = if b.outcome() != Outcome::Ongoing {
+            let hint = if b.barrage_pending() {
+                "R: roll anti-fighter barrage"
+            } else if b.outcome() != Outcome::Ongoing {
                 "Enter: resolve battle"
             } else if b.pending(0) != Some(0) || b.pending(1) != Some(0) {
                 "Click unit | S: sustain | D: destroy | K: cards"
@@ -1217,6 +1543,97 @@ async fn main() {
         }
         if feedback_frames > 0 {
             draw_text(&save_feedback, 32.0, 92.0, 20.0, GOLD);
+        }
+        if bombard_smoke {
+            frames += 1;
+            if frames == 1 {
+                let (owner, system, planet) = tactical
+                    .units
+                    .values()
+                    .find_map(|u| {
+                        if let Location::Space(h) = u.location {
+                            if tactical
+                                .production
+                                .profiles
+                                .get(&(u.owner, u.kind))
+                                .is_some_and(|p| p.bombardment.is_some())
+                            {
+                                return tactical
+                                    .planets
+                                    .get(&h)
+                                    .and_then(|p| p.first())
+                                    .map(|p| (u.owner, h, p.clone()));
+                            }
+                        }
+                        None
+                    })
+                    .expect("Bombardment smoke test needs a ship over a planet");
+                let enemy = tactical
+                    .units
+                    .values()
+                    .find(|u| u.owner != owner && u.kind == Kind::Infantry)
+                    .expect("Bombardment smoke test needs an enemy infantry")
+                    .id;
+                tactical.units.retain(|_, u| {
+                    !(u.kind == Kind::Pds
+                        && matches!(u.location, Location::Planet { system: h, .. } if h == system))
+                });
+                tactical.units.get_mut(&enemy).unwrap().location =
+                    Location::Planet { system, planet };
+                seat = owner;
+                activation = Some(tactical.activate(&board, owner, system).unwrap());
+                space_ready = true;
+                activation_locked = true;
+            }
+            if frames == 3 {
+                assert!(bombard_form, "Bombardment form must be visible");
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data()
+                    .export_png(&directory.join("rust-bombard-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if fire_smoke {
+            frames += 1;
+            if frames == 1 {
+                let pds = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Pds)
+                    .expect("Fire smoke test needs a PDS");
+                let (pds_id, pds_owner) = (pds.id, pds.owner);
+                let (owner, system) = tactical
+                    .units
+                    .values()
+                    .find_map(|u| match u.location {
+                        Location::Space(h) if u.owner != pds_owner && u.kind.is_ship() => {
+                            Some((u.owner, h))
+                        }
+                        _ => None,
+                    })
+                    .expect("Fire smoke test needs an opposing ship");
+                tactical.units.get_mut(&pds_id).unwrap().location = Location::Planet {
+                    system,
+                    planet: "smoke".into(),
+                };
+                let mut window =
+                    FireWindow::offense(&tactical, &board, system, owner, tactical.reserves.len())
+                        .expect("Fire smoke test needs a cannon window");
+                let dice = vec![10; window.dice_count(&tactical)];
+                window.roll(&tactical, &dice).unwrap();
+                cannon_choice = window.targets(&tactical).first().copied();
+                cannon = Some(window);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data()
+                    .export_png(&directory.join("rust-fire-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
         }
         if agenda_smoke {
             frames += 1;

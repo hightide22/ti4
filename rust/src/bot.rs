@@ -2,6 +2,7 @@
 //! same game commands used by the window.
 use crate::{
     board::Board,
+    fire::FireWindow,
     game::{Allocation, Choice, Game, Payment, ResearchOrder, ScorePayment},
     hex::Hex,
     objectives,
@@ -13,6 +14,43 @@ use std::collections::BTreeSet;
 #[derive(Default)]
 pub struct Bot {
     scored_round: Option<u32>,
+}
+
+fn resolve_cannon(
+    game: &mut Game,
+    state: &mut TacticalState,
+    mut window: FireWindow,
+) -> Result<(), &'static str> {
+    while !window.finished() {
+        if window.pending() == 0 {
+            let dice: Vec<_> = (0..window.dice_count(state))
+                .map(|_| game.roll_d10())
+                .collect();
+            window.roll(state, &dice)?;
+        } else {
+            let target = window
+                .targets(state)
+                .into_iter()
+                .min_by_key(|id| {
+                    let u = &state.units[id];
+                    (
+                        if u.sustain && !u.damaged {
+                            0
+                        } else if matches!(u.kind, Kind::Fighter | Kind::Infantry) {
+                            1
+                        } else {
+                            2
+                        },
+                        *id,
+                    )
+                })
+                .ok_or("No cannon target")?;
+            let u = &state.units[&target];
+            let sustain = u.sustain && !u.damaged;
+            window.assign(state, target, sustain)?;
+        }
+    }
+    Ok(())
 }
 
 fn payment(
@@ -565,6 +603,13 @@ impl Bot {
                 {
                     continue;
                 }
+                if let Some(window) =
+                    FireWindow::offense(&next, board, target, seat, next_game.players.len())
+                {
+                    if resolve_cannon(&mut next_game, &mut next, window).is_err() {
+                        continue;
+                    }
+                }
                 let planets: Vec<_> = next.planets[&target]
                     .iter()
                     .filter(|p| {
@@ -578,6 +623,9 @@ impl Bot {
                     .collect();
                 for (planet, unit) in planets.iter().zip(cargo.iter()) {
                     if next.land(&activation, planet, &[*unit]).is_ok() {
+                        if let Some(window) = FireWindow::defense(&next, target, planet, seat) {
+                            resolve_cannon(&mut next_game, &mut next, window)?;
+                        }
                         let _ = next.claim(&activation, planet);
                     }
                 }

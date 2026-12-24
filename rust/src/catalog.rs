@@ -1,7 +1,7 @@
 //! Read the same local component data used by the Python game.
 use crate::{
     board::Board,
-    production::{Production, Profile as BuildProfile},
+    production::{Ability, Production, Profile as BuildProfile},
     tactical::{Kind, Location, PlanetInfo, TacticalState, Terrain, Unit},
     technology::{Catalog as TechCatalog, Technology, Upgrade},
 };
@@ -109,6 +109,18 @@ struct Profile {
     sustain_damage: bool,
     cost: Option<f64>,
     production_value: Option<serde_json::Value>,
+    afb_hits_on: Option<u8>,
+    afb_die_count: Option<u8>,
+    bombard_hits_on: Option<u8>,
+    bombard_die_count: Option<u8>,
+    space_cannon_hits_on: Option<u8>,
+    space_cannon_die_count: Option<u8>,
+    #[serde(default)]
+    deep_space_cannon: bool,
+    #[serde(default)]
+    planetary_shield: bool,
+    #[serde(default)]
+    disables_planetary_shield: bool,
 }
 
 fn build_profile(p: &Profile, kind: Kind) -> BuildProfile {
@@ -139,6 +151,21 @@ fn build_profile(p: &Profile, kind: Kind) -> BuildProfile {
         combat_dice: p.combat_die_count.unwrap_or(1),
         sustain: p.sustain_damage,
         production,
+        barrage: p.afb_hits_on.map(|hits_on| Ability {
+            hits_on,
+            dice: p.afb_die_count.unwrap_or(1),
+        }),
+        bombardment: p.bombard_hits_on.map(|hits_on| Ability {
+            hits_on,
+            dice: p.bombard_die_count.unwrap_or(1),
+        }),
+        space_cannon: p.space_cannon_hits_on.map(|hits_on| Ability {
+            hits_on,
+            dice: p.space_cannon_die_count.unwrap_or(1),
+        }),
+        deep_space_cannon: p.deep_space_cannon,
+        planetary_shield: p.planetary_shield,
+        disables_planetary_shield: p.disables_planetary_shield,
     }
 }
 
@@ -196,6 +223,59 @@ fn kind_from_name(name: &str) -> Option<Kind> {
     ]
     .into_iter()
     .find(|&k| base_name(k) == name)
+}
+
+/// Populate combat abilities in saves created before these fields were stored.
+pub fn migrate_combat_profiles(
+    state: &mut TacticalState,
+    board: &Board,
+    resources: &Path,
+) -> Result<(), String> {
+    if state
+        .production
+        .profiles
+        .iter()
+        .any(|((_, kind), p)| *kind == Kind::Pds && p.space_cannon.is_some() && p.planetary_shield)
+    {
+        return Ok(());
+    }
+    let fresh = load_tactical(board, resources)?;
+    for (&(seat, kind), profile) in &mut state.production.profiles {
+        let faction = state
+            .technology
+            .factions
+            .get(&seat)
+            .map(String::as_str)
+            .unwrap_or("");
+        let upgrade = fresh
+            .technology
+            .catalog
+            .upgrades
+            .iter()
+            .filter(|u| {
+                u.kind == kind
+                    && state
+                        .technology
+                        .owned
+                        .get(&seat)
+                        .is_some_and(|owned| owned.contains(&u.technology))
+                    && crate::technology::faction_matches(faction, u.faction.as_deref())
+            })
+            .max_by_key(|u| u.faction.is_some());
+        if let Some(source) = upgrade
+            .map(|u| &u.profile)
+            .or_else(|| fresh.production.profiles.get(&(seat, kind)))
+        {
+            profile.barrage = source.barrage;
+            profile.bombardment = source.bombardment;
+            profile.space_cannon = source.space_cannon;
+            profile.deep_space_cannon = source.deep_space_cannon;
+            profile.planetary_shield = source.planetary_shield;
+            profile.disables_planetary_shield = source.disables_planetary_shield;
+        }
+    }
+    state.technology.catalog = fresh.technology.catalog;
+    Ok(())
 }
 
 /// Seats are ordered by map coordinates. Unit IDs are deterministic for replay.

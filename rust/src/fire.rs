@@ -1,0 +1,442 @@
+//! Unit ability rolls. Each shooter resolves its roll and the target player
+//! assigns the resulting hits before the next shooter acts.
+use crate::{
+    board::Board,
+    hex::Hex,
+    production::Ability,
+    tactical::{Kind, Location, Seat, TacticalState, UnitId},
+};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+#[derive(Debug, Clone)]
+enum Target {
+    Ships {
+        system: Hex,
+        seat: Seat,
+    },
+    Ground {
+        system: Hex,
+        planet: String,
+        seat: Seat,
+    },
+}
+
+impl Target {
+    fn seat(&self) -> Seat {
+        match self {
+            Self::Ships { seat, .. } | Self::Ground { seat, .. } => *seat,
+        }
+    }
+    fn contains(&self, unit: &crate::tactical::Unit) -> bool {
+        if unit.owner != self.seat() {
+            return false;
+        }
+        match self {
+            Self::Ships { system, .. } => {
+                unit.kind.is_ship() && unit.location == Location::Space(*system)
+            }
+            Self::Ground { system, planet, .. } => {
+                matches!(unit.kind, Kind::Infantry | Kind::Mech)
+                    && unit.location
+                        == (Location::Planet {
+                            system: *system,
+                            planet: planet.clone(),
+                        })
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Group {
+    shooter: Seat,
+    target: Target,
+    weapons: Vec<(UnitId, Ability)>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct FireWindow {
+    groups: VecDeque<Group>,
+    pending: u32,
+    rolled: bool,
+    plasma_used: BTreeSet<Seat>,
+}
+
+impl FireWindow {
+    /// Ships and planets eligible for a standard bombardment.
+    pub fn bombard_ships(state: &TacticalState, system: Hex, active: Seat) -> Vec<UnitId> {
+        if state
+            .units
+            .values()
+            .any(|u| u.owner != active && u.kind.is_ship() && u.location == Location::Space(system))
+        {
+            return Vec::new();
+        }
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == active
+                    && u.kind.is_ship()
+                    && u.location == Location::Space(system)
+                    && state
+                        .production
+                        .profiles
+                        .get(&(u.owner, u.kind))
+                        .is_some_and(|p| p.bombardment.is_some())
+            })
+            .map(|u| u.id)
+            .collect()
+    }
+
+    pub fn bombard_targets(state: &TacticalState, system: Hex, active: Seat) -> Vec<String> {
+        let disables_shields = state.units.values().any(|u| {
+            u.owner == active
+                && u.kind.is_ship()
+                && u.location == Location::Space(system)
+                && state
+                    .production
+                    .profiles
+                    .get(&(u.owner, u.kind))
+                    .is_some_and(|p| p.disables_planetary_shield)
+        });
+        let mut planets = BTreeSet::new();
+        for u in state
+            .units
+            .values()
+            .filter(|u| u.owner != active && matches!(u.kind, Kind::Infantry | Kind::Mech))
+        {
+            if let Location::Planet { system: h, planet } = &u.location {
+                if *h != system {
+                    continue;
+                }
+                let shielded = !disables_shields
+                    && state.units.values().any(|v| {
+                        v.location
+                            == (Location::Planet {
+                                system,
+                                planet: planet.clone(),
+                            })
+                            && state
+                                .production
+                                .profiles
+                                .get(&(v.owner, v.kind))
+                                .is_some_and(|p| p.planetary_shield)
+                    });
+                if !shielded {
+                    planets.insert(planet.clone());
+                }
+            }
+        }
+        planets.into_iter().collect()
+    }
+
+    /// Each ship may bombard one declared planet. All declarations precede rolls.
+    pub fn bombardment(
+        state: &TacticalState,
+        system: Hex,
+        active: Seat,
+        assignments: &BTreeMap<UnitId, String>,
+    ) -> Result<Option<Self>, &'static str> {
+        let ships = Self::bombard_ships(state, system, active);
+        let planets = Self::bombard_targets(state, system, active);
+        let mut groups: BTreeMap<(String, Seat), Vec<(UnitId, Ability)>> = BTreeMap::new();
+        for (&id, planet) in assignments {
+            if !ships.contains(&id) || !planets.contains(planet) {
+                return Err("Invalid bombardment target");
+            }
+            let defender = state
+                .units
+                .values()
+                .find(|u| {
+                    u.owner != active
+                        && matches!(u.kind, Kind::Infantry | Kind::Mech)
+                        && u.location
+                            == (Location::Planet {
+                                system,
+                                planet: planet.clone(),
+                            })
+                })
+                .ok_or("No defending ground forces")?
+                .owner;
+            let unit = &state.units[&id];
+            let ability = state.production.profiles[&(active, unit.kind)]
+                .bombardment
+                .ok_or("No bombardment ability")?;
+            groups
+                .entry((planet.clone(), defender))
+                .or_default()
+                .push((id, ability));
+        }
+        let groups = groups
+            .into_iter()
+            .map(|((planet, seat), weapons)| Group {
+                shooter: active,
+                target: Target::Ground {
+                    system,
+                    planet,
+                    seat,
+                },
+                weapons,
+            })
+            .collect();
+        Ok(Self::from_groups(groups, state))
+    }
+
+    /// Collect local and deep-space cannon abilities in player order.
+    pub fn offense(
+        state: &TacticalState,
+        board: &Board,
+        system: Hex,
+        active: Seat,
+        seats: usize,
+    ) -> Option<Self> {
+        let enemy = state
+            .units
+            .values()
+            .find(|u| {
+                u.owner != active && u.kind.is_ship() && u.location == Location::Space(system)
+            })
+            .map(|u| u.owner);
+        let has_active = state.units.values().any(|u| {
+            u.owner == active && u.kind.is_ship() && u.location == Location::Space(system)
+        });
+        let adjacent = state.adjacent(board, system);
+        let mut weapons: BTreeMap<Seat, Vec<(UnitId, Ability)>> = BTreeMap::new();
+        for unit in state.units.values() {
+            if (unit.owner == active && enemy.is_none()) || (unit.owner != active && !has_active) {
+                continue;
+            }
+            let Some(profile) = state.production.profiles.get(&(unit.owner, unit.kind)) else {
+                continue;
+            };
+            let Some(ability) = profile.space_cannon else {
+                continue;
+            };
+            let source = match &unit.location {
+                Location::Space(h) | Location::Planet { system: h, .. } => *h,
+                _ => continue,
+            };
+            if source == system || (profile.deep_space_cannon && adjacent.contains(&source)) {
+                weapons
+                    .entry(unit.owner)
+                    .or_default()
+                    .push((unit.id, ability));
+            }
+        }
+        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+        homes.sort_by_key(|t| t.position);
+        let mut order: Vec<_> = (0..seats).collect();
+        order.sort_by(|&a, &b| {
+            let angle = |i: usize| {
+                homes
+                    .get(i)
+                    .map(|h| {
+                        let (x, y) = h.position.world();
+                        y.atan2(x)
+                    })
+                    .unwrap_or(0.0)
+            };
+            angle(b).total_cmp(&angle(a))
+        });
+        if let Some(i) = order.iter().position(|&s| s == active) {
+            order.rotate_left(i);
+        }
+        let groups = order
+            .into_iter()
+            .filter_map(|shooter| {
+                let target = if shooter == active { enemy? } else { active };
+                Some(Group {
+                    shooter,
+                    target: Target::Ships {
+                        system,
+                        seat: target,
+                    },
+                    weapons: weapons.remove(&shooter)?,
+                })
+            })
+            .collect();
+        Self::from_groups(groups, state)
+    }
+
+    /// Defense targets only the invading ground forces on this planet.
+    pub fn defense(state: &TacticalState, system: Hex, planet: &str, active: Seat) -> Option<Self> {
+        let mut groups: BTreeMap<Seat, Vec<(UnitId, Ability)>> = BTreeMap::new();
+        for unit in state.units.values().filter(|u| {
+            u.owner != active
+                && u.location
+                    == (Location::Planet {
+                        system,
+                        planet: planet.into(),
+                    })
+        }) {
+            if let Some(a) = state
+                .production
+                .profiles
+                .get(&(unit.owner, unit.kind))
+                .and_then(|p| p.space_cannon)
+            {
+                groups.entry(unit.owner).or_default().push((unit.id, a));
+            }
+        }
+        let groups = groups
+            .into_iter()
+            .map(|(shooter, weapons)| Group {
+                shooter,
+                target: Target::Ground {
+                    system,
+                    planet: planet.into(),
+                    seat: active,
+                },
+                weapons,
+            })
+            .collect();
+        Self::from_groups(groups, state)
+    }
+
+    fn from_groups(groups: VecDeque<Group>, state: &TacticalState) -> Option<Self> {
+        let mut window = Self {
+            groups,
+            ..Self::default()
+        };
+        window.advance(state);
+        (!window.finished()).then_some(window)
+    }
+
+    fn advance(&mut self, state: &TacticalState) {
+        while self.pending == 0 {
+            let Some(g) = self.groups.front() else {
+                break;
+            };
+            let target_exists = state.units.values().any(|u| g.target.contains(u));
+            let weapon_exists = g.weapons.iter().any(|(id, _)| state.units.contains_key(id));
+            if self.rolled || !target_exists || !weapon_exists {
+                self.groups.pop_front();
+                self.rolled = false;
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub fn finished(&self) -> bool {
+        self.groups.is_empty()
+    }
+    pub fn participants(&self) -> Option<(Seat, Seat)> {
+        self.groups.front().map(|g| (g.shooter, g.target.seat()))
+    }
+    pub fn pending(&self) -> u32 {
+        self.pending
+    }
+    pub fn targets(&self, state: &TacticalState) -> Vec<UnitId> {
+        self.groups
+            .front()
+            .map(|g| {
+                state
+                    .units
+                    .values()
+                    .filter(|u| g.target.contains(u))
+                    .map(|u| u.id)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn weapons(&self, state: &TacticalState) -> Vec<Ability> {
+        let Some(g) = self.groups.front() else {
+            return Vec::new();
+        };
+        let mut weapons: Vec<_> = g
+            .weapons
+            .iter()
+            .filter(|(id, _)| state.units.contains_key(id))
+            .map(|(_, a)| *a)
+            .collect();
+        if state.technology.has(g.shooter, "ps") && !self.plasma_used.contains(&g.shooter) {
+            if let Some(best) = weapons.iter_mut().min_by_key(|a| a.hits_on) {
+                best.dice = best.dice.saturating_add(1);
+            }
+        }
+        weapons
+    }
+
+    pub fn dice_count(&self, state: &TacticalState) -> usize {
+        self.weapons(state)
+            .iter()
+            .map(|a| usize::from(a.dice))
+            .sum()
+    }
+
+    pub fn roll(&mut self, state: &TacticalState, dice: &[u8]) -> Result<u32, &'static str> {
+        if self.rolled || self.pending > 0 {
+            return Err("Resolve current hits first");
+        }
+        let g = self.groups.front().ok_or("No cannon roll")?;
+        let shooter = g.shooter;
+        let weapons = self.weapons(state);
+        if dice.len() != self.dice_count(state) || dice.iter().any(|d| !(1..=10).contains(d)) {
+            return Err("Invalid cannon dice");
+        }
+        let penalty = u8::from(
+            matches!(g.target, Target::Ships { .. })
+                && state.technology.has(g.target.seat(), "amd"),
+        );
+        let mut rolls = dice.iter();
+        let mut hits = 0;
+        for a in weapons {
+            for _ in 0..a.dice {
+                if rolls.next().unwrap().saturating_sub(penalty) >= a.hits_on {
+                    hits += 1;
+                }
+            }
+        }
+        let hp: u32 = self
+            .targets(state)
+            .iter()
+            .filter_map(|id| state.units.get(id))
+            .map(|u| 1 + u32::from(u.sustain && !u.damaged))
+            .sum();
+        self.pending = hits.min(hp);
+        if state.technology.has(shooter, "ps") {
+            self.plasma_used.insert(shooter);
+        }
+        self.rolled = true;
+        self.advance(state);
+        Ok(hits)
+    }
+
+    pub fn skip(&mut self, state: &TacticalState) -> Result<(), &'static str> {
+        if self.rolled || self.pending > 0 || self.finished() {
+            return Err("Cannot skip this roll");
+        }
+        self.rolled = true;
+        self.advance(state);
+        Ok(())
+    }
+
+    pub fn assign(
+        &mut self,
+        state: &mut TacticalState,
+        id: UnitId,
+        sustain: bool,
+    ) -> Result<(), &'static str> {
+        if self.pending == 0 || !self.targets(state).contains(&id) {
+            return Err("Invalid cannon target");
+        }
+        if sustain {
+            let unit = state.units.get_mut(&id).ok_or("Unknown unit")?;
+            if !unit.sustain || unit.damaged {
+                return Err("Cannot sustain damage");
+            }
+            unit.damaged = true;
+        } else {
+            state.units.remove(&id);
+            state
+                .units
+                .retain(|_, u| u.location != (Location::Cargo { carrier: id }));
+        }
+        self.pending -= 1;
+        self.advance(state);
+        Ok(())
+    }
+}

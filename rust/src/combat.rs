@@ -1,6 +1,6 @@
 //! Base combat round resolution. Dice are supplied by the game RNG so replay
 //! and undo do not depend on a global random generator.
-use crate::tactical::UnitId;
+use crate::{production::Ability, tactical::UnitId};
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone)]
@@ -41,6 +41,8 @@ pub struct Battle {
     bonus: [i8; 2],
     fighter_bonus: [i8; 2],
     fighters: std::collections::BTreeSet<UnitId>,
+    barrage: [Vec<Ability>; 2],
+    barrage_pending: bool,
     space: bool,
 }
 
@@ -101,9 +103,25 @@ impl Battle {
         battle.fighters = state
             .units
             .values()
-            .filter(|u| u.kind == crate::tactical::Kind::Fighter)
+            .filter(|u| {
+                u.kind == crate::tactical::Kind::Fighter && u.location == Location::Space(target)
+            })
             .map(|u| u.id)
             .collect();
+        for side in 0..2 {
+            for id in battle.sides[side].keys() {
+                let unit = &state.units[id];
+                if let Some(ability) = state
+                    .production
+                    .profiles
+                    .get(&(unit.owner, unit.kind))
+                    .and_then(|p| p.barrage)
+                {
+                    battle.barrage[side].push(ability);
+                }
+            }
+        }
+        battle.barrage_pending = battle.barrage.iter().any(|a| !a.is_empty());
         Ok(Some(battle))
     }
 
@@ -131,12 +149,14 @@ impl Battle {
             bonus: [0; 2],
             fighter_bonus: [0; 2],
             fighters: Default::default(),
+            barrage: Default::default(),
+            barrage_pending: false,
             space: false,
         })
     }
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
-        if side > 1 || self.outcome() != Outcome::Ongoing {
+        if side > 1 || self.barrage_pending || self.outcome() != Outcome::Ongoing {
             return Err("Combat card unavailable");
         }
         match name {
@@ -167,6 +187,53 @@ impl Battle {
             (true, false) => Outcome::Winner(1),
             _ => Outcome::Ongoing,
         }
+    }
+
+    pub fn barrage_pending(&self) -> bool {
+        self.barrage_pending
+    }
+
+    pub fn barrage_dice(&self, side: usize) -> usize {
+        self.barrage
+            .get(side)
+            .map(|v| v.iter().map(|a| usize::from(a.dice)).sum())
+            .unwrap_or(0)
+    }
+
+    /// Both sides roll before either side's fighters are removed.
+    pub fn roll_barrage(&mut self, dice: [&[u8]; 2]) -> Result<[u32; 2], &'static str> {
+        if !self.barrage_pending {
+            return Err("Barrage is not available");
+        }
+        let mut hits = [0u32; 2];
+        for side in 0..2 {
+            if dice[side].len() != self.barrage_dice(side)
+                || dice[side].iter().any(|d| !(1..=10).contains(d))
+            {
+                return Err("Invalid barrage dice");
+            }
+            let mut rolls = dice[side].iter();
+            for ability in &self.barrage[side] {
+                for _ in 0..ability.dice {
+                    if *rolls.next().unwrap() >= ability.hits_on {
+                        hits[side] += 1;
+                    }
+                }
+            }
+        }
+        for side in 0..2 {
+            let targets: Vec<_> = self.sides[side]
+                .keys()
+                .filter(|id| self.fighters.contains(id))
+                .copied()
+                .take(hits[1 - side] as usize)
+                .collect();
+            for id in targets {
+                self.sides[side].remove(&id);
+            }
+        }
+        self.barrage_pending = false;
+        Ok(hits)
     }
 
     pub fn pending(&self, side: usize) -> Option<u32> {
@@ -203,7 +270,7 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.pending != [0, 0] || self.outcome() != Outcome::Ongoing {
+        if self.barrage_pending || self.pending != [0, 0] || self.outcome() != Outcome::Ongoing {
             return Err("Cannot roll now");
         }
         let mut hits = [0u32; 2];

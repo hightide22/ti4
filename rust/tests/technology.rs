@@ -27,6 +27,7 @@ fn setup() -> TacticalState {
         combat_dice: 1,
         sustain: false,
         production: None,
+        ..Profile::default()
     };
     state.technology.catalog = Arc::new(Catalog::new(
         vec![

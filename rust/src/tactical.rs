@@ -249,12 +249,14 @@ impl TacticalState {
         if !friendly {
             return Err("No ground forces on planet");
         }
+        self.units.retain(|_, u| !(u.owner != activation.owner && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
+            && matches!(&u.location, Location::Planet { system, planet: p } if *system == activation.target && p == planet)));
         self.planet_owners
             .insert((activation.target, planet.into()), activation.owner);
         Ok(())
     }
 
-    fn adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
+    pub(crate) fn adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
         let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();
         let holes = self.terrain_at(hex).wormholes;
         if !holes.is_empty() {
