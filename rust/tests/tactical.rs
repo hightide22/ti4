@@ -1,0 +1,138 @@
+use std::collections::BTreeMap;
+use ti4_core::{
+    board::Board,
+    hex::Hex,
+    tactical::{Abilities, Kind, Location, TacticalState, Terrain, Unit},
+};
+
+fn hex(q: i32) -> Hex {
+    Hex { q, r: 0 }
+}
+fn board() -> Board {
+    Board::from_json(
+        r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"},{"q":2,"r":0,"id":"03"}]}"#,
+    )
+    .unwrap()
+}
+fn unit(id: u64, kind: Kind, location: Location) -> Unit {
+    Unit {
+        id,
+        owner: 0,
+        kind,
+        location,
+        move_value: 2,
+        capacity: 2,
+        capacity_used: 1,
+        damaged: false,
+        combat_hits_on: 7,
+        combat_dice: 1,
+        sustain: false,
+    }
+}
+
+#[test]
+fn activation_moves_cargo_and_cancel_restores_state() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3)]));
+    state
+        .units
+        .insert(1, unit(1, Kind::Carrier, Location::Space(hex(0))));
+    state.units.insert(
+        2,
+        unit(
+            2,
+            Kind::Infantry,
+            Location::Planet {
+                system: hex(0),
+                planet: "jord".into(),
+            },
+        ),
+    );
+    let mut activation = state.activate(&board, 0, hex(2)).unwrap();
+    assert!(state.activate(&board, 0, hex(1)).is_err());
+    assert_eq!(
+        state
+            .move_ship(
+                &board,
+                &mut activation,
+                1,
+                &[2],
+                &Abilities::default(),
+                false
+            )
+            .unwrap(),
+        vec![hex(0), hex(1), hex(2)]
+    );
+    assert_eq!(state.units[&2].location, Location::Cargo { carrier: 1 });
+    activation.cancel(&mut state);
+    assert_eq!(state.units[&1].location, Location::Space(hex(0)));
+    assert_eq!(state.reserves[&0], 3);
+    assert!(state.tokens.is_empty());
+}
+
+#[test]
+fn blocked_route_and_invalid_cargo_do_not_move_ship() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::from([(0, 1)]));
+    state
+        .units
+        .insert(1, unit(1, Kind::Carrier, Location::Space(hex(0))));
+    state.terrain.insert(
+        hex(1),
+        Terrain {
+            asteroid: true,
+            ..Default::default()
+        },
+    );
+    assert!(state
+        .route(&board, 1, hex(2), &Abilities::default(), false)
+        .is_none());
+    let abilities = Abilities {
+        antimass: true,
+        ..Default::default()
+    };
+    let mut activation = state.activate(&board, 0, hex(2)).unwrap();
+    assert!(state
+        .move_ship(&board, &mut activation, 1, &[99], &abilities, false)
+        .is_err());
+    assert_eq!(state.units[&1].location, Location::Space(hex(0)));
+    assert!(state
+        .move_ship(&board, &mut activation, 1, &[], &abilities, false)
+        .is_ok());
+    activation.finish(&mut state);
+}
+
+#[test]
+fn pickup_along_route_respects_command_tokens() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::from([(0, 2)]));
+    state
+        .units
+        .insert(1, unit(1, Kind::Carrier, Location::Space(hex(0))));
+    state
+        .units
+        .insert(2, unit(2, Kind::Fighter, Location::Space(hex(1))));
+    state.tokens.entry(hex(1)).or_default().insert(0);
+    let mut activation = state.activate(&board, 0, hex(2)).unwrap();
+    assert!(state
+        .move_ship(
+            &board,
+            &mut activation,
+            1,
+            &[2],
+            &Abilities::default(),
+            false
+        )
+        .is_err());
+    state.tokens.remove(&hex(1));
+    assert!(state
+        .move_ship(
+            &board,
+            &mut activation,
+            1,
+            &[2],
+            &Abilities::default(),
+            false
+        )
+        .is_ok());
+}

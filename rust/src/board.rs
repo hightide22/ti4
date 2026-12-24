@@ -18,6 +18,7 @@ pub struct Tile {
 #[derive(Deserialize)]
 struct MapFile {
     tiles: Vec<Tile>,
+    setup: Option<String>,
 }
 
 #[derive(Debug)]
@@ -42,6 +43,7 @@ impl std::error::Error for MapError {}
 #[derive(Debug, Clone)]
 pub struct Board {
     tiles: BTreeMap<Hex, Tile>,
+    setup: Option<String>,
 }
 
 impl Board {
@@ -57,7 +59,14 @@ impl Board {
                 return Err(MapError::DuplicatePosition(position));
             }
         }
-        Ok(Self { tiles })
+        Ok(Self {
+            tiles,
+            setup: map.setup,
+        })
+    }
+
+    pub fn starting_fleets(&self) -> bool {
+        self.setup.as_deref() == Some("starting_fleets")
     }
 
     pub fn get(&self, position: Hex) -> Option<&Tile> {

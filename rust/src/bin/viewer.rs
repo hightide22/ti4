@@ -1,6 +1,12 @@
 use macroquad::prelude::*;
 use std::{collections::BTreeMap, fs, path::PathBuf};
-use ti4_core::{board::Board, hex::Hex};
+use ti4_core::{
+    board::Board,
+    catalog::load_tactical,
+    combat::{Battle, Outcome},
+    hex::Hex,
+    tactical::{Abilities, Activation, Kind, Location},
+};
 
 #[derive(serde::Deserialize)]
 struct System {
@@ -10,12 +16,20 @@ struct System {
 }
 
 fn window_conf() -> Conf {
-    Conf { window_title: "Twilight Imperium | Galaxy Viewer".into(), window_width: 1440,
-        window_height: 900, high_dpi: true, ..Default::default() }
+    Conf {
+        window_title: "Twilight Imperium | Galaxy Viewer".into(),
+        window_width: 1440,
+        window_height: 900,
+        high_dpi: true,
+        ..Default::default()
+    }
 }
 
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).parent().unwrap().to_path_buf()
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf()
 }
 
 fn point(hex: Hex) -> Vec2 {
@@ -23,12 +37,35 @@ fn point(hex: Hex) -> Vec2 {
     vec2(x as f32, -y as f32)
 }
 
+fn sprite_code(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Carrier => "cv",
+        Kind::Cruiser => "ca",
+        Kind::Destroyer => "dd",
+        Kind::Dreadnought => "dn",
+        Kind::Fighter => "ff",
+        Kind::Flagship => "fs",
+        Kind::WarSun => "ws",
+        Kind::Infantry => "gf",
+        Kind::Mech => "mf",
+        Kind::Pds => "pd",
+        Kind::SpaceDock => "sd",
+    }
+}
+
 fn fit(board: &Board, width: f32, height: f32) -> (Vec2, f32) {
     let points: Vec<_> = board.tiles().map(|t| point(t.position)).collect();
-    let min = points.iter().fold(vec2(f32::INFINITY, f32::INFINITY), |a, &b| a.min(b));
-    let max = points.iter().fold(vec2(f32::NEG_INFINITY, f32::NEG_INFINITY), |a, &b| a.max(b));
+    let min = points
+        .iter()
+        .fold(vec2(f32::INFINITY, f32::INFINITY), |a, &b| a.min(b));
+    let max = points
+        .iter()
+        .fold(vec2(f32::NEG_INFINITY, f32::NEG_INFINITY), |a, &b| a.max(b));
     let span = max - min + vec2(2.4, 2.4);
-    ((min + max) * 0.5, (width / span.x).min(height / span.y).max(8.0))
+    (
+        (min + max) * 0.5,
+        (width / span.x).min(height / span.y).max(8.0),
+    )
 }
 
 #[macroquad::main(window_conf)]
@@ -36,19 +73,73 @@ async fn main() {
     let root = root();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke-test");
-    let map = args.iter().find(|a| a.as_str() != "--smoke-test").map(PathBuf::from)
+    let map = args
+        .iter()
+        .find(|a| a.as_str() != "--smoke-test")
+        .map(PathBuf::from)
         .unwrap_or_else(|| root.join("maps/three_player.json"));
-    let board = Board::from_json(&fs::read_to_string(map).expect("Cannot read map"))
-        .expect("Invalid map");
+    let board =
+        Board::from_json(&fs::read_to_string(map).expect("Cannot read map")).expect("Invalid map");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
+    let mut tactical = load_tactical(&board, &resources).expect("Cannot load tactical catalog");
+    let mut sprites = BTreeMap::new();
+    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+    homes.sort_by_key(|t| t.position);
+    for (seat, home) in homes.iter().enumerate() {
+        let Some(color) = &home.unit_color else {
+            continue;
+        };
+        for kind in [
+            Kind::Carrier,
+            Kind::Cruiser,
+            Kind::Destroyer,
+            Kind::Dreadnought,
+            Kind::Fighter,
+            Kind::Flagship,
+            Kind::WarSun,
+            Kind::Infantry,
+            Kind::Mech,
+            Kind::Pds,
+            Kind::SpaceDock,
+        ] {
+            let path = resources
+                .join("units")
+                .join(format!("{color}_{}.png", sprite_code(kind)));
+            if let Ok(texture) = load_texture(&path.to_string_lossy()).await {
+                texture.set_filter(FilterMode::Linear);
+                sprites.insert((seat, kind), texture);
+            }
+        }
+    }
+    let mut activation: Option<Activation> = None;
+    let mut seat = 0usize;
+    let mut notice = String::new();
+    let mut chosen_ship: Option<u64> = None;
+    let mut cargo: Vec<u64> = Vec::new();
+    let mut battle: Option<Battle> = None;
+    let mut battle_choice: Option<(usize, u64)> = None;
+    let mut rng = 0x71_04_2026_u64;
     let mut systems = BTreeMap::new();
     for tile in board.tiles() {
-        if systems.contains_key(&tile.id) { continue; }
-        let definition = fs::read_to_string(resources.join("systems").join(format!("{}.json", tile.id)))
-            .ok().and_then(|s| serde_json::from_str::<System>(&s).ok());
+        if systems.contains_key(&tile.id) {
+            continue;
+        }
+        let definition =
+            fs::read_to_string(resources.join("systems").join(format!("{}.json", tile.id)))
+                .ok()
+                .and_then(|s| serde_json::from_str::<System>(&s).ok());
         if let Some(definition) = definition {
-            let texture = load_texture(&resources.join("tiles").join(&definition.image).to_string_lossy()).await.ok();
-            if let Some(ref texture) = texture { texture.set_filter(FilterMode::Linear); }
+            let texture = load_texture(
+                &resources
+                    .join("tiles")
+                    .join(&definition.image)
+                    .to_string_lossy(),
+            )
+            .await
+            .ok();
+            if let Some(ref texture) = texture {
+                texture.set_filter(FilterMode::Linear);
+            }
             systems.insert(tile.id.clone(), (definition.name, texture));
         }
     }
@@ -77,22 +168,223 @@ async fn main() {
                 center = before - (mouse - origin) / zoom;
                 manual = true;
             }
-            if is_mouse_button_pressed(MouseButton::Right) || is_mouse_button_pressed(MouseButton::Middle) {
+            if is_mouse_button_pressed(MouseButton::Right)
+                || is_mouse_button_pressed(MouseButton::Middle)
+            {
                 drag = Some(mouse);
             }
         }
-        if !is_mouse_button_down(MouseButton::Right) && !is_mouse_button_down(MouseButton::Middle) { drag = None; }
+        if !is_mouse_button_down(MouseButton::Right) && !is_mouse_button_down(MouseButton::Middle) {
+            drag = None;
+        }
         if let Some(previous) = drag {
             center -= (mouse - previous) / zoom;
             drag = Some(mouse);
             manual = true;
         }
         let screen = |h: Hex| origin + (point(h) - center) * zoom;
-        let hover = board.tiles().filter(|t| screen(t.position).distance(mouse) < zoom * 0.9)
-            .min_by(|a,b| screen(a.position).distance(mouse).total_cmp(&screen(b.position).distance(mouse)))
-            .map(|t| t.position).filter(|_| mouse.x < area);
-        if is_mouse_button_pressed(MouseButton::Left) && mouse.x < area { selected = hover; }
-        if is_key_pressed(KeyCode::Escape) { selected = None; }
+        let hover = board
+            .tiles()
+            .filter(|t| screen(t.position).distance(mouse) < zoom * 0.9)
+            .min_by(|a, b| {
+                screen(a.position)
+                    .distance(mouse)
+                    .total_cmp(&screen(b.position).distance(mouse))
+            })
+            .map(|t| t.position)
+            .filter(|_| mouse.x < area);
+        if is_mouse_button_pressed(MouseButton::Left)
+            && mouse.x < area
+            && activation.is_none()
+            && battle.is_none()
+        {
+            selected = hover;
+        }
+        if is_key_pressed(KeyCode::Escape) && activation.is_none() {
+            selected = None;
+        }
+        for (key, index) in [
+            (KeyCode::Key1, 0),
+            (KeyCode::Key2, 1),
+            (KeyCode::Key3, 2),
+            (KeyCode::Key4, 3),
+            (KeyCode::Key5, 4),
+            (KeyCode::Key6, 5),
+        ] {
+            if is_key_pressed(key) && activation.is_none() && tactical.reserves.contains_key(&index)
+            {
+                seat = index;
+            }
+        }
+        if is_key_pressed(KeyCode::A) && activation.is_none() {
+            if let Some(target) = selected {
+                match tactical.activate(&board, seat, target) {
+                    Ok(a) => {
+                        activation = Some(a);
+                        notice = "Activation started".into();
+                    }
+                    Err(e) => notice = e.into(),
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::C) {
+            if let Some(a) = activation.take() {
+                a.cancel(&mut tactical);
+                notice = "Activation cancelled".into();
+            }
+            chosen_ship = None;
+            cargo.clear();
+        }
+        if is_key_pressed(KeyCode::Enter) && battle.is_none() {
+            if let Some(a) = activation.as_ref() {
+                match Battle::space(&tactical, a.target(), seat) {
+                    Ok(Some(b)) => {
+                        battle = Some(b);
+                        notice = "Space combat".into();
+                    }
+                    Ok(None) => {
+                        activation.take().unwrap().finish(&mut tactical);
+                        notice = "Movement finished".into();
+                    }
+                    Err(e) => notice = e.into(),
+                }
+            }
+            chosen_ship = None;
+            cargo.clear();
+        }
+        let ships: Vec<_> = if activation.is_some() {
+            tactical
+                .units
+                .values()
+                .filter(|u| {
+                    u.owner == seat && u.kind.is_ship() && matches!(u.location, Location::Space(_))
+                })
+                .filter(|u| {
+                    activation.as_ref().is_some_and(|a| {
+                        Some(a.target()).is_some_and(|target| {
+                            tactical
+                                .route(&board, u.id, target, &Abilities::default(), false)
+                                .is_some()
+                        })
+                    })
+                })
+                .map(|u| (u.id, u.kind))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let passengers: Vec<_> = chosen_ship
+            .and_then(|id| tactical.units.get(&id))
+            .and_then(|ship| {
+                let target = activation.as_ref()?.target();
+                let path = tactical.route(&board, ship.id, target, &Abilities::default(), false)?;
+                Some(
+                    tactical
+                        .units
+                        .values()
+                        .filter(|u| {
+                            u.owner == seat
+                                && matches!(u.kind, Kind::Infantry | Kind::Mech | Kind::Fighter)
+                                && match &u.location {
+                                    Location::Space(h) | Location::Planet { system: h, .. } => {
+                                        path.contains(h)
+                                    }
+                                    _ => false,
+                                }
+                        })
+                        .map(|u| (u.id, u.kind))
+                        .collect(),
+                )
+            })
+            .unwrap_or_default();
+        if is_mouse_button_pressed(MouseButton::Left) && mouse.x >= area && battle.is_none() {
+            let row = ((mouse.y - 210.0) / 25.0).floor() as i32;
+            if row >= 0 {
+                if chosen_ship.is_some() {
+                    if let Some((id, _)) = passengers.get(row as usize) {
+                        if let Some(i) = cargo.iter().position(|c| c == id) {
+                            cargo.remove(i);
+                        } else {
+                            cargo.push(*id);
+                        }
+                    }
+                } else if let Some((id, _)) = ships.get(row as usize) {
+                    chosen_ship = Some(*id);
+                    cargo.clear();
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::M) && battle.is_none() {
+            if let (Some(id), Some(a)) = (chosen_ship, activation.as_mut()) {
+                notice =
+                    match tactical.move_ship(&board, a, id, &cargo, &Abilities::default(), false) {
+                        Ok(_) => {
+                            chosen_ship = None;
+                            cargo.clear();
+                            "Ship moved".into()
+                        }
+                        Err(e) => e.into(),
+                    };
+            }
+        }
+        if let Some(b) = battle.as_mut() {
+            if is_key_pressed(KeyCode::R) && b.pending(0) == Some(0) && b.pending(1) == Some(0) {
+                let mut rolls = [Vec::new(), Vec::new()];
+                for (side, values) in rolls.iter_mut().enumerate() {
+                    for _ in 0..b.dice_count(side) {
+                        // Reject the incomplete tail to keep each d10 face equally likely.
+                        loop {
+                            rng ^= rng << 13;
+                            rng ^= rng >> 7;
+                            rng ^= rng << 17;
+                            if rng < u64::MAX - u64::MAX % 10 {
+                                values.push((rng % 10 + 1) as u8);
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Err(e) = b.roll([&rolls[0], &rolls[1]], [0, 0]) {
+                    notice = e.into();
+                }
+                battle_choice = None;
+            }
+            if is_mouse_button_pressed(MouseButton::Left) {
+                let side = usize::from(mouse.x >= size.x * 0.5);
+                let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+                if row >= 0 && b.pending(side).unwrap_or(0) > 0 {
+                    if let Some((&id, _)) = b.side(side).and_then(|s| s.iter().nth(row as usize)) {
+                        battle_choice = Some((side, id));
+                    }
+                }
+            }
+            if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D) {
+                if let Some((side, id)) = battle_choice {
+                    if let Err(e) = b.assign_hit(side, id, is_key_pressed(KeyCode::S)) {
+                        notice = e.into();
+                    }
+                    battle_choice = None;
+                }
+            }
+        }
+        if is_key_pressed(KeyCode::C) {
+            battle = None;
+            battle_choice = None;
+        }
+        if is_key_pressed(KeyCode::Enter)
+            && battle
+                .as_ref()
+                .is_some_and(|b| b.outcome() != Outcome::Ongoing)
+        {
+            if let Some(b) = battle.take() {
+                if b.apply(&mut tactical).is_ok() {
+                    if let Some(a) = activation.take() {
+                        a.finish(&mut tactical);
+                    }
+                    notice = "Combat resolved".into();
+                }
+            }
+        }
         clear_background(Color::from_rgba(9, 14, 25, 255));
         for i in 0..160_u32 {
             let x = ((i.wrapping_mul(7919) % 1009) as f32 / 1009.0) * area;
@@ -101,16 +393,85 @@ async fn main() {
         }
         for tile in board.tiles() {
             let p = screen(tile.position);
-            if p.x > area + zoom || p.x < -zoom || p.y < -zoom || p.y > size.y + zoom { continue; }
+            if p.x > area + zoom || p.x < -zoom || p.y < -zoom || p.y > size.y + zoom {
+                continue;
+            }
             if let Some((_, Some(texture))) = systems.get(&tile.id) {
                 let w = zoom * 2.0;
                 let h = w * texture.height() / texture.width();
-                draw_texture_ex(texture, p.x - w/2.0, p.y - h/2.0, WHITE,
-                    DrawTextureParams { dest_size: Some(vec2(w,h)), ..Default::default() });
-            } else { draw_poly(p.x, p.y, 6, zoom, 30.0, DARKGRAY); }
+                draw_texture_ex(
+                    texture,
+                    p.x - w / 2.0,
+                    p.y - h / 2.0,
+                    WHITE,
+                    DrawTextureParams {
+                        dest_size: Some(vec2(w, h)),
+                        ..Default::default()
+                    },
+                );
+            } else {
+                draw_poly(p.x, p.y, 6, zoom, 30.0, DARKGRAY);
+            }
             if selected == Some(tile.position) || hover == Some(tile.position) {
-                draw_poly_lines(p.x, p.y, 6, zoom * 0.98, 30.0, 3.0,
-                    if selected == Some(tile.position) { GOLD } else { SKYBLUE });
+                draw_poly_lines(
+                    p.x,
+                    p.y,
+                    6,
+                    zoom * 0.98,
+                    30.0,
+                    3.0,
+                    if selected == Some(tile.position) {
+                        GOLD
+                    } else {
+                        SKYBLUE
+                    },
+                );
+            }
+        }
+        if zoom > 22.0 {
+            let mut groups = BTreeMap::new();
+            for unit in tactical.units.values() {
+                let (system, ground) = match &unit.location {
+                    Location::Space(h) => (*h, false),
+                    Location::Planet { system, .. } => (*system, true),
+                    Location::Cargo { .. } => continue,
+                };
+                *groups
+                    .entry((system, ground, unit.owner, unit.kind))
+                    .or_insert(0usize) += 1;
+            }
+            let mut slots = BTreeMap::new();
+            for ((system, ground, owner, kind), count) in groups {
+                let p = screen(system);
+                let slot = slots.entry((system, ground)).or_insert(0usize);
+                let x = p.x + ((*slot % 4) as f32 - 1.5) * zoom * 0.32;
+                let y = p.y
+                    + if ground { 0.30 } else { -0.30 } * zoom
+                    + (*slot / 4) as f32 * zoom * 0.22;
+                *slot += 1;
+                if let Some(texture) = sprites.get(&(owner, kind)) {
+                    let width = zoom * 0.30;
+                    let height = width * texture.height() / texture.width();
+                    draw_texture_ex(
+                        texture,
+                        x - width / 2.0,
+                        y - height / 2.0,
+                        WHITE,
+                        DrawTextureParams {
+                            dest_size: Some(vec2(width, height)),
+                            ..Default::default()
+                        },
+                    );
+                }
+                if count > 1 {
+                    draw_text(
+                        &count.to_string(),
+                        x + zoom * 0.10,
+                        y + zoom * 0.10,
+                        (zoom * 0.15).max(12.0),
+                        GOLD,
+                    );
+                }
             }
         }
         draw_rectangle(area, 0.0, panel, size.y, Color::from_rgba(18, 27, 43, 255));
@@ -119,29 +480,151 @@ async fn main() {
         draw_text("GALAXY VIEWER", area + 18.0, 62.0, 16.0, LIGHTGRAY);
         draw_line(area + 18.0, 78.0, size.x - 18.0, 78.0, 1.0, DARKGRAY);
         if let Some(tile) = selected.and_then(|h| board.get(h)) {
-            let name = systems.get(&tile.id).map(|s| s.0.as_str()).unwrap_or("Unknown system");
+            let name = systems
+                .get(&tile.id)
+                .map(|s| s.0.as_str())
+                .unwrap_or("Unknown system");
             draw_text(&tile.id, area + 18.0, 112.0, 24.0, GOLD);
             let words: Vec<_> = name.split_whitespace().collect();
             let mut line = String::new();
             let mut y = 142.0;
             for word in words {
                 let candidate = format!("{line} {word}").trim().to_owned();
-                if !line.is_empty() && measure_text(&candidate, None, 20, 1.0).width > panel - 36.0 {
-                    draw_text(&line, area + 18.0, y, 20.0, WHITE); y += 24.0; line.clear();
+                if !line.is_empty() && measure_text(&candidate, None, 20, 1.0).width > panel - 36.0
+                {
+                    draw_text(&line, area + 18.0, y, 20.0, WHITE);
+                    y += 24.0;
+                    line.clear();
                 }
-                if !line.is_empty() { line.push(' '); } line.push_str(word);
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
             }
             draw_text(&line, area + 18.0, y, 20.0, WHITE);
-        } else { draw_text("Select a system", area + 18.0, 112.0, 20.0, LIGHTGRAY); }
-        draw_text("Wheel: zoom", area + 18.0, size.y - 65.0, 16.0, LIGHTGRAY);
-        draw_text("Right drag: pan", area + 18.0, size.y - 43.0, 16.0, LIGHTGRAY);
-        draw_text("F: fit galaxy", area + 18.0, size.y - 21.0, 16.0, LIGHTGRAY);
+        } else {
+            draw_text("Select a system", area + 18.0, 112.0, 20.0, LIGHTGRAY);
+        }
+        draw_text(
+            &format!(
+                "Seat {} | tokens {}",
+                seat + 1,
+                tactical.reserves.get(&seat).unwrap_or(&0)
+            ),
+            area + 18.0,
+            180.0,
+            17.0,
+            SKYBLUE,
+        );
+        if activation.is_some() {
+            draw_text(
+                if chosen_ship.is_some() {
+                    "Cargo (click), M: move"
+                } else {
+                    "Select ship:"
+                },
+                area + 18.0,
+                202.0,
+                16.0,
+                LIGHTGRAY,
+            );
+            let rows = if chosen_ship.is_some() {
+                &passengers
+            } else {
+                &ships
+            };
+            for (index, (id, kind)) in rows.iter().enumerate() {
+                draw_text(
+                    &format!(
+                        "{} {kind:?} #{id}",
+                        if cargo.contains(id) { "[x]" } else { "[ ]" }
+                    ),
+                    area + 18.0,
+                    228.0 + index as f32 * 25.0,
+                    17.0,
+                    WHITE,
+                );
+            }
+        }
+        draw_rectangle(
+            area,
+            size.y - 156.0,
+            panel,
+            156.0,
+            Color::from_rgba(18, 27, 43, 255),
+        );
+        draw_text(&notice, area + 18.0, size.y - 137.0, 15.0, GOLD);
+        for (i, hint) in [
+            "1-6: seat | A: activate",
+            "M: move | C: cancel",
+            "Enter: finish movement",
+            "Wheel: zoom | F: fit",
+            "Right drag: pan",
+        ]
+        .iter()
+        .enumerate()
+        {
+            draw_text(
+                hint,
+                area + 18.0,
+                size.y - 114.0 + i as f32 * 22.0,
+                16.0,
+                LIGHTGRAY,
+            );
+        }
+        if let Some(b) = &battle {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 242));
+            draw_text("SPACE COMBAT", 32.0, 42.0, 28.0, SKYBLUE);
+            draw_text(&format!("Round {}", b.round()), 32.0, 74.0, 20.0, LIGHTGRAY);
+            for side in 0..2 {
+                let x = size.x * 0.5 * side as f32 + 32.0;
+                draw_text(
+                    &format!(
+                        "{} | hits to assign: {}",
+                        if side == 0 { "Attacker" } else { "Defender" },
+                        b.pending(side).unwrap_or(0)
+                    ),
+                    x,
+                    126.0,
+                    20.0,
+                    GOLD,
+                );
+                if let Some(units) = b.side(side) {
+                    for (row, (id, unit)) in units.iter().enumerate() {
+                        let y = 169.0 + row as f32 * 25.0;
+                        let selected = battle_choice == Some((side, *id));
+                        draw_text(
+                            &format!(
+                                "{} Unit {} | {}+ {}",
+                                if selected { ">" } else { " " },
+                                id,
+                                unit.hits_on,
+                                if unit.damaged { "damaged" } else { "" }
+                            ),
+                            x,
+                            y,
+                            17.0,
+                            if selected { GOLD } else { WHITE },
+                        );
+                    }
+                }
+            }
+            let hint = if b.outcome() != Outcome::Ongoing {
+                "Enter: resolve battle"
+            } else if b.pending(0) != Some(0) || b.pending(1) != Some(0) {
+                "Click unit | S: sustain | D: destroy"
+            } else {
+                "R: roll combat dice"
+            };
+            draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
+        }
         if smoke {
             frames += 1;
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
-                get_screen_data().export_png(&directory.join("rust-galaxy-smoke.png").to_string_lossy());
+                get_screen_data()
+                    .export_png(&directory.join("rust-galaxy-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

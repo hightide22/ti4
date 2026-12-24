@@ -1,0 +1,319 @@
+//! Tactical movement state, independent of rendering. Special faction effects
+//! are supplied by the rules layer when constructing movement capabilities.
+use crate::{board::Board, hex::Hex};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub type Seat = usize;
+pub type UnitId = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Carrier,
+    Cruiser,
+    Destroyer,
+    Dreadnought,
+    Fighter,
+    Flagship,
+    WarSun,
+    Infantry,
+    Mech,
+    Pds,
+    SpaceDock,
+}
+
+impl Kind {
+    pub fn is_ship(self) -> bool {
+        matches!(
+            self,
+            Self::Carrier
+                | Self::Cruiser
+                | Self::Destroyer
+                | Self::Dreadnought
+                | Self::Fighter
+                | Self::Flagship
+                | Self::WarSun
+        )
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Location {
+    Space(Hex),
+    Planet { system: Hex, planet: String },
+    Cargo { carrier: UnitId },
+}
+
+#[derive(Debug, Clone)]
+pub struct Unit {
+    pub id: UnitId,
+    pub owner: Seat,
+    pub kind: Kind,
+    pub location: Location,
+    pub move_value: u8,
+    pub capacity: u8,
+    pub capacity_used: u8,
+    pub damaged: bool,
+    pub combat_hits_on: u8,
+    pub combat_dice: u8,
+    pub sustain: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Terrain {
+    pub asteroid: bool,
+    pub supernova: bool,
+    pub nebula: bool,
+    pub gravity_rift: bool,
+    pub wormholes: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Abilities {
+    pub antimass: bool,
+    pub light_wave: bool,
+    pub gravity_drive: bool,
+    pub pass_supernova: bool,
+    pub ignore_nebula: bool,
+    pub exit_activated: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct TacticalState {
+    pub units: BTreeMap<UnitId, Unit>,
+    pub tokens: BTreeMap<Hex, BTreeSet<Seat>>,
+    pub reserves: BTreeMap<Seat, u8>,
+    pub terrain: BTreeMap<Hex, Terrain>,
+    active: Option<(Seat, Hex)>,
+}
+
+#[derive(Debug)]
+pub struct Activation {
+    owner: Seat,
+    target: Hex,
+    before: TacticalState,
+    moved: BTreeSet<UnitId>,
+}
+
+impl TacticalState {
+    pub fn new(reserves: BTreeMap<Seat, u8>) -> Self {
+        Self {
+            units: BTreeMap::new(),
+            tokens: BTreeMap::new(),
+            reserves,
+            terrain: BTreeMap::new(),
+            active: None,
+        }
+    }
+
+    pub fn activate(
+        &mut self,
+        board: &Board,
+        owner: Seat,
+        target: Hex,
+    ) -> Result<Activation, &'static str> {
+        if self.active.is_some() {
+            return Err("Finish the current activation first");
+        }
+        if board.get(target).is_none() {
+            return Err("Unknown system");
+        }
+        if self.tokens.get(&target).is_some_and(|s| s.contains(&owner)) {
+            return Err("System already activated");
+        }
+        if self.reserves.get(&owner).copied().unwrap_or(0) == 0 {
+            return Err("No tactical tokens");
+        }
+        let before = self.clone();
+        *self.reserves.get_mut(&owner).unwrap() -= 1;
+        self.tokens.entry(target).or_default().insert(owner);
+        self.active = Some((owner, target));
+        Ok(Activation {
+            owner,
+            target,
+            before,
+            moved: BTreeSet::new(),
+        })
+    }
+
+    fn terrain_at(&self, hex: Hex) -> Terrain {
+        self.terrain.get(&hex).cloned().unwrap_or_default()
+    }
+
+    fn adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
+        let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();
+        let holes = self.terrain_at(hex).wormholes;
+        if !holes.is_empty() {
+            for tile in board.tiles() {
+                if tile.position != hex
+                    && !result.contains(&tile.position)
+                    && !holes.is_disjoint(&self.terrain_at(tile.position).wormholes)
+                {
+                    result.push(tile.position);
+                }
+            }
+        }
+        result
+    }
+
+    /// Returns a shortest legal route, including both endpoints. Rift bonus is
+    /// at most one; Gravity Drive is an optional additional movement point.
+    pub fn route(
+        &self,
+        board: &Board,
+        id: UnitId,
+        target: Hex,
+        abilities: &Abilities,
+        use_gravity_drive: bool,
+    ) -> Option<Vec<Hex>> {
+        let unit = self.units.get(&id)?;
+        let Location::Space(origin) = unit.location else {
+            return None;
+        };
+        if !unit.kind.is_ship()
+            || unit.move_value == 0
+            || origin == target
+            || board.get(origin).is_none()
+            || board.get(target).is_none()
+            || (!abilities.exit_activated
+                && self
+                    .tokens
+                    .get(&origin)
+                    .is_some_and(|s| s.contains(&unit.owner)))
+            || (use_gravity_drive && !abilities.gravity_drive)
+        {
+            return None;
+        }
+        let start_terrain = self.terrain_at(origin);
+        let base = if start_terrain.nebula && !abilities.ignore_nebula {
+            1
+        } else {
+            unit.move_value as usize
+        };
+        let budget = base + usize::from(use_gravity_drive);
+        let mut queue = VecDeque::from([(vec![origin], start_terrain.gravity_rift)]);
+        let mut seen = BTreeSet::from([(origin, start_terrain.gravity_rift)]);
+        while let Some((path, rift)) = queue.pop_front() {
+            if path.len() - 1 >= budget + usize::from(rift) {
+                continue;
+            }
+            let current = *path.last()?;
+            for next in self.adjacent(board, current) {
+                let terrain = self.terrain_at(next);
+                if (terrain.supernova && (!abilities.pass_supernova || next == target))
+                    || (terrain.asteroid && !abilities.antimass)
+                {
+                    continue;
+                }
+                let mut next_path = path.clone();
+                next_path.push(next);
+                if next == target {
+                    return Some(next_path);
+                }
+                let enemy = self.units.values().any(|u| {
+                    u.owner != unit.owner && u.kind.is_ship() && u.location == Location::Space(next)
+                });
+                if (enemy && !abilities.light_wave) || (terrain.nebula && !abilities.ignore_nebula)
+                {
+                    continue;
+                }
+                let next_rift = rift || terrain.gravity_rift;
+                if seen.insert((next, next_rift)) {
+                    queue.push_back((next_path, next_rift));
+                }
+            }
+        }
+        None
+    }
+
+    /// Move a ship with explicitly assigned cargo. Validate the whole request
+    /// before mutating state; existing cargo travels with its carrier.
+    pub fn move_ship(
+        &mut self,
+        board: &Board,
+        activation: &mut Activation,
+        ship: UnitId,
+        passengers: &[UnitId],
+        abilities: &Abilities,
+        gravity_drive: bool,
+    ) -> Result<Vec<Hex>, &'static str> {
+        if self.active != Some((activation.owner, activation.target)) {
+            return Err("Activation is not current");
+        }
+        let unit = self.units.get(&ship).ok_or("Unknown ship")?;
+        if unit.owner != activation.owner || activation.moved.contains(&ship) {
+            return Err("Ship unavailable");
+        }
+        let Location::Space(_) = unit.location else {
+            return Err("Ship is not in space");
+        };
+        let capacity = u16::from(unit.capacity);
+        let path = self
+            .route(board, ship, activation.target, abilities, gravity_drive)
+            .ok_or("No legal route")?;
+        let mut used: u16 = self
+            .units
+            .values()
+            .filter(|u| u.location == Location::Cargo { carrier: ship })
+            .map(|u| u16::from(u.capacity_used))
+            .sum();
+        let mut unique = BTreeSet::new();
+        for &id in passengers {
+            let cargo = self.units.get(&id).ok_or("Unknown passenger")?;
+            if !unique.insert(id)
+                || cargo.owner != activation.owner
+                || activation.moved.contains(&id)
+                || !matches!(cargo.kind, Kind::Fighter | Kind::Infantry | Kind::Mech)
+            {
+                return Err("Invalid passenger");
+            }
+            let pickup = match &cargo.location {
+                Location::Space(p) | Location::Planet { system: p, .. } => Some(*p),
+                Location::Cargo { carrier } if *carrier == ship => None,
+                Location::Cargo { .. } => return Err("Passenger is on another carrier"),
+            };
+            if let Some(position) = pickup {
+                if !path.contains(&position) {
+                    return Err("Passenger is not on the route");
+                }
+                if position != activation.target
+                    && self
+                        .tokens
+                        .get(&position)
+                        .is_some_and(|s| s.contains(&activation.owner))
+                {
+                    return Err("Cannot pick up units from an activated system");
+                }
+            }
+            if cargo.location != (Location::Cargo { carrier: ship }) {
+                used += u16::from(cargo.capacity_used);
+            }
+        }
+        if used > capacity {
+            return Err("Capacity exceeded");
+        }
+        self.units.get_mut(&ship).unwrap().location = Location::Space(activation.target);
+        activation.moved.insert(ship);
+        for &id in passengers {
+            let passenger = self.units.get_mut(&id).unwrap();
+            passenger.location = if passenger.kind == Kind::Fighter {
+                Location::Space(activation.target)
+            } else {
+                Location::Cargo { carrier: ship }
+            };
+            activation.moved.insert(id);
+        }
+        Ok(path)
+    }
+}
+
+impl Activation {
+    pub fn target(&self) -> Hex {
+        self.target
+    }
+    pub fn cancel(self, state: &mut TacticalState) {
+        *state = self.before;
+    }
+    pub fn finish(self, state: &mut TacticalState) {
+        state.active = None;
+    }
+}

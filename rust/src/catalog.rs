@@ -1,0 +1,239 @@
+//! Read the same local component data used by the Python game.
+use crate::{
+    board::Board,
+    tactical::{Kind, Location, TacticalState, Terrain, Unit},
+};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::Path,
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct System {
+    id: String,
+    #[serde(default)]
+    planets: Vec<String>,
+    #[serde(default)]
+    wormholes: Vec<String>,
+    #[serde(default)]
+    is_asteroid_field: bool,
+    #[serde(default)]
+    is_supernova: bool,
+    #[serde(default)]
+    is_nebula: bool,
+    #[serde(default)]
+    is_gravity_rift: bool,
+}
+
+#[derive(Deserialize)]
+struct Planet {
+    id: String,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Faction {
+    alias: String,
+    starting_fleet: String,
+    #[serde(default)]
+    units: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Profile {
+    id: String,
+    base_type: String,
+    #[serde(default)]
+    move_value: u8,
+    #[serde(default)]
+    capacity_value: u8,
+    capacity_used: Option<u8>,
+    combat_hits_on: Option<u8>,
+    combat_die_count: Option<u8>,
+    #[serde(default)]
+    sustain_damage: bool,
+}
+
+fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
+    let data = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&data).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn kind(code: &str) -> Option<Kind> {
+    Some(match code {
+        "cv" => Kind::Carrier,
+        "ca" | "cr" => Kind::Cruiser,
+        "dd" => Kind::Destroyer,
+        "dn" => Kind::Dreadnought,
+        "ff" => Kind::Fighter,
+        "fs" => Kind::Flagship,
+        "ws" => Kind::WarSun,
+        "inf" => Kind::Infantry,
+        "mech" => Kind::Mech,
+        "pds" => Kind::Pds,
+        "sd" => Kind::SpaceDock,
+        _ => return None,
+    })
+}
+
+fn base_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Carrier => "carrier",
+        Kind::Cruiser => "cruiser",
+        Kind::Destroyer => "destroyer",
+        Kind::Dreadnought => "dreadnought",
+        Kind::Fighter => "fighter",
+        Kind::Flagship => "flagship",
+        Kind::WarSun => "warsun",
+        Kind::Infantry => "infantry",
+        Kind::Mech => "mech",
+        Kind::Pds => "pds",
+        Kind::SpaceDock => "spacedock",
+    }
+}
+
+/// Seats are ordered by map coordinates. Unit IDs are deterministic for replay.
+pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, String> {
+    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+    homes.sort_by_key(|t| t.position);
+    let mut state = TacticalState::new((0..homes.len()).map(|s| (s, 3)).collect());
+    let mut systems = BTreeMap::new();
+    for tile in board.tiles() {
+        if !tile.id.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err("Invalid system ID".into());
+        }
+        let system: System = read(&resources.join("systems").join(format!("{}.json", tile.id)))?;
+        state.terrain.insert(
+            tile.position,
+            Terrain {
+                asteroid: system.is_asteroid_field,
+                supernova: system.is_supernova,
+                nebula: system.is_nebula,
+                gravity_rift: system.is_gravity_rift,
+                wormholes: system
+                    .wormholes
+                    .iter()
+                    .map(|s| s.to_uppercase())
+                    .collect::<BTreeSet<_>>(),
+            },
+        );
+        systems.insert(tile.position, system);
+    }
+    if !board.starting_fleets() {
+        return Ok(state);
+    }
+    let mut factions = BTreeMap::new();
+    for file in ["base.json", "pok.json", "keleres.json"] {
+        let entries: Vec<Faction> = read(&resources.join("data/factions").join(file))?;
+        for faction in entries {
+            factions.insert(faction.alias.clone(), faction);
+        }
+    }
+    let mut profiles = BTreeMap::new();
+    for file in ["baseUnits.json", "pok.json", "keleres.json"] {
+        let entries: Vec<Profile> = read(&resources.join("data/units").join(file))?;
+        for profile in entries {
+            profiles.insert(profile.id.clone(), profile);
+        }
+    }
+    let mut next_id = 1;
+    for (seat, tile) in homes.into_iter().enumerate() {
+        let alias = tile.faction.as_ref().unwrap();
+        let faction = factions
+            .get(alias)
+            .ok_or_else(|| format!("Unknown faction: {alias}"))?;
+        let home = if alias == "ghost" {
+            systems
+                .iter()
+                .find(|(_, s)| s.id == "51")
+                .map(|(h, _)| *h)
+                .ok_or("Missing Creuss home")?
+        } else {
+            tile.position
+        };
+        let system = &systems[&home];
+        let mut planets = Vec::new();
+        for id in &system.planets {
+            if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err("Invalid planet ID".into());
+            }
+            planets.push(read::<Planet>(
+                &resources.join("planets").join(format!("{id}.json")),
+            )?);
+        }
+        let mut infantry_index = 0;
+        for item in faction.starting_fleet.split(',') {
+            let mut parts = item.split_whitespace();
+            let first = parts.next().ok_or("Empty starting fleet entry")?;
+            let (count, code) = match first.parse::<usize>() {
+                Ok(n) => (n, parts.next().ok_or("Missing unit code")?),
+                Err(_) => (1, first),
+            };
+            let kind = kind(code).ok_or_else(|| format!("Unknown unit code: {code}"))?;
+            let prefix = parts.next().unwrap_or("").to_lowercase();
+            let prefix = match prefix.as_str() {
+                "at" => "archon tau",
+                "ar" => "archon ren",
+                p => p,
+            };
+            let profile = faction
+                .units
+                .iter()
+                .filter_map(|id| profiles.get(id))
+                .find(|p| p.base_type == base_name(kind))
+                .or_else(|| profiles.get(base_name(kind)))
+                .ok_or_else(|| format!("Missing profile for {}", base_name(kind)))?;
+            for _ in 0..count {
+                let location = if kind.is_ship() || (alias == "saar" && kind == Kind::SpaceDock) {
+                    Location::Space(home)
+                } else {
+                    let planet =
+                        if prefix.is_empty() && kind == Kind::Infantry && !planets.is_empty() {
+                            let p = &planets[infantry_index % planets.len()];
+                            infantry_index += 1;
+                            p
+                        } else {
+                            let matches: Vec<_> = planets
+                                .iter()
+                                .filter(|p| {
+                                    p.id.to_lowercase().starts_with(prefix)
+                                        || p.name.to_lowercase().starts_with(prefix)
+                                })
+                                .collect();
+                            if prefix.is_empty() || matches.len() != 1 {
+                                return Err(format!("Ambiguous planet: {prefix}"));
+                            }
+                            matches[0]
+                        };
+                    Location::Planet {
+                        system: home,
+                        planet: planet.id.clone(),
+                    }
+                };
+                state.units.insert(
+                    next_id,
+                    Unit {
+                        id: next_id,
+                        owner: seat,
+                        kind,
+                        location,
+                        move_value: profile.move_value,
+                        capacity: profile.capacity_value,
+                        capacity_used: profile.capacity_used.unwrap_or(1),
+                        damaged: false,
+                        combat_hits_on: profile.combat_hits_on.unwrap_or(0),
+                        combat_dice: profile.combat_die_count.unwrap_or(1),
+                        sustain: profile.sustain_damage,
+                    },
+                );
+                next_id += 1;
+            }
+        }
+    }
+    Ok(state)
+}
