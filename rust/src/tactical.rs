@@ -85,6 +85,7 @@ pub struct TacticalState {
     pub terrain: BTreeMap<Hex, Terrain>,
     pub planets: BTreeMap<Hex, BTreeSet<String>>,
     pub planet_owners: BTreeMap<(Hex, String), Seat>,
+    pub production: crate::production::Economy,
     active: Option<(Seat, Hex)>,
 }
 
@@ -105,8 +106,13 @@ impl TacticalState {
             terrain: BTreeMap::new(),
             planets: BTreeMap::new(),
             planet_owners: BTreeMap::new(),
+            production: Default::default(),
             active: None,
         }
+    }
+
+    pub(crate) fn active_at(&self, owner: Seat, target: Hex) -> bool {
+        self.active == Some((owner, target))
     }
 
     pub fn activate(

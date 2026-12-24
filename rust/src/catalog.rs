@@ -1,6 +1,7 @@
 //! Read the same local component data used by the Python game.
 use crate::{
     board::Board,
+    production::{Production, Profile as BuildProfile},
     tactical::{Kind, Location, TacticalState, Terrain, Unit},
 };
 use serde::Deserialize;
@@ -32,6 +33,7 @@ struct System {
 struct Planet {
     id: String,
     name: String,
+    resources: u16,
 }
 
 #[derive(Deserialize)]
@@ -41,6 +43,8 @@ struct Faction {
     starting_fleet: String,
     #[serde(default)]
     units: Vec<String>,
+    #[serde(default)]
+    starting_tech: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -57,6 +61,39 @@ struct Profile {
     combat_die_count: Option<u8>,
     #[serde(default)]
     sustain_damage: bool,
+    cost: Option<f64>,
+    production_value: Option<serde_json::Value>,
+}
+
+fn build_profile(p: &Profile, kind: Kind) -> BuildProfile {
+    let fallback = match kind {
+        Kind::Pds => 2,
+        Kind::SpaceDock => 4,
+        Kind::Flagship => 8,
+        Kind::WarSun => 12,
+        _ => 0,
+    };
+    let production = p.production_value.as_ref().and_then(|v| {
+        if let Some(n) = v.as_u64() {
+            return u16::try_from(n).ok().map(Production::Fixed);
+        }
+        let s = v.as_str()?;
+        if let Some(n) = s.strip_prefix('+') {
+            n.parse().ok().map(Production::PlanetPlus)
+        } else {
+            s.parse().ok().map(Production::Fixed)
+        }
+    });
+    BuildProfile {
+        cost_halves: (p.cost.unwrap_or(f64::from(fallback)) * 2.0).round() as u16,
+        move_value: p.move_value,
+        capacity: p.capacity_value,
+        capacity_used: p.capacity_used.unwrap_or(1),
+        combat_hits_on: p.combat_hits_on.unwrap_or(0),
+        combat_dice: p.combat_die_count.unwrap_or(1),
+        sustain: p.sustain_damage,
+        production,
+    }
 }
 
 fn read<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
@@ -113,6 +150,16 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
         } else {
             system.planets.clone()
         };
+        for id in &planets {
+            if !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return Err("Invalid planet ID".into());
+            }
+            let planet: Planet = read(&resources.join("planets").join(format!("{id}.json")))?;
+            state
+                .production
+                .resources
+                .insert((tile.position, id.clone()), planet.resources);
+        }
         state
             .planets
             .insert(tile.position, planets.into_iter().collect());
@@ -155,6 +202,40 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
         let faction = factions
             .get(alias)
             .ok_or_else(|| format!("Unknown faction: {alias}"))?;
+        state.production.fleet_supply.insert(seat, 3);
+        state.production.trade_goods.insert(seat, 0);
+        if faction.starting_tech.iter().any(|t| t == "ws") {
+            state.production.war_sun.insert(seat);
+        }
+        if faction.starting_tech.iter().any(|t| t == "st") {
+            state.production.sarween.insert(seat);
+        }
+        for kind in [
+            Kind::Carrier,
+            Kind::Cruiser,
+            Kind::Destroyer,
+            Kind::Dreadnought,
+            Kind::Fighter,
+            Kind::Flagship,
+            Kind::WarSun,
+            Kind::Infantry,
+            Kind::Mech,
+            Kind::Pds,
+            Kind::SpaceDock,
+        ] {
+            if let Some(profile) = faction
+                .units
+                .iter()
+                .filter_map(|id| profiles.get(id))
+                .find(|p| p.base_type == base_name(kind))
+                .or_else(|| profiles.get(base_name(kind)))
+            {
+                state
+                    .production
+                    .profiles
+                    .insert((seat, kind), build_profile(profile, kind));
+            }
+        }
         let home = if alias == "ghost" {
             systems
                 .iter()

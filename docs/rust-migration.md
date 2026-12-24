@@ -56,8 +56,15 @@ ground forces, then press M. Ground combat uses the same controls as space
 combat: R rolls, clicking a unit then S or D assigns a hit, and Enter applies
 the result when combat ends. Enter again finishes the tactical action.
 
+After space combat, P opens tactical production. Left/right click unit rows to
+increase/decrease quantities, select planets for payment and a ground destination,
+and use Up/Down for trade goods. Enter submits; Escape closes the order. Base
+production validates capacity, plastic, fleet supply, payment and transport
+capacity before placing units. The GUI smoke test also exercises a purchase
+and cancellation using the loaded map.
+
 This is still a development viewer. Faction and technology modifiers, combat
-abilities, fleet limits, bombardment, production, strategy
+abilities, bombardment, advanced production effects, strategy
 resolution and AI are not yet integrated. The movement controls do not enforce
 the turn scheduler or all game rules. Do not use the viewer as a complete game.
 The Python launcher remains the playable version. With Rust installed, run

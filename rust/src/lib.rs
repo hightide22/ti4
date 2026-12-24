@@ -3,5 +3,6 @@ pub mod board;
 pub mod catalog;
 pub mod combat;
 pub mod hex;
+pub mod production;
 pub mod tactical;
 pub mod turns;

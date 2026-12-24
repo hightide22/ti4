@@ -5,6 +5,7 @@ use ti4_core::{
     catalog::load_tactical,
     combat::{Battle, Outcome},
     hex::Hex,
+    production::Order,
     tactical::{Abilities, Activation, Kind, Location},
 };
 
@@ -123,6 +124,8 @@ async fn main() {
     let mut landing_planet: Option<String> = None;
     let mut landing_units: Vec<u64> = Vec::new();
     let mut ground_battle: Option<String> = None;
+    let mut production_open = false;
+    let mut order = Order::default();
     let mut rng = 0x71_04_2026_u64;
     let mut systems = BTreeMap::new();
     for tile in board.tiles() {
@@ -165,7 +168,7 @@ async fn main() {
         last_size = size;
         let origin = vec2(area * 0.5, size.y * 0.5);
         let mouse: Vec2 = mouse_position().into();
-        if mouse.x < area {
+        if mouse.x < area && !production_open && !landing && battle.is_none() {
             let wheel = mouse_wheel().1;
             if wheel != 0.0 {
                 let before = center + (mouse - origin) / zoom;
@@ -244,10 +247,17 @@ async fn main() {
             landing_planet = None;
             landing_units.clear();
             ground_battle = None;
+            production_open = false;
+            order = Order::default();
             space_ready = false;
         }
         let was_space_ready = space_ready;
-        if is_key_pressed(KeyCode::Enter) && battle.is_none() && !landing && !space_ready {
+        if is_key_pressed(KeyCode::Enter)
+            && battle.is_none()
+            && !landing
+            && !space_ready
+            && !production_open
+        {
             if let Some(a) = activation.as_ref() {
                 match Battle::space(&tactical, a.target(), seat) {
                     Ok(Some(b)) => {
@@ -264,15 +274,118 @@ async fn main() {
             chosen_ship = None;
             cargo.clear();
         }
-        if is_key_pressed(KeyCode::L) && space_ready && battle.is_none() && activation.is_some() {
+        if is_key_pressed(KeyCode::L)
+            && space_ready
+            && battle.is_none()
+            && activation.is_some()
+            && !production_open
+        {
             landing = !landing;
         }
-        if is_key_pressed(KeyCode::Enter) && was_space_ready && !landing && battle.is_none() {
+        if is_key_pressed(KeyCode::Enter)
+            && was_space_ready
+            && !landing
+            && battle.is_none()
+            && !production_open
+        {
             if let Some(a) = activation.take() {
                 a.finish(&mut tactical);
             }
             space_ready = false;
             notice = "Tactical movement finished".into();
+        }
+        if is_key_pressed(KeyCode::P) && space_ready && !landing && battle.is_none() {
+            if activation
+                .as_ref()
+                .is_some_and(|a| tactical.production_capacity(seat, a.target()) > 0)
+            {
+                production_open = true;
+                order = Order::default();
+            } else {
+                notice = "No production site".into();
+            }
+        }
+        if production_open && is_key_pressed(KeyCode::Escape) {
+            production_open = false;
+        }
+        let build_kinds = [
+            Kind::Carrier,
+            Kind::Cruiser,
+            Kind::Destroyer,
+            Kind::Dreadnought,
+            Kind::Fighter,
+            Kind::Flagship,
+            Kind::WarSun,
+            Kind::Infantry,
+            Kind::Mech,
+        ];
+        let pay_planets: Vec<_> = tactical
+            .planet_owners
+            .iter()
+            .filter(|((_, _), owner)| **owner == seat)
+            .map(|((_, p), _)| p.clone())
+            .filter(|p| !tactical.production.exhausted.contains(&(seat, p.clone())))
+            .collect();
+        let build_planets: Vec<_> = tactical
+            .planet_owners
+            .iter()
+            .filter(|((h, _), owner)| {
+                **owner == seat && activation.as_ref().is_some_and(|a| a.target() == *h)
+            })
+            .map(|((_, p), _)| p.clone())
+            .collect();
+        if production_open {
+            let row = ((mouse.y - 150.0) / 28.0).floor() as i32;
+            if row >= 0
+                && (is_mouse_button_pressed(MouseButton::Left)
+                    || is_mouse_button_pressed(MouseButton::Right))
+            {
+                let index = row as usize;
+                if mouse.x < size.x / 3.0 {
+                    if let Some(kind) = build_kinds.get(index) {
+                        let n = order.units.entry(*kind).or_default();
+                        if is_mouse_button_pressed(MouseButton::Left) {
+                            *n = n.saturating_add(1);
+                        } else {
+                            *n = n.saturating_sub(1);
+                        }
+                    }
+                } else if mouse.x < size.x * 2.0 / 3.0 {
+                    if let Some(p) = pay_planets.get(index) {
+                        if !order.pay_planets.remove(p) {
+                            order.pay_planets.insert(p.clone());
+                        }
+                    }
+                } else if let Some(p) = build_planets.get(index) {
+                    order.planet = Some(p.clone());
+                }
+            }
+            if is_key_pressed(KeyCode::Up) {
+                order.trade_goods = order.trade_goods.saturating_add(1).min(
+                    tactical
+                        .production
+                        .trade_goods
+                        .get(&seat)
+                        .copied()
+                        .unwrap_or(0),
+                );
+            }
+            if is_key_pressed(KeyCode::Down) {
+                order.trade_goods = order.trade_goods.saturating_sub(1);
+            }
+            if is_key_pressed(KeyCode::Enter) {
+                if let Some(a) = activation.as_ref() {
+                    match tactical.produce(seat, a.target(), &order) {
+                        Ok(_) => {
+                            production_open = false;
+                            activation.take().unwrap().finish(&mut tactical);
+                            space_ready = false;
+                            notice = "Units produced".into();
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
         }
         let landing_planets: Vec<_> = activation
             .as_ref()
@@ -639,6 +752,7 @@ async fn main() {
         for (i, hint) in [
             "1-6: seat | A: activate",
             "M: move | C: cancel",
+            "L: land | P: production",
             "Enter: finish movement",
             "Wheel: zoom | F: fit",
             "Right drag: pan",
@@ -760,8 +874,138 @@ async fn main() {
                 SKYBLUE,
             );
         }
+        if production_open {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("TACTICAL PRODUCTION", 32.0, 42.0, 28.0, SKYBLUE);
+            let target = activation.as_ref().map(|a| a.target());
+            let capacity = target
+                .map(|h| tactical.production_capacity(seat, h))
+                .unwrap_or(0);
+            let count: u32 = order.units.values().map(|&n| u32::from(n)).sum();
+            let halves: u32 = order
+                .units
+                .iter()
+                .map(|(&k, &n)| {
+                    tactical
+                        .production
+                        .profiles
+                        .get(&(seat, k))
+                        .map(|p| u32::from(p.cost_halves) * u32::from(n))
+                        .unwrap_or(0)
+                })
+                .sum();
+            let cost = ((halves + 1) / 2)
+                .saturating_sub(u32::from(tactical.production.sarween.contains(&seat)));
+            draw_text(
+                &format!(
+                    "Units {count}/{capacity} | Cost {cost} | Goods {}",
+                    order.trade_goods
+                ),
+                32.0,
+                80.0,
+                20.0,
+                GOLD,
+            );
+            for (column, title) in [
+                "Units (+ left / - right)",
+                "Exhaust planets",
+                "Ground destination",
+            ]
+            .iter()
+            .enumerate()
+            {
+                draw_text(
+                    title,
+                    size.x / 3.0 * column as f32 + 32.0,
+                    132.0,
+                    19.0,
+                    SKYBLUE,
+                );
+            }
+            for (i, kind) in build_kinds.iter().enumerate() {
+                let n = order.units.get(kind).copied().unwrap_or(0);
+                draw_text(
+                    &format!("{kind:?}  x{n}"),
+                    32.0,
+                    171.0 + i as f32 * 28.0,
+                    18.0,
+                    WHITE,
+                );
+            }
+            for (i, planet) in pay_planets.iter().enumerate() {
+                draw_text(
+                    &format!(
+                        "{} {planet}",
+                        if order.pay_planets.contains(planet) {
+                            "[x]"
+                        } else {
+                            "[ ]"
+                        }
+                    ),
+                    size.x / 3.0 + 32.0,
+                    171.0 + i as f32 * 28.0,
+                    18.0,
+                    WHITE,
+                );
+            }
+            for (i, planet) in build_planets.iter().enumerate() {
+                draw_text(
+                    &format!(
+                        "{} {planet}",
+                        if order.planet.as_ref() == Some(planet) {
+                            ">"
+                        } else {
+                            " "
+                        }
+                    ),
+                    size.x * 2.0 / 3.0 + 32.0,
+                    171.0 + i as f32 * 28.0,
+                    18.0,
+                    GOLD,
+                );
+            }
+            draw_text(&notice, 32.0, size.y - 58.0, 18.0, GOLD);
+            draw_text(
+                "Up/Down: trade goods | Enter: produce | Escape: close",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
         if smoke {
             frames += 1;
+            if frames == 3 && !tactical.planet_owners.is_empty() {
+                let (&(home, ref planet), &owner) = tactical
+                    .planet_owners
+                    .iter()
+                    .find(|(key, owner)| {
+                        tactical.production_capacity(**owner, key.0) >= 2
+                            && tactical
+                                .production
+                                .resources
+                                .get(*key)
+                                .copied()
+                                .unwrap_or(0)
+                                >= 1
+                    })
+                    .expect("Smoke test needs a home production site");
+                let planet = planet.clone();
+                let activation = tactical
+                    .activate(&board, owner, home)
+                    .expect("Smoke activation failed");
+                let smoke_order = Order {
+                    units: BTreeMap::from([(Kind::Infantry, 2)]),
+                    planet: Some(planet.clone()),
+                    pay_planets: std::collections::BTreeSet::from([planet.clone()]),
+                    trade_goods: 0,
+                };
+                tactical
+                    .produce(owner, home, &smoke_order)
+                    .expect("Smoke production failed");
+                activation.cancel(&mut tactical);
+                selected = Some(home);
+            }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
