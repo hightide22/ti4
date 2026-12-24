@@ -1,0 +1,272 @@
+//! Technology research and unit upgrades. Strategic actions handle resource
+//! payment separately; this module validates prerequisites and applies research.
+use crate::{
+    hex::Hex,
+    production::Profile,
+    tactical::{Abilities, Kind, Seat, TacticalState},
+};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+type Planet = (Hex, String);
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Technology {
+    pub alias: String,
+    pub types: Vec<String>,
+    pub requirements: Option<String>,
+    pub faction: Option<String>,
+    #[serde(rename = "baseUpgrade")]
+    pub base_upgrade: Option<String>,
+    pub source: String,
+}
+
+impl Technology {
+    pub fn is_upgrade(&self) -> bool {
+        self.types.iter().any(|t| t == "UNITUPGRADE")
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Upgrade {
+    pub technology: String,
+    pub faction: Option<String>,
+    pub kind: Kind,
+    pub profile: Profile,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Catalog {
+    pub cards: BTreeMap<String, Technology>,
+    pub upgrades: Vec<Upgrade>,
+}
+
+impl Catalog {
+    pub fn new(cards: Vec<Technology>, upgrades: Vec<Upgrade>) -> Self {
+        let cards = cards
+            .into_iter()
+            .filter(|t| {
+                matches!(t.source.as_str(), "base" | "pok" | "codex1" | "codex4")
+                    && !matches!(t.alias.as_str(), "md_base" | "md_c1" | "x89")
+            })
+            .map(|t| (t.alias.clone(), t))
+            .collect();
+        Self { cards, upgrades }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Research {
+    pub catalog: Arc<Catalog>,
+    pub factions: BTreeMap<Seat, String>,
+    pub owned: BTreeMap<Seat, BTreeSet<String>>,
+    pub exhausted: BTreeSet<(Seat, String)>,
+    pub specialties: BTreeMap<Planet, Vec<String>>,
+}
+
+fn color(name: &str) -> Option<char> {
+    match name {
+        "PROPULSION" => Some('B'),
+        "BIOTIC" => Some('G'),
+        "WARFARE" => Some('R'),
+        "CYBERNETIC" => Some('Y'),
+        _ => None,
+    }
+}
+
+fn faction_matches(player: &str, faction: Option<&str>) -> bool {
+    faction.is_none()
+        || faction == Some(player)
+        || (faction == Some("keleres") && matches!(player, "keleresm" | "keleresx" | "keleresa"))
+}
+
+// A planet can have multiple specialties. Match the selected planets together
+// so the order of selection cannot prevent a valid combination.
+fn cover_specialties(options: &[Vec<char>], needed: &[char]) -> Option<Vec<char>> {
+    let Some((first, rest)) = options.split_first() else {
+        return Some(needed.to_vec());
+    };
+    for color in first {
+        if let Some(index) = needed.iter().position(|n| n == color) {
+            let mut remaining = needed.to_vec();
+            remaining.remove(index);
+            if let Some(result) = cover_specialties(rest, &remaining) {
+                return Some(result);
+            }
+        }
+    }
+    None
+}
+
+impl Research {
+    pub fn has(&self, seat: Seat, alias: &str) -> bool {
+        self.owned.get(&seat).is_some_and(|s| s.contains(alias))
+    }
+
+    pub fn available(&self, seat: Seat, alias: &str) -> bool {
+        let Some(faction) = self.factions.get(&seat) else {
+            return false;
+        };
+        let Some(card) = self.catalog.cards.get(alias) else {
+            return false;
+        };
+        if faction == "nekro"
+            || self.has(seat, alias)
+            || !faction_matches(faction, card.faction.as_deref())
+        {
+            return false;
+        }
+        !self.catalog.cards.values().any(|t| {
+            t.faction.as_deref() == Some(faction.as_str())
+                && t.base_upgrade.as_deref() == Some(alias)
+        })
+    }
+
+    pub fn movement(&self, seat: Seat) -> Abilities {
+        Abilities {
+            antimass: self.has(seat, "amd"),
+            light_wave: self.has(seat, "lwd"),
+            gravity_drive: self.has(seat, "gd"),
+            ..Abilities::default()
+        }
+    }
+}
+
+impl TacticalState {
+    /// Research a card using selected specialty planets and optionally AI
+    /// Development Algorithm. All choices are validated before state changes.
+    pub fn research(
+        &mut self,
+        seat: Seat,
+        alias: &str,
+        planets: &[String],
+        use_aida: bool,
+    ) -> Result<(), &'static str> {
+        if !self.technology.available(seat, alias) {
+            return Err("Technology unavailable");
+        }
+        let tech = &self.technology.catalog.cards[alias];
+        let mut needed: Vec<char> = tech.requirements.as_deref().unwrap_or("").chars().collect();
+        if needed.iter().any(|c| !matches!(c, 'B' | 'G' | 'R' | 'Y')) {
+            return Err("Unsupported prerequisite");
+        }
+        if let Some(owned) = self.technology.owned.get(&seat) {
+            for card in owned
+                .iter()
+                .filter_map(|id| self.technology.catalog.cards.get(id))
+            {
+                if !card.is_upgrade() {
+                    for c in card.types.iter().filter_map(|t| color(t)) {
+                        if let Some(i) = needed.iter().position(|&n| n == c) {
+                            needed.remove(i);
+                        }
+                    }
+                }
+            }
+        }
+        let mut seen = BTreeSet::new();
+        let mut exhaust = Vec::new();
+        let mut options = Vec::new();
+        for planet in planets {
+            if !seen.insert(planet.clone()) {
+                return Err("Duplicate specialty planet");
+            }
+            let key = self
+                .planet_owners
+                .iter()
+                .find_map(|(key, &owner)| (owner == seat && &key.1 == planet).then_some(key))
+                .ok_or("Planet is not controlled")?;
+            let specialties = self
+                .technology
+                .specialties
+                .get(key)
+                .ok_or("No technology specialty")?;
+            let psycho = self.technology.has(seat, "pa");
+            if !psycho && self.production.exhausted.contains(&(seat, planet.clone())) {
+                return Err("Specialty planet exhausted");
+            }
+            options.push(specialties.iter().filter_map(|s| color(s)).collect());
+            if !psycho {
+                exhaust.push(planet.clone());
+            }
+        }
+        needed = cover_specialties(&options, &needed)
+            .ok_or("Specialty does not satisfy a prerequisite")?;
+        if self.technology.factions.get(&seat).map(String::as_str) == Some("jolnar")
+            && !tech.is_upgrade()
+            && !needed.is_empty()
+        {
+            needed.pop();
+        }
+        if use_aida {
+            if !tech.is_upgrade()
+                || !self.technology.has(seat, "aida")
+                || self.technology.exhausted.contains(&(seat, "aida".into()))
+                || needed.is_empty()
+            {
+                return Err("AI Development Algorithm unavailable");
+            }
+            needed.pop();
+        }
+        if !needed.is_empty() {
+            return Err("Prerequisites not met");
+        }
+
+        let upgrade = tech.is_upgrade();
+        let faction = self.technology.factions[&seat].as_str();
+        let profile = if upgrade {
+            self.technology
+                .catalog
+                .upgrades
+                .iter()
+                .filter(|u| u.technology == alias && faction_matches(faction, u.faction.as_deref()))
+                .max_by_key(|u| u.faction.is_some())
+                .cloned()
+        } else {
+            None
+        };
+        if upgrade && profile.is_none() {
+            return Err("Unit upgrade profile is missing");
+        }
+        self.technology
+            .owned
+            .entry(seat)
+            .or_default()
+            .insert(alias.into());
+        for planet in exhaust {
+            self.production.exhausted.insert((seat, planet));
+        }
+        if use_aida {
+            self.technology.exhausted.insert((seat, "aida".into()));
+        }
+        match alias {
+            "ws" => {
+                self.production.war_sun.insert(seat);
+            }
+            "st" => {
+                self.production.sarween.insert(seat);
+            }
+            _ => {}
+        }
+        if let Some(upgrade) = profile {
+            let p = upgrade.profile;
+            for unit in self
+                .units
+                .values_mut()
+                .filter(|u| u.owner == seat && u.kind == upgrade.kind)
+            {
+                unit.move_value = p.move_value;
+                unit.capacity = p.capacity;
+                unit.capacity_used = p.capacity_used;
+                unit.combat_hits_on = p.combat_hits_on;
+                unit.combat_dice = p.combat_dice;
+                unit.sustain = p.sustain;
+            }
+            self.production.profiles.insert((seat, upgrade.kind), p);
+        }
+        Ok(())
+    }
+}

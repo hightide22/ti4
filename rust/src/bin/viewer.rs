@@ -6,7 +6,7 @@ use ti4_core::{
     combat::{Battle, Outcome},
     hex::Hex,
     production::Order,
-    tactical::{Abilities, Activation, Kind, Location},
+    tactical::{Activation, Kind, Location},
 };
 
 #[derive(serde::Deserialize)]
@@ -440,6 +440,7 @@ async fn main() {
                 }
             }
         }
+        let abilities = tactical.technology.movement(seat);
         let ships: Vec<_> = if activation.is_some() && !space_ready {
             tactical
                 .units
@@ -451,7 +452,7 @@ async fn main() {
                     activation.as_ref().is_some_and(|a| {
                         Some(a.target()).is_some_and(|target| {
                             tactical
-                                .route(&board, u.id, target, &Abilities::default(), false)
+                                .route(&board, u.id, target, &abilities, false)
                                 .is_some()
                         })
                     })
@@ -465,7 +466,7 @@ async fn main() {
             .and_then(|id| tactical.units.get(&id))
             .and_then(|ship| {
                 let target = activation.as_ref()?.target();
-                let path = tactical.route(&board, ship.id, target, &Abilities::default(), false)?;
+                let path = tactical.route(&board, ship.id, target, &abilities, false)?;
                 Some(
                     tactical
                         .units
@@ -504,15 +505,14 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::M) && battle.is_none() {
             if let (Some(id), Some(a)) = (chosen_ship, activation.as_mut()) {
-                notice =
-                    match tactical.move_ship(&board, a, id, &cargo, &Abilities::default(), false) {
-                        Ok(_) => {
-                            chosen_ship = None;
-                            cargo.clear();
-                            "Ship moved".into()
-                        }
-                        Err(e) => e.into(),
-                    };
+                notice = match tactical.move_ship(&board, a, id, &cargo, &abilities, false) {
+                    Ok(_) => {
+                        chosen_ship = None;
+                        cargo.clear();
+                        "Ship moved".into()
+                    }
+                    Err(e) => e.into(),
+                };
             }
         }
         if let Some(b) = battle.as_mut() {

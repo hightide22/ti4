@@ -5,4 +5,5 @@ pub mod combat;
 pub mod hex;
 pub mod production;
 pub mod tactical;
+pub mod technology;
 pub mod turns;

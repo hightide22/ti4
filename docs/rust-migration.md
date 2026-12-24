@@ -63,10 +63,27 @@ production validates capacity, plastic, fleet supply, payment and transport
 capacity before placing units. The GUI smoke test also exercises a purchase
 and cancellation using the loaded map.
 
-This is still a development viewer. Faction and technology modifiers, combat
-abilities, bombardment, advanced production effects, strategy
+This is still a development viewer. Most faction and technology modifiers,
+combat abilities, bombardment, advanced production effects, strategy
 resolution and AI are not yet integrated. The movement controls do not enforce
 the turn scheduler or all game rules. Do not use the viewer as a complete game.
+
+The research module loads base, Prophecy of Kings and supported Codex cards.
+It validates color prerequisites, controlled specialty planets and AI
+Development Algorithm, and updates unit profiles on upgrades. The viewer uses
+owned Antimass Deflectors and Light/Wave Deflector for routing. Research is
+currently a core API; the strategy-card UI and most individual technology
+effects still need integration.
+
+## Adding Thunder's Edge
+
+Keep expansion component definitions separate from the rules that use them.
+The existing catalog and research API can be extended with additional sources,
+and unit upgrades can reuse the profile application path. New faction abilities,
+breakthroughs, the expedition, the Fracture and Galactic Events require
+explicit state and rule handlers. Twilight's Fall also requires its own
+setup and turn rules. Add these incrementally with expansion-enabled and
+base-game regression tests. The expansion is not implemented yet.
 The Python launcher remains the playable version. With Rust installed, run
 from the repository root:
 

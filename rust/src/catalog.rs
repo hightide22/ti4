@@ -3,6 +3,7 @@ use crate::{
     board::Board,
     production::{Production, Profile as BuildProfile},
     tactical::{Kind, Location, TacticalState, Terrain, Unit},
+    technology::{Catalog as TechCatalog, Technology, Upgrade},
 };
 use serde::Deserialize;
 use std::{
@@ -34,6 +35,7 @@ struct Planet {
     id: String,
     name: String,
     resources: u16,
+    tech_specialties: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +54,8 @@ struct Faction {
 struct Profile {
     id: String,
     base_type: String,
+    required_tech_id: Option<String>,
+    faction: Option<String>,
     #[serde(default)]
     move_value: u8,
     #[serde(default)]
@@ -134,6 +138,24 @@ fn base_name(kind: Kind) -> &'static str {
     }
 }
 
+fn kind_from_name(name: &str) -> Option<Kind> {
+    [
+        Kind::Carrier,
+        Kind::Cruiser,
+        Kind::Destroyer,
+        Kind::Dreadnought,
+        Kind::Fighter,
+        Kind::Flagship,
+        Kind::WarSun,
+        Kind::Infantry,
+        Kind::Mech,
+        Kind::Pds,
+        Kind::SpaceDock,
+    ]
+    .into_iter()
+    .find(|&k| base_name(k) == name)
+}
+
 /// Seats are ordered by map coordinates. Unit IDs are deterministic for replay.
 pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, String> {
     let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
@@ -159,6 +181,12 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
                 .production
                 .resources
                 .insert((tile.position, id.clone()), planet.resources);
+            if let Some(specialties) = planet.tech_specialties {
+                state
+                    .technology
+                    .specialties
+                    .insert((tile.position, id.clone()), specialties);
+            }
         }
         state
             .planets
@@ -196,12 +224,30 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
             profiles.insert(profile.id.clone(), profile);
         }
     }
+    let technologies: Vec<Technology> = read(&resources.join("data/technologies/pok.json"))?;
+    let upgrades = profiles
+        .values()
+        .filter_map(|p| {
+            Some(Upgrade {
+                technology: p.required_tech_id.clone()?,
+                faction: p.faction.clone(),
+                kind: kind_from_name(&p.base_type)?,
+                profile: build_profile(p, kind_from_name(&p.base_type)?),
+            })
+        })
+        .collect();
+    state.technology.catalog = std::sync::Arc::new(TechCatalog::new(technologies, upgrades));
     let mut next_id = 1;
     for (seat, tile) in homes.into_iter().enumerate() {
         let alias = tile.faction.as_ref().unwrap();
         let faction = factions
             .get(alias)
             .ok_or_else(|| format!("Unknown faction: {alias}"))?;
+        state.technology.factions.insert(seat, alias.clone());
+        state
+            .technology
+            .owned
+            .insert(seat, faction.starting_tech.iter().cloned().collect());
         state.production.fleet_supply.insert(seat, 3);
         state.production.trade_goods.insert(seat, 0);
         if faction.starting_tech.iter().any(|t| t == "ws") {

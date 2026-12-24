@@ -86,6 +86,7 @@ pub struct TacticalState {
     pub planets: BTreeMap<Hex, BTreeSet<String>>,
     pub planet_owners: BTreeMap<(Hex, String), Seat>,
     pub production: crate::production::Economy,
+    pub technology: crate::technology::Research,
     active: Option<(Seat, Hex)>,
 }
 
@@ -107,6 +108,7 @@ impl TacticalState {
             planets: BTreeMap::new(),
             planet_owners: BTreeMap::new(),
             production: Default::default(),
+            technology: Default::default(),
             active: None,
         }
     }
