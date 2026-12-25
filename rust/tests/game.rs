@@ -5356,3 +5356,78 @@ fn search_warrant_draws_two_and_reveals_only_the_elected_players_objectives() {
     assert!(!game.agenda.owned_by("warrant", voter));
     assert_eq!(game.pending_secret_discard(), None);
 }
+
+#[test]
+fn research_grant_ignores_prerequisites_and_removes_available_fleet_tokens() {
+    use std::collections::BTreeSet;
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let get = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![get("economic_equality"), get("grant_reallocation")];
+    enter_agenda(&board, &mut state, &mut game);
+    let voter = game.agenda.current(game.speaker).unwrap();
+    let target = (voter + 1) % game.players.len();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == voter && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(
+        &mut state,
+        &board,
+        voter,
+        Some(&format!("player:{target}")),
+        &[planet].into(),
+    )
+    .unwrap();
+    while game.agenda.session.as_ref().is_some_and(|s| s.number == 1) {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    let Some(DirectiveChoice::ResearchGrant { options, .. }) = game.pending_directive() else {
+        panic!("Missing grant")
+    };
+    let alias = options
+        .iter()
+        .find(|a| {
+            state.technology.catalog.cards[*a]
+                .requirements
+                .as_deref()
+                .unwrap_or("")
+                .len()
+                >= 2
+        })
+        .unwrap()
+        .clone();
+    state.production.fleet_supply.insert(target, 1);
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            target,
+            DirectiveDecision::Grant("invalid".into())
+        )
+        .is_err());
+    game.resolve_directive(
+        &mut state,
+        &board,
+        target,
+        DirectiveDecision::Grant(alias.clone()),
+    )
+    .unwrap();
+    assert!(state.technology.has(target, &alias));
+    assert_eq!(state.production.fleet_supply[&target], 0);
+}

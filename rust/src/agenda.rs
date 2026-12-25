@@ -68,6 +68,7 @@ const SUPPORTED: &[&str] = &[
     "checks",
     "revolution",
     "warrant",
+    "grant_reallocation",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -159,6 +160,10 @@ pub enum DirectiveChoice {
         seat: Seat,
         kind: Kind,
     },
+    ResearchGrant {
+        seat: Seat,
+        options: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -179,6 +184,7 @@ impl DirectiveChoice {
             | Self::ExhaustPlanet { seat, .. }
             | Self::DestroyNonFighter { seat }
             | Self::Reclamation { seat, .. }
+            | Self::ResearchGrant { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -189,6 +195,7 @@ pub enum DirectiveDecision {
     Planet(Hex, String),
     Unit(u64),
     Technology(TechnologyGain),
+    Grant(String),
     Decline,
     Place(bool),
 }
@@ -763,6 +770,26 @@ impl Game {
                 game.agenda.directives.pop_front();
             }
             (DirectiveChoice::GainTechnology { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::ResearchGrant { options, .. }, DirectiveDecision::Grant(alias)) => {
+                if !options.contains(&alias) {
+                    return Err("Choose an available technology");
+                }
+                let cost = next
+                    .technology
+                    .catalog
+                    .cards
+                    .get(&alias)
+                    .ok_or("Technology unavailable")?
+                    .requirements
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .count() as u16;
+                next.gain_technology(seat, &alias)?;
+                let fleet = next.production.fleet_supply.entry(seat).or_default();
+                *fleet = fleet.saturating_sub(cost);
                 game.agenda.directives.pop_front();
             }
             (DirectiveChoice::Reclamation { kind, .. }, DirectiveDecision::Place(place)) => {
@@ -1533,6 +1560,22 @@ impl Game {
                 let seat = elected.ok_or("Missing elected player")?;
                 self.draw_secret(seat);
                 self.draw_secret(seat);
+            }
+            "grant_reallocation" => {
+                let seat = elected.ok_or("Missing elected player")?;
+                let options: Vec<_> = state
+                    .technology
+                    .catalog
+                    .cards
+                    .keys()
+                    .filter(|alias| state.technology.can_gain(seat, alias))
+                    .cloned()
+                    .collect();
+                if !options.is_empty() {
+                    self.agenda
+                        .directives
+                        .push_back(DirectiveChoice::ResearchGrant { seat, options });
+                }
             }
             "minister_antiquities" => self.draw_relic(elected.ok_or("Missing elected player")?),
             "plowshares" => {

@@ -111,6 +111,7 @@ enum Op {
     DirectivePlanet(Hex, String),
     DirectiveUnit(u64),
     DirectiveGain(Option<ti4_core::agenda::TechnologyGain>),
+    DirectiveGrant(String),
     DirectivePlace(bool),
     Predict(Option<String>),
     Quash(bool),
@@ -720,6 +721,23 @@ impl PlayUi {
                             }
                             rows.push(row("Decline technology", Op::DirectiveGain(None)));
                             format!("Seat {} | Nekro technology", seat + 1)
+                        }
+                        DirectiveChoice::ResearchGrant { options, .. } => {
+                            for alias in options {
+                                let cost = state
+                                    .technology
+                                    .catalog
+                                    .cards
+                                    .get(alias)
+                                    .and_then(|c| c.requirements.as_deref())
+                                    .unwrap_or("")
+                                    .len();
+                                rows.push(row(
+                                    format!("Gain {alias} | remove {cost} fleet tokens"),
+                                    Op::DirectiveGrant(alias.clone()),
+                                ));
+                            }
+                            format!("Seat {} | Research Grant Reallocation", seat + 1)
                         }
                         DirectiveChoice::Reclamation { kind, .. } => {
                             rows.push(row(
@@ -2527,6 +2545,19 @@ impl PlayUi {
             Op::Antivirus(play) => {
                 if let Some((holder, _)) = game.pending_antivirus() {
                     match game.resolve_antivirus(holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveGrant(alias) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Grant(alias),
+                    ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }

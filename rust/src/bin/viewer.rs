@@ -141,6 +141,7 @@ async fn main() {
     let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
+    let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -240,6 +241,7 @@ async fn main() {
         || foresight_smoke
         || devotion_smoke
         || warrant_smoke
+        || grant_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -4615,6 +4617,37 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if grant_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Research Grant smoke test requires a game");
+                let options = tactical
+                    .technology
+                    .catalog
+                    .cards
+                    .keys()
+                    .filter(|a| tactical.technology.can_gain(0, a))
+                    .take(8)
+                    .cloned()
+                    .collect();
+                g.agenda
+                    .directives
+                    .push_back(ti4_core::agenda::DirectiveChoice::ResearchGrant {
+                        seat: 0,
+                        options,
+                    });
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-grant-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

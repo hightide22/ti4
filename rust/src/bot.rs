@@ -250,6 +250,22 @@ impl Bot {
                         .clone(),
                 ),
                 DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
+                DirectiveChoice::ResearchGrant { options, .. } => {
+                    let alias = options
+                        .iter()
+                        .min_by_key(|alias| {
+                            state
+                                .technology
+                                .catalog
+                                .cards
+                                .get(*alias)
+                                .and_then(|c| c.requirements.as_deref())
+                                .unwrap_or("")
+                                .len()
+                        })
+                        .ok_or("No technology for grant")?;
+                    DirectiveDecision::Grant(alias.clone())
+                }
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);
