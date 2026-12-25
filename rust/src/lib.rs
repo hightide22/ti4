@@ -12,6 +12,7 @@ pub mod leaders;
 pub mod objectives;
 pub mod production;
 pub mod promissory;
+pub mod relocation;
 pub mod resolution;
 pub mod save;
 pub mod secrets;

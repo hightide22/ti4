@@ -109,6 +109,10 @@ pub enum ResolutionChoice {
         seat: Seat,
         system: Hex,
     },
+    RemoveExcessCargo {
+        seat: Seat,
+        system: Hex,
+    },
     NaazAgent {
         seat: Seat,
         target: Seat,
@@ -184,6 +188,7 @@ impl ResolutionChoice {
             | Self::ArborecAgent { seat, .. }
             | Self::ArborecCommander { seat, .. }
             | Self::ArborecHero { seat, .. }
+            | Self::RemoveExcessCargo { seat, .. }
             | Self::NaazAgent { seat, .. }
             | Self::SardakkAgent { seat, .. }
             | Self::SardakkInfantry { seat, .. }
@@ -527,6 +532,17 @@ impl Game {
             }
             (ResolutionChoice::ArborecHero { .. }, ResolutionDecision::Decline) => {
                 game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RemoveExcessCargo { system, .. }, ResolutionDecision::Unit(id)) => {
+                let (h, candidates) = next
+                    .capacity_violation(seat)
+                    .ok_or("No capacity violation")?;
+                if h != system || !candidates.contains(&id) {
+                    return Err("Choose a unit using capacity in this system");
+                }
+                next.units.remove(&id);
+                game.resolutions.pop_front();
+                game.queue_capacity_check(&next, seat);
             }
             (ResolutionChoice::NekroAgent { .. }, ResolutionDecision::DiscardAction(index)) => {
                 let alias = game.players[seat]

@@ -131,6 +131,7 @@ async fn main() {
     let yssaril_hero_smoke = args.iter().any(|a| a == "--yssaril-hero-smoke-test");
     let sabotage_smoke = args.iter().any(|a| a == "--sabotage-smoke-test");
     let arborec_production_smoke = args.iter().any(|a| a == "--arborec-production-smoke-test");
+    let relocation_hero_smoke = args.iter().any(|a| a == "--relocation-hero-smoke-test");
     let law_order_smoke = args.iter().any(|a| a == "--law-order-smoke-test");
     let keleres_commander_smoke = args.iter().any(|a| a == "--keleres-commander-smoke-test");
     let naalu_hero_smoke = args.iter().any(|a| a == "--naalu-hero-smoke-test");
@@ -303,6 +304,7 @@ async fn main() {
         || law_order_smoke
         || sabotage_smoke
         || arborec_production_smoke
+        || relocation_hero_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -5416,6 +5418,38 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if relocation_hero_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Relocation smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                g.players[seat].faction = "l1z1x".into();
+                g.players[seat]
+                    .scored_public
+                    .extend(["a".into(), "b".into(), "c".into()]);
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+                play.show_component("l1z1x_hero".into());
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-relocation-hero-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

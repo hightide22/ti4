@@ -62,6 +62,8 @@ enum Mode {
 
 #[derive(Default)]
 struct Form {
+    relocations: Vec<ti4_core::relocation::ShipMove>,
+    relocation_ship: Option<u64>,
     winnu_card: Option<u8>,
     system: Option<Hex>,
     ready: Vec<String>,
@@ -91,6 +93,12 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    RelocationTarget(Hex),
+    RelocationShip(u64),
+    RelocationPassenger(u64),
+    AddRelocation,
+    RemoveRelocation(usize),
+    ResetRelocationTarget,
     GroundBuild(Kind, i8),
     DirectiveProduce,
     DirectiveUnitKind(Kind),
@@ -747,6 +755,22 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::RemoveExcessCargo { system, .. } => {
+                            if let Some((_, ids)) = state.capacity_violation(seat) {
+                                for id in ids {
+                                    rows.push(row(
+                                        format!("Remove {:?} #{id}", state.units[&id].kind),
+                                        Op::DirectiveUnit(id),
+                                    ));
+                                }
+                            }
+                            format!(
+                                "Seat {} | Remove excess units | {},{}",
+                                seat + 1,
+                                system.q,
+                                system.r
+                            )
+                        }
                         ResolutionChoice::ArborecHero { system, .. } => {
                             rows.push(row(
                                 format!(
@@ -1555,6 +1579,12 @@ impl PlayUi {
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
                 }
+                if game.can_use_relocation_hero(state, seat, "l1z1x") {
+                    rows.push(row("The Helmsman", Op::Component("l1z1x_hero".into())));
+                }
+                if game.can_use_relocation_hero(state, seat, "argent") {
+                    rows.push(row("Helix Protocol", Op::Component("argent_hero".into())));
+                }
                 if game.can_use_arborec_hero(state, seat) {
                     rows.push(row(
                         "Ultrasonic Emitter",
@@ -1654,6 +1684,67 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "l1z1x_hero" | "argent_hero" => {
+                        let helmsman = id == "l1z1x_hero";
+                        for (i, m) in self.form.relocations.iter().enumerate() {
+                            rows.push(row(
+                                format!(
+                                    "Remove ship #{} to {},{}",
+                                    m.ship, m.destination.q, m.destination.r
+                                ),
+                                Op::RemoveRelocation(i),
+                            ));
+                        }
+                        if let Some(target) = self.form.system {
+                            rows.push(row(
+                                if helmsman {
+                                    "Change destination and clear fleet"
+                                } else {
+                                    "Choose another destination"
+                                },
+                                Op::ResetRelocationTarget,
+                            ));
+                            if let Some(ship) = self.form.relocation_ship {
+                                let origin = match state.units[&ship].location {
+                                    ti4_core::tactical::Location::Space(h) => h,
+                                    _ => unreachable!(),
+                                };
+                                for u in state.units.values().filter(|u| u.owner == seat && matches!(u.kind, Kind::Fighter | Kind::Infantry | Kind::Mech)
+                                    && matches!(&u.location, ti4_core::tactical::Location::Space(h) | ti4_core::tactical::Location::Planet { system: h, .. } if *h == origin)
+                                    && u.id != ship && !self.form.relocations.iter().any(|m| m.ship == u.id || m.passengers.contains(&u.id))) {
+                                    rows.push(row(format!("{} Carry {:?} #{}", mark(self.form.units.contains(&u.id)), u.kind, u.id), Op::RelocationPassenger(u.id)));
+                                }
+                                rows.push(row(
+                                    format!("Add ship #{ship} to {},{}", target.q, target.r),
+                                    Op::AddRelocation,
+                                ));
+                            } else {
+                                for u in state.units.values().filter(|u| u.owner == seat && u.kind.is_ship()
+                                    && (!helmsman || matches!(u.kind, Kind::Flagship | Kind::Dreadnought))
+                                    && matches!(u.location, ti4_core::tactical::Location::Space(h) if h != target)
+                                    && !self.form.relocations.iter().any(|m| m.ship == u.id || m.passengers.contains(&u.id))) {
+                                    rows.push(row(format!("Move {:?} #{}", u.kind, u.id), Op::RelocationShip(u.id)));
+                                }
+                            }
+                        } else {
+                            for tile in board.tiles().filter(|t| {
+                                game.can_relocate_to(state, board, seat, t.position, !helmsman)
+                            }) {
+                                rows.push(row(
+                                    format!(
+                                        "Destination {} ({},{})",
+                                        tile.id, tile.position.q, tile.position.r
+                                    ),
+                                    Op::RelocationTarget(tile.position),
+                                ));
+                            }
+                        }
+                        if (!helmsman || self.form.system.is_some())
+                            && self.form.relocation_ship.is_none()
+                        {
+                            rows.push(row("Resolve movement and purge hero", Op::Submit));
+                        }
+                    }
                     "keleres_harka" => {
                         rows.push(row("Draw three component action cards", Op::Submit))
                     }
@@ -2374,6 +2465,9 @@ impl PlayUi {
                         "forge" => "Star Forge",
                         "fabrication" => "Fabrication",
                         "sol_hero" => "Federation Hero",
+                        "arborec_hero" => "Ultrasonic Emitter",
+                        "l1z1x_hero" => "The Helmsman",
+                        "argent_hero" => "Helix Protocol",
                         "nomad_hero" => "Sole Survivor",
                         "letnev_hero" => "Void Revenant",
                         "empyrean_hero" => "One with the Void",
@@ -3030,6 +3124,13 @@ impl PlayUi {
                     }),
                     "sol_hero" => Some(Component::SolHero),
                     "arborec_hero" => Some(Component::ArborecHero),
+                    "l1z1x_hero" => self.form.system.map(|destination| Component::L1z1xHero {
+                        destination,
+                        moves: self.form.relocations.clone(),
+                    }),
+                    "argent_hero" => Some(Component::ArgentHero {
+                        moves: self.form.relocations.clone(),
+                    }),
                     "nomad_hero" => Some(Component::NomadHero),
                     "letnev_hero" => Some(Component::LetnevHero),
                     "empyrean_hero" => Some(Component::EmpyreanHero),
@@ -3272,6 +3373,42 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::RelocationTarget(h) => {
+                self.form.system = Some(h);
+                self.form.relocation_ship = None;
+                self.form.units.clear();
+            }
+            Op::ResetRelocationTarget => {
+                self.form.system = None;
+                self.form.relocation_ship = None;
+                self.form.units.clear();
+                if matches!(&self.mode, Mode::Component(id) if id == "l1z1x_hero") {
+                    self.form.relocations.clear();
+                }
+            }
+            Op::RelocationShip(id) => {
+                self.form.relocation_ship = Some(id);
+                self.form.units.clear();
+            }
+            Op::RelocationPassenger(id) => toggle(&mut self.form.units, id),
+            Op::AddRelocation => {
+                if let Some((ship, destination)) = self.form.relocation_ship.zip(self.form.system) {
+                    self.form.relocations.push(ti4_core::relocation::ShipMove {
+                        ship,
+                        destination,
+                        passengers: std::mem::take(&mut self.form.units),
+                    });
+                    self.form.relocation_ship = None;
+                    if matches!(&self.mode, Mode::Component(id) if id == "argent_hero") {
+                        self.form.system = None;
+                    }
+                }
+            }
+            Op::RemoveRelocation(i) => {
+                if i < self.form.relocations.len() {
+                    self.form.relocations.remove(i);
+                }
+            }
             Op::GroundBuild(kind, d) => {
                 let planet = self.form.production.planet.clone();
                 let placements = &mut self.form.production.ground_placements;

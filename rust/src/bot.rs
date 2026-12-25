@@ -184,6 +184,13 @@ impl Bot {
             let decision = match choice {
                 ResolutionChoice::ArborecCommander { .. }
                 | ResolutionChoice::ArborecHero { .. } => ResolutionDecision::Decline,
+                ResolutionChoice::RemoveExcessCargo { .. } => {
+                    let id = state
+                        .capacity_violation(seat)
+                        .and_then(|(_, ids)| ids.into_iter().next())
+                        .ok_or("No cargo to remove")?;
+                    ResolutionDecision::Unit(id)
+                }
                 ResolutionChoice::Sabotage { .. } => ResolutionDecision::Sabotage(
                     game.players[seat]
                         .actions

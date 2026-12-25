@@ -325,6 +325,13 @@ pub enum Choice {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Component {
     ArborecHero,
+    L1z1xHero {
+        destination: Hex,
+        moves: Vec<crate::relocation::ShipMove>,
+    },
+    ArgentHero {
+        moves: Vec<crate::relocation::ShipMove>,
+    },
     KeleresHarkaHero,
     NaaluHero,
     WinnuHero {
@@ -1957,6 +1964,20 @@ impl Game {
             }
         }
         match choice {
+            Component::L1z1xHero { destination, moves } => {
+                if !game.can_use_relocation_hero(&next, seat, "l1z1x") {
+                    return Err("The Helmsman unavailable");
+                }
+                game.relocate_hero_ships(&mut next, board, seat, Some(destination), &moves)?;
+                game.purged_heroes.insert(seat);
+            }
+            Component::ArgentHero { moves } => {
+                if !game.can_use_relocation_hero(&next, seat, "argent") {
+                    return Err("Helix Protocol unavailable");
+                }
+                game.relocate_hero_ships(&mut next, board, seat, None, &moves)?;
+                game.purged_heroes.insert(seat);
+            }
             Component::ArborecHero => {
                 if !game.can_use_arborec_hero(&next, seat) {
                     return Err("Ultrasonic Emitter unavailable");

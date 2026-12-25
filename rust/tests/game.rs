@@ -47,6 +47,179 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn relocation_heroes_validate_destinations_and_move_transport_atomically() {
+    use ti4_core::{
+        game::Component,
+        relocation::ShipMove,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "l1z1x".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let systems: Vec<_> = board
+        .tiles()
+        .filter(|t| {
+            !state
+                .terrain
+                .get(&t.position)
+                .is_some_and(|v| v.supernova || v.asteroid)
+                && !state.units.values().any(|u| {
+                    u.owner != seat && u.kind.is_ship() && u.location == Location::Space(t.position)
+                })
+        })
+        .map(|t| t.position)
+        .take(2)
+        .collect();
+    let (origin, destination) = (systems[0], systems[1]);
+    state.terrain.remove(&origin);
+    state.production.fleet_supply.insert(seat, 20);
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Dreadnought)
+        .unwrap()
+        .clone();
+    ship.id = 99500;
+    ship.owner = seat;
+    ship.location = Location::Space(origin);
+    ship.capacity = 2;
+    state.units.insert(ship.id, ship);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 99501;
+    infantry.owner = seat;
+    let planet = state
+        .planets
+        .get(&origin)
+        .and_then(|p| p.iter().next())
+        .cloned();
+    infantry.location = planet.map_or(Location::Space(origin), |planet| Location::Planet {
+        system: origin,
+        planet,
+    });
+    state.units.insert(infantry.id, infantry);
+    let movement = ShipMove {
+        ship: 99500,
+        destination,
+        passengers: vec![99501, 99501],
+    };
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::L1z1xHero {
+                destination,
+                moves: vec![movement.clone()]
+            }
+        )
+        .is_err());
+    assert_eq!(state.units[&99500].location, Location::Space(origin));
+    game.component(
+        &mut state,
+        &board,
+        Component::L1z1xHero {
+            destination,
+            moves: vec![ShipMove {
+                passengers: vec![99501],
+                ..movement
+            }],
+        },
+    )
+    .unwrap();
+    assert_eq!(state.units[&99500].location, Location::Space(destination));
+    assert_eq!(
+        state.units[&99501].location,
+        Location::Cargo { carrier: 99500 }
+    );
+    assert!(!game.hero_unlocked(seat));
+}
+
+#[test]
+fn argent_hero_requires_command_tokens_and_resolves_gravity_rifts() {
+    use ti4_core::{
+        game::Component,
+        relocation::ShipMove,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "argent".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let systems: Vec<_> = board
+        .tiles()
+        .filter(|t| {
+            !state
+                .terrain
+                .get(&t.position)
+                .is_some_and(|v| v.supernova || v.asteroid)
+                && !state.units.values().any(|u| {
+                    u.owner != seat && u.kind.is_ship() && u.location == Location::Space(t.position)
+                })
+        })
+        .map(|t| t.position)
+        .take(2)
+        .collect();
+    let (origin, destination) = (systems[0], systems[1]);
+    state.terrain.entry(origin).or_default().gravity_rift = true;
+    state.tokens.remove(&destination);
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 99600;
+    ship.owner = seat;
+    ship.location = Location::Space(origin);
+    state.units.insert(ship.id, ship);
+    state.production.fleet_supply.insert(seat, 20);
+    let movement = ShipMove {
+        ship: 99600,
+        destination,
+        passengers: vec![],
+    };
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::ArgentHero {
+                moves: vec![movement.clone()]
+            }
+        )
+        .is_err());
+    state.tokens.entry(destination).or_default().insert(seat);
+    let mut preview = game.clone();
+    let removed = preview.roll_d10() <= 3;
+    game.component(
+        &mut state,
+        &board,
+        Component::ArgentHero {
+            moves: vec![movement],
+        },
+    )
+    .unwrap();
+    assert_eq!(!state.units.contains_key(&99600), removed);
+    if !removed {
+        assert_eq!(state.units[&99600].location, Location::Space(destination));
+    }
+}
+
+#[test]
 fn arborec_hero_produces_without_a_site_and_pays_for_all_units() {
     use ti4_core::{
         game::Component,
