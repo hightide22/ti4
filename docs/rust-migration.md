@@ -71,6 +71,8 @@ The Rust core includes draft and initiative, strategy cards and secondaries, tac
 
 Rules still requiring work include many faction and leader abilities, most action-card effects, several technology and relic effects, remaining event-based secret objectives, and complete transaction reactions. Bombardment currently offers planets with defending ground forces. The agenda deck contains 23 supported cards from the base game and Prophecy of Kings. Recent additions include planet attachments, Shared Research, Regulated Conscription, and Executive Sanctions. Other agendas and their effects remain to be ported. Agenda-phase transactions and riders are not implemented. Thunder's Edge is still pending. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
 
+The Prophecy of Kings setup excludes the base-game agendas listed in the expansion rulebook. Representative Government uses its expansion version. Older saves containing removed agendas remain readable.
+
 Agenda timing and voting follow the [Fantasy Flight Games rules reference](https://images-cdn.fantasyflightgames.com/filer_public/e3/ae/e3ae7182-66db-4d58-ad20-83a6b87dec25/ti4_living_rules_reference_v1_3_web.pdf). Card text is loaded from the local component data.
 
 ## Architecture and expansion work

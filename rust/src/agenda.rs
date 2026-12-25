@@ -49,10 +49,28 @@ const SUPPORTED: &[&str] = &[
     "senate_sanctuary",
     "terraforming_initiative",
     "representative_government",
+    "rep_govt",
     "seed_empire",
     "minister_commerce",
     "regulations",
     "censure",
+];
+
+// The expansion replaces or removes these base-game agendas during setup.
+const POK_REMOVED_BASE: &[&str] = &[
+    "core_mining",
+    "demilitarized_zone",
+    "holy_planet_of_ixth",
+    "representative_government",
+    "rt_biotic",
+    "rt_cybernetic",
+    "rt_propulsion",
+    "rt_warfare",
+    "senate_sanctuary",
+    "shard_of_the_throne",
+    "terraforming_initiative",
+    "crown_of_emphidia",
+    "crown_of_thalnos",
 ];
 
 pub fn load(resources: &Path) -> Result<Vec<Card>, String> {
@@ -61,11 +79,10 @@ pub fn load(resources: &Path) -> Result<Vec<Card>, String> {
         let path = resources.join("data/agendas").join(file);
         let data = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let entries: Vec<Card> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
-        cards.extend(
-            entries
-                .into_iter()
-                .filter(|c| SUPPORTED.contains(&c.alias.as_str())),
-        );
+        cards.extend(entries.into_iter().filter(|c| {
+            SUPPORTED.contains(&c.alias.as_str())
+                && (file != "base.json" || !POK_REMOVED_BASE.contains(&c.alias.as_str()))
+        }));
     }
     Ok(cards)
 }
@@ -157,6 +174,10 @@ impl State {
 
     pub fn has_law(&self, alias: &str) -> bool {
         self.laws.iter().any(|l| l.card.alias == alias)
+    }
+
+    pub fn single_vote(&self) -> bool {
+        self.has_law("rep_govt") || self.has_law("representative_government")
     }
 
     pub fn current(&self, speaker: Seat) -> Option<Seat> {
@@ -320,7 +341,7 @@ impl Game {
             {
                 return Err("Invalid agenda outcome");
             }
-            let single_vote = self.agenda.has_law("representative_government");
+            let single_vote = self.agenda.single_vote();
             if single_vote && !planets.is_empty() {
                 return Err("Planets cannot be exhausted under Representative Government");
             }
@@ -603,7 +624,7 @@ impl Game {
                     }
                 }
             }
-            "representative_government" => {
+            "representative_government" | "rep_govt" => {
                 if outcome == "against" {
                     self.agenda.exhaust_cultural.extend(
                         session

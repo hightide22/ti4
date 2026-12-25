@@ -39,6 +39,21 @@ fn draft(game: &mut Game) {
     assert_eq!(game.turns.phase(), &Phase::Action);
 }
 
+fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let base: Vec<ti4_core::agenda::Card> = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("assets/source/asyncti4/src/main/resources/data/agendas/base.json"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    base.into_iter().find(|c| c.alias == alias).unwrap()
+}
+
 #[test]
 fn starting_secret_choices_are_private_and_return_the_other_card_to_the_deck() {
     let Some((board, state, mut game)) = setup() else {
@@ -1190,8 +1205,8 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
             .deck
             .iter()
             .find(|c| c.alias == alias)
-            .unwrap()
-            .clone();
+            .cloned()
+            .unwrap_or_else(|| legacy_agenda(alias));
         let key = state.planet_owners.keys().next().unwrap().clone();
         let target = format!("planet:{}", key.1);
         game.agenda.laws.push(Law { card, target });
@@ -1817,8 +1832,8 @@ fn elected_planet_agendas_apply_to_units_and_values() {
             .deck
             .iter()
             .find(|c| c.alias == alias)
-            .unwrap()
-            .clone();
+            .cloned()
+            .unwrap_or_else(|| legacy_agenda(alias));
         let second = game
             .agenda
             .deck
@@ -2293,18 +2308,33 @@ fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
 }
 
 #[test]
+fn prophecy_deck_excludes_removed_base_agendas() {
+    let Some((_, _, game)) = setup() else {
+        return;
+    };
+    let aliases: std::collections::BTreeSet<_> =
+        game.agenda.deck.iter().map(|c| c.alias.as_str()).collect();
+    assert!(aliases.contains("rep_govt"));
+    for removed in [
+        "core_mining",
+        "demilitarized_zone",
+        "representative_government",
+        "senate_sanctuary",
+        "terraforming_initiative",
+    ] {
+        assert!(!aliases.contains(removed), "removed agenda {removed}");
+    }
+    assert_eq!(aliases.len(), game.agenda.deck.len());
+}
+
+#[test]
 fn agenda_planet_law_updates_values() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
-    let first = game
-        .agenda
-        .deck
-        .iter()
-        .find(|c| c.alias == "terraforming_initiative")
-        .unwrap()
-        .clone();
+    // Older saves may still contain this base-game law.
+    let first = legacy_agenda("terraforming_initiative");
     let second = game
         .agenda
         .deck
@@ -2346,7 +2376,7 @@ fn representative_government_changes_the_second_vote() {
         .agenda
         .deck
         .iter()
-        .find(|c| c.alias == "representative_government")
+        .find(|c| c.alias == "rep_govt")
         .unwrap()
         .clone();
     let second = game
@@ -2365,7 +2395,7 @@ fn representative_government_changes_the_second_vote() {
     }
     game.break_agenda_tie(&mut state, &board, game.speaker, "for")
         .unwrap();
-    assert!(game.agenda.has_law("representative_government"));
+    assert!(game.agenda.has_law("rep_govt"));
     let seat = game.agenda.current(game.speaker).unwrap();
     let planet = state
         .planet_owners

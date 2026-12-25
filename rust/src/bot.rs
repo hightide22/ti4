@@ -392,7 +392,7 @@ impl Bot {
                         })
                         .map(|(key, _)| key.1.clone())
                         .collect();
-                    let single = game.agenda.has_law("representative_government");
+                    let single = game.agenda.single_vote();
                     if let Some((id, _)) = choice.filter(|_| single || !planets.is_empty()) {
                         let votes = if single { BTreeSet::new() } else { planets };
                         game.cast_vote(state, board, seat, Some(id), &votes)?;

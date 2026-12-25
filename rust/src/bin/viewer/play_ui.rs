@@ -1157,7 +1157,7 @@ impl PlayUi {
                         ));
                     }
                 }
-                if session.tied.is_empty() && !game.agenda.has_law("representative_government") {
+                if session.tied.is_empty() && !game.agenda.single_vote() {
                     for (key, &owner) in &state.planet_owners {
                         if owner == seat
                             && !state.production.exhausted.contains(&(seat, key.1.clone()))
@@ -2391,7 +2391,7 @@ impl PlayUi {
         }
         draw_text(&self.error, 32.0, screen_height() - 55.0, 18.0, ORANGE);
         let hint = match self.mode {
-            Mode::Agenda if game.agenda.has_law("representative_government") => {
+            Mode::Agenda if game.agenda.single_vote() => {
                 "Select outcome | Enter: cast 1 vote | D: abstain"
             }
             Mode::Agenda => "Select outcome and planets | Enter: vote | D: abstain",
