@@ -41,6 +41,7 @@ impl Game {
         if self.turns.phase() != &Phase::Action
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
+            || self.pending_turn_note().is_some()
             || self.has_pending_discards()
             || self.winner.is_some()
             || self.strategy.is_some()

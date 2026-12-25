@@ -26,6 +26,7 @@ enum Mode {
     TradeAgreement,
     ResearchAgreement,
     CyberneticEnhancements,
+    TurnNote,
     PoliticalSecret,
     Terraform(usize),
     Freelancers,
@@ -93,6 +94,7 @@ enum Op {
     TradeAgreement(bool),
     ResearchAgreement(bool),
     CyberneticEnhancements(bool),
+    TurnNote(bool, Option<(Hex, String)>, Option<usize>),
     PoliticalSecret(bool),
     PlayTradeConvoys(usize),
     OpenTerraform(usize),
@@ -517,6 +519,37 @@ impl PlayUi {
                     format!("Seat {} | Cybernetic Enhancements", holder + 1)
                 } else {
                     "Cybernetic Enhancements".into()
+                }
+            }
+            Mode::TurnNote => {
+                if let Some((kind, holder, owner)) = game.pending_turn_note() {
+                    match kind {
+                        ti4_core::promissory::Kind::MilitarySupport => {
+                            for (system, planet) in game.military_support_planets(state, holder) {
+                                rows.push(row(
+                                    format!("Place 2 infantry on {planet}"),
+                                    Op::TurnNote(true, Some((system, planet)), None),
+                                ));
+                            }
+                            rows.push(row(
+                                "Play without placing infantry",
+                                Op::TurnNote(true, None, None),
+                            ));
+                        }
+                        ti4_core::promissory::Kind::SpyNet => {
+                            for (index, card) in game.players[owner].actions.iter().enumerate() {
+                                rows.push(row(
+                                    card.name.clone(),
+                                    Op::TurnNote(true, None, Some(index)),
+                                ));
+                            }
+                        }
+                        _ => (),
+                    }
+                    rows.push(row("Keep the note", Op::TurnNote(false, None, None)));
+                    format!("Seat {} | {}", holder + 1, kind.name())
+                } else {
+                    "Start of turn".into()
                 }
             }
             Mode::PoliticalSecret => {
@@ -2161,6 +2194,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::TurnNote(play, planet, card) => {
+                if let Some((_, holder, _)) = game.pending_turn_note() {
+                    match game.resolve_turn_note(state, holder, play, planet, card) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PoliticalSecret(play) => {
                 if let Some((_, holder, _)) = game.pending_political_secret() {
                     match game.resolve_political_secret(holder, play) {
@@ -2385,6 +2426,9 @@ impl PlayUi {
         {
             self.mode(Mode::CyberneticEnhancements);
         }
+        if game.pending_turn_note().is_some() && !matches!(self.mode, Mode::TurnNote) {
+            self.mode(Mode::TurnNote);
+        }
         if game.pending_political_secret().is_some() && !matches!(self.mode, Mode::PoliticalSecret)
         {
             self.mode(Mode::PoliticalSecret);
@@ -2516,6 +2560,7 @@ impl PlayUi {
                 Mode::TradeAgreement
                 | Mode::ResearchAgreement
                 | Mode::CyberneticEnhancements
+                | Mode::TurnNote
                 | Mode::PoliticalSecret
                 | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
@@ -2544,6 +2589,7 @@ impl PlayUi {
                         | Mode::TradeAgreement
                         | Mode::ResearchAgreement
                         | Mode::CyberneticEnhancements
+                        | Mode::TurnNote
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait
                         | Mode::Status(_)

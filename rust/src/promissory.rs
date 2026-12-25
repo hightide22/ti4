@@ -19,6 +19,8 @@ pub enum Kind {
     Terraform,
     ResearchAgreement,
     CyberneticEnhancements,
+    MilitarySupport,
+    SpyNet,
     Unavailable,
 }
 
@@ -34,6 +36,8 @@ impl Kind {
             Self::Terraform => "Terraform",
             Self::ResearchAgreement => "Research Agreement",
             Self::CyberneticEnhancements => "Cybernetic Enhancements",
+            Self::MilitarySupport => "Military Support",
+            Self::SpyNet => "Spy Net",
             Self::Unavailable => "Unavailable",
         }
     }
@@ -44,6 +48,8 @@ impl Kind {
             Self::Terraform => Some("titans"),
             Self::ResearchAgreement => Some("jolnar"),
             Self::CyberneticEnhancements => Some("l1z1x"),
+            Self::MilitarySupport => Some("sol"),
+            Self::SpyNet => Some("yssaril"),
             _ => None,
         }
     }
@@ -94,6 +100,8 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
         Kind::Terraform,
         Kind::ResearchAgreement,
         Kind::CyberneticEnhancements,
+        Kind::MilitarySupport,
+        Kind::SpyNet,
     ] {
         for (owner, faction) in factions.iter().enumerate() {
             if kind.faction().is_some_and(|f| f != faction) {
@@ -113,6 +121,106 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
 }
 
 impl Game {
+    /// Capture start-of-turn triggers before the active player takes an action.
+    pub(crate) fn queue_start_turn_notes(&mut self) {
+        let active = self.turns.active();
+        self.pending_turn_notes = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                if n.in_play || n.owner == n.holder {
+                    return None;
+                }
+                let triggered = match n.kind {
+                    Kind::MilitarySupport => n.owner == active,
+                    Kind::SpyNet => n.holder == active,
+                    _ => false,
+                };
+                triggered.then_some(i)
+            })
+            .collect();
+    }
+
+    pub fn pending_turn_note(&self) -> Option<(Kind, Seat, Seat)> {
+        let note = self.notes.get(*self.pending_turn_notes.first()?)?;
+        Some((note.kind, note.holder, note.owner))
+    }
+
+    pub fn military_support_planets(
+        &self,
+        state: &TacticalState,
+        holder: Seat,
+    ) -> Vec<(Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter(|(key, &owner)| {
+                owner == holder && !state.planet_info.get(*key).is_some_and(|p| p.blocked)
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    /// Resolve a start-of-turn note. A declined note remains in its holder's hand.
+    pub fn resolve_turn_note(
+        &mut self,
+        state: &mut TacticalState,
+        holder: Seat,
+        play: bool,
+        planet: Option<(Hex, String)>,
+        card: Option<usize>,
+    ) -> Result<(), &'static str> {
+        let (kind, recipient, owner) = self.pending_turn_note().ok_or("No start-of-turn note")?;
+        if holder != recipient {
+            return Err("This note belongs to another player");
+        }
+        let index = self.pending_turn_notes[0];
+        if play {
+            match kind {
+                Kind::MilitarySupport => {
+                    if card.is_some()
+                        || planet.as_ref().is_some_and(|p| {
+                            !self.military_support_planets(state, holder).contains(p)
+                        })
+                    {
+                        return Err("Choose a controlled planet");
+                    }
+                    if let Some((system, planet)) = planet {
+                        for _ in 0..2 {
+                            Self::place_unit(
+                                state,
+                                holder,
+                                crate::tactical::Kind::Infantry,
+                                crate::tactical::Location::Planet {
+                                    system,
+                                    planet: planet.clone(),
+                                },
+                            )?;
+                        }
+                    }
+                    self.players[owner].strategic = self.players[owner].strategic.saturating_sub(1);
+                }
+                Kind::SpyNet => {
+                    if planet.is_some() {
+                        return Err("Choose an action card");
+                    }
+                    let i = card.ok_or("Choose an action card")?;
+                    if i >= self.players[owner].actions.len() {
+                        return Err("Action card unavailable");
+                    }
+                    let action = self.players[owner].actions.remove(i);
+                    self.players[holder].actions.push(action);
+                    self.queue_action_limit(holder);
+                }
+                _ => return Err("Invalid start-of-turn note"),
+            }
+            self.notes[index].holder = owner;
+        }
+        self.pending_turn_notes.remove(0);
+        Ok(())
+    }
+
     pub fn pending_cybernetic_enhancements(&self) -> Option<(Seat, Seat)> {
         let index = *self.pending_cybernetic.first()?;
         let note = self.notes.get(index)?;

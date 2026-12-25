@@ -174,6 +174,26 @@ impl Bot {
             game.resolve_cybernetic_enhancements(holder, true)?;
             return Ok(true);
         }
+        if let Some((kind, holder, owner)) = game.pending_turn_note() {
+            if holder == human {
+                return Ok(false);
+            }
+            let (planet, card, play) = match kind {
+                crate::promissory::Kind::MilitarySupport => (
+                    game.military_support_planets(state, holder)
+                        .into_iter()
+                        .next(),
+                    None,
+                    true,
+                ),
+                crate::promissory::Kind::SpyNet if !game.players[owner].actions.is_empty() => {
+                    (None, Some(0), true)
+                }
+                _ => (None, None, false),
+            };
+            game.resolve_turn_note(state, holder, play, planet, card)?;
+            return Ok(true);
+        }
         if let Some((_, holder, _)) = game.pending_political_secret() {
             if holder == human {
                 return Ok(false);

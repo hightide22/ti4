@@ -1187,6 +1187,107 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
 }
 
 #[test]
+fn start_turn_notes_resolve_before_actions_and_return_to_their_owners() {
+    use ti4_core::{
+        game::Card,
+        promissory::{Kind, Note},
+        tactical::{Kind as UnitKind, Location},
+    };
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let current = game.turns.active();
+    let next = (current + 1) % game.players.len();
+    let other = (next + 1) % game.players.len();
+    let index = game.notes.len();
+    game.notes.push(Note {
+        kind: Kind::MilitarySupport,
+        owner: next,
+        holder: other,
+        in_play: false,
+        attached_planet: None,
+    });
+    game.notes.push(Note {
+        kind: Kind::SpyNet,
+        owner: current,
+        holder: next,
+        in_play: false,
+        attached_planet: None,
+    });
+    game.players[current].actions.push(Card {
+        alias: "spy-test".into(),
+        name: "Test card".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    });
+    let card_index = game.players[current].actions.len() - 1;
+    let strategic = game.players[next].strategic;
+    let card = game.turns.cards(current).unwrap()[0];
+    game.turns.use_strategy(card, false).unwrap();
+    game.end_turn(&state).unwrap();
+    assert_eq!(game.turns.active(), next);
+    assert_eq!(
+        game.pending_turn_note(),
+        Some((Kind::MilitarySupport, other, next))
+    );
+    assert!(!game.can_act(&state));
+    assert!(game.end_turn(&state).is_err());
+    let planet = game.military_support_planets(&state, other)[0].clone();
+    let before = state
+        .units
+        .values()
+        .filter(|u| {
+            u.owner == other
+                && u.kind == UnitKind::Infantry
+                && u.location
+                    == Location::Planet {
+                        system: planet.0,
+                        planet: planet.1.clone(),
+                    }
+        })
+        .count();
+    assert!(game
+        .resolve_turn_note(&mut state, next, true, Some(planet.clone()), None)
+        .is_err());
+    game.resolve_turn_note(&mut state, other, true, Some(planet.clone()), None)
+        .unwrap();
+    assert_eq!(game.players[next].strategic, strategic.saturating_sub(1));
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == other
+                && u.kind == UnitKind::Infantry
+                && u.location
+                    == Location::Planet {
+                        system: planet.0,
+                        planet: planet.1.clone()
+                    })
+            .count(),
+        before + 2
+    );
+    assert_eq!(game.notes[index].holder, next);
+    assert_eq!(
+        game.pending_turn_note(),
+        Some((Kind::SpyNet, next, current))
+    );
+    assert!(game
+        .resolve_turn_note(&mut state, next, true, None, Some(usize::MAX))
+        .is_err());
+    game.resolve_turn_note(&mut state, next, true, None, Some(card_index))
+        .unwrap();
+    assert!(game.players[next]
+        .actions
+        .iter()
+        .any(|c| c.alias == "spy-test"));
+    assert_eq!(game.notes[index + 1].holder, current);
+    assert!(game.can_act(&state));
+}
+
+#[test]
 fn cybernetic_enhancements_adds_one_status_token_before_allocation() {
     use ti4_core::promissory::{Kind, Note};
     let Some((board, mut state, mut game)) = setup() else {

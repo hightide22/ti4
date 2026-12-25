@@ -446,6 +446,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_cybernetic: Vec<usize>,
     #[serde(default)]
+    pub(crate) pending_turn_notes: Vec<usize>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -551,6 +553,7 @@ impl Game {
             pending_political_secrets: Vec::new(),
             pending_research_agreements: Vec::new(),
             pending_cybernetic: Vec::new(),
+            pending_turn_notes: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -813,6 +816,7 @@ impl Game {
             if let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") {
                 self.turns.prioritize(seat);
             }
+            self.queue_start_turn_notes();
         }
         Ok(())
     }
@@ -821,6 +825,7 @@ impl Game {
         self.winner.is_none()
             && self.pending_trade_agreement().is_none()
             && self.pending_research_agreement().is_none()
+            && self.pending_turn_note().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
             && self.action_secret_windows.is_empty()
@@ -2984,6 +2989,7 @@ impl Game {
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
+            || self.pending_turn_note().is_some()
             || !self.exploration.trait_choices.is_empty()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
@@ -2999,6 +3005,9 @@ impl Game {
         }
         let seat = self.turns.active();
         self.turns.end_turn()?;
+        if self.turns.phase() == &Phase::Action {
+            self.queue_start_turn_notes();
+        }
         if self.turns.phase() == &Phase::Status {
             self.open_action_secrets(&[(seat, "pe")]);
             self.mitosis = (0..self.players.len())

@@ -139,6 +139,7 @@ async fn main() {
     let trait_smoke = args.iter().any(|a| a == "--exploration-trait-smoke-test");
     let research_note_smoke = args.iter().any(|a| a == "--research-agreement-smoke-test");
     let cybernetic_smoke = args.iter().any(|a| a == "--cybernetic-smoke-test");
+    let turn_note_smoke = args.iter().any(|a| a == "--turn-note-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -224,6 +225,7 @@ async fn main() {
         || trait_smoke
         || research_note_smoke
         || cybernetic_smoke
+        || turn_note_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2891,6 +2893,37 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if turn_note_smoke {
+            frames += 1;
+            if frames == 1 {
+                use ti4_core::promissory::{Kind, Note};
+                let g = game.as_mut().expect("Turn note smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let current = g.turns.active();
+                let owner = (current + 1) % g.players.len();
+                let holder = (current + 2) % g.players.len();
+                g.notes.push(Note {
+                    kind: Kind::MilitarySupport,
+                    owner,
+                    holder,
+                    in_play: false,
+                    attached_planet: None,
+                });
+                let card = g.turns.cards(current).unwrap()[0];
+                g.turns.use_strategy(card, false).unwrap();
+                g.end_turn(&tactical).unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-turn-note-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }
