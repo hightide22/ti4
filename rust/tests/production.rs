@@ -94,6 +94,43 @@ fn invalid_order_does_not_spend_resources() {
 }
 
 #[test]
+fn magmus_reactor_produces_in_a_supernova_with_friendly_units() {
+    let (board, mut state, h) = setup();
+    state.units.get_mut(&1).unwrap().kind = Kind::Carrier;
+    state.units.get_mut(&1).unwrap().location = Location::Space(h);
+    state.terrain.insert(
+        h,
+        ti4_core::tactical::Terrain {
+            supernova: true,
+            ..Default::default()
+        },
+    );
+    state.production.profiles.insert(
+        (0, Kind::Fighter),
+        Profile {
+            cost_halves: 1,
+            ..Default::default()
+        },
+    );
+    state.production.trade_goods.insert(0, 2);
+    assert_eq!(state.production_capacity(0, h), 0);
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("mr".into());
+    assert_eq!(state.production_capacity(0, h), 5);
+    let _activation = state.activate(&board, 0, h).unwrap();
+    let order = Order {
+        units: [(Kind::Fighter, 4)].into(),
+        trade_goods: 2,
+        ..Default::default()
+    };
+    assert_eq!(state.produce(0, h, &order).unwrap().len(), 4);
+}
+
+#[test]
 fn paired_costs_round_each_unit_type_and_conscription_changes_the_rate() {
     let (board, mut state, h) = setup();
     let mut fighter = state.production.profiles[&(0, Kind::Infantry)].clone();

@@ -329,8 +329,46 @@ impl TacticalState {
         if !friendly {
             return Err("No ground forces on planet");
         }
-        self.units.retain(|_, u| !(u.owner != activation.owner && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
-            && matches!(&u.location, Location::Planet { system, planet: p } if *system == activation.target && p == planet)));
+        let key = (activation.target, planet.to_owned());
+        let assimilate = self
+            .technology
+            .factions
+            .get(&activation.owner)
+            .is_some_and(|f| f == "l1z1x")
+            && self.planet_owners.get(&key) != Some(&activation.owner);
+        let structures: Vec<_> = self.units.values().filter(|u| {
+            u.owner != activation.owner && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
+                && matches!(&u.location, Location::Planet { system, planet: p } if *system == activation.target && p == planet)
+        }).map(|u| (u.id, u.kind)).collect();
+        // Assimilate replaces each structure for which the L1Z1X have plastic.
+        if assimilate && !structures.is_empty() {
+            let mut next = self.clone();
+            for (id, kind) in structures {
+                next.units.remove(&id);
+                if !crate::production::limit(kind).is_some_and(|max| {
+                    next.units
+                        .values()
+                        .filter(|u| u.owner == activation.owner && u.kind == kind)
+                        .count()
+                        >= max
+                }) {
+                    crate::game::Game::place_unit(
+                        &mut next,
+                        activation.owner,
+                        kind,
+                        Location::Planet {
+                            system: activation.target,
+                            planet: planet.into(),
+                        },
+                    )?;
+                }
+            }
+            *self = next;
+        } else {
+            for (id, _) in structures {
+                self.units.remove(&id);
+            }
+        }
         self.planet_owners
             .insert((activation.target, planet.into()), activation.owner);
         Ok(())

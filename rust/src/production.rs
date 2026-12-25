@@ -264,7 +264,7 @@ impl TacticalState {
     }
 
     pub fn production_capacity(&self, owner: Seat, target: Hex) -> u16 {
-        let base: u16 = self
+        let mut base: u16 = self
             .units
             .values()
             .filter(|u| u.owner == owner)
@@ -295,6 +295,12 @@ impl TacticalState {
                 }
             })
             .sum();
+        if self.technology.has(owner, "mr")
+            && self.terrain.get(&target).is_some_and(|t| t.supernova)
+            && self.has_units_in(owner, target)
+        {
+            base = base.saturating_add(5);
+        }
         if base > 0 && self.active_at(owner, target) && self.effects.war_machine {
             base.saturating_add(4)
         } else {

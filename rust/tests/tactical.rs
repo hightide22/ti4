@@ -232,6 +232,49 @@ fn faction_movement_distinguishes_wormholes_nebulae_and_supernovas() {
 }
 
 #[test]
+fn l1z1x_assimilates_enemy_structures_when_claiming_a_planet() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::from([(0, 2)]));
+    state.technology.factions.insert(0, "l1z1x".into());
+    let planet = (hex(1), "planet".to_owned());
+    state.planets.insert(hex(1), [planet.1.clone()].into());
+    state.planet_owners.insert(planet.clone(), 1);
+    let location = Location::Planet {
+        system: hex(1),
+        planet: planet.1.clone(),
+    };
+    state
+        .units
+        .insert(1, unit(1, Kind::Infantry, location.clone()));
+    for (id, kind) in [(2, Kind::Pds), (3, Kind::SpaceDock)] {
+        let mut structure = unit(id, kind, location.clone());
+        structure.owner = 1;
+        state.units.insert(id, structure);
+        state
+            .production
+            .profiles
+            .insert((0, kind), Default::default());
+    }
+    let activation = state.activate(&board, 0, hex(1)).unwrap();
+    state.claim(&activation, &planet.1).unwrap();
+    assert_eq!(state.planet_owners[&planet], 0);
+    for kind in [Kind::Pds, Kind::SpaceDock] {
+        assert_eq!(
+            state
+                .units
+                .values()
+                .filter(|u| u.owner == 0 && u.kind == kind && u.location == location)
+                .count(),
+            1
+        );
+        assert!(!state.units.values().any(|u| u.owner == 1 && u.kind == kind));
+    }
+    activation.cancel(&mut state);
+    assert_eq!(state.planet_owners[&planet], 1);
+    assert_eq!(state.units[&2].owner, 1);
+}
+
+#[test]
 fn shared_research_allows_movement_through_nebulae() {
     let board = board();
     let mut state = TacticalState::new(BTreeMap::new());
