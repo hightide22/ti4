@@ -3862,6 +3862,153 @@ fn committee_formation_can_elect_a_player_without_voting() {
 }
 
 #[test]
+fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        tactical::Location,
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let artifact = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "artifact")
+        .unwrap()
+        .clone();
+    let next = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![next, artifact];
+    enter_agenda(&board, &mut state, &mut game);
+    for success in [false, true] {
+        let mut g = game.clone();
+        let mut s = state.clone();
+        loop {
+            let mut probe = g.clone();
+            if (probe.roll_d10() >= 6) == success {
+                break;
+            }
+            g.roll_d10();
+        }
+        let mecatol = s
+            .planets
+            .iter()
+            .find_map(|(&h, p)| p.contains("mr").then_some(h))
+            .unwrap();
+        let adjacent = mecatol
+            .neighbors()
+            .into_iter()
+            .find(|&h| board.get(h).is_some())
+            .unwrap();
+        let mut unit = s.units.values().next().unwrap().clone();
+        unit.owner = 0;
+        unit.location = Location::Space(mecatol);
+        unit.id = 9000;
+        s.units.insert(unit.id, unit.clone());
+        for id in 9001..=9004 {
+            unit.id = id;
+            unit.location = Location::Space(adjacent);
+            s.units.insert(id, unit.clone());
+        }
+        while let Some(seat) = g.agenda.current(g.speaker) {
+            let planet = s
+                .planet_owners
+                .iter()
+                .find(|(_, &owner)| owner == seat)
+                .unwrap()
+                .0
+                .clone();
+            s.production.influence.insert(planet.clone(), 1);
+            let first = g.agenda.session.as_ref().unwrap().votes.is_empty();
+            g.cast_vote(
+                &mut s,
+                &board,
+                seat,
+                first.then_some("for"),
+                &if first {
+                    [planet.1].into()
+                } else {
+                    Default::default()
+                },
+            )
+            .unwrap();
+            if g.agenda.artifact_roll.is_some() {
+                break;
+            }
+        }
+        assert_eq!(g.agenda.artifact_roll.unwrap() >= 6, success);
+        if success {
+            assert!(matches!(
+                g.pending_directive(),
+                Some(DirectiveChoice::FreeResearch { remaining: 2, .. })
+            ));
+            let seat = g.pending_directive().unwrap().seat();
+            assert!(g
+                .resolve_directive(
+                    &mut s,
+                    &board,
+                    seat,
+                    DirectiveDecision::Research {
+                        alias: "not-a-tech".into(),
+                        specialties: vec![],
+                        aida: false,
+                    }
+                )
+                .is_err());
+            let (alias, specialties, aida) = s.find_research_plan(seat).unwrap();
+            g.resolve_directive(
+                &mut s,
+                &board,
+                seat,
+                DirectiveDecision::Research {
+                    alias: alias.clone(),
+                    specialties,
+                    aida,
+                },
+            )
+            .unwrap();
+            assert!(s.technology.has(seat, &alias));
+            assert!(matches!(
+                g.pending_directive(),
+                Some(DirectiveChoice::FreeResearch { remaining: 1, .. })
+            ));
+            g.resolve_directive(&mut s, &board, seat, DirectiveDecision::Decline)
+                .unwrap();
+        } else {
+            assert!(!s.units.contains_key(&9000));
+            assert!(matches!(
+                g.pending_directive(),
+                Some(DirectiveChoice::DestroyInSystem { remaining: 3, .. })
+            ));
+            for _ in 0..3 {
+                let Some(DirectiveChoice::DestroyInSystem { seat, system, .. }) =
+                    g.pending_directive().cloned()
+                else {
+                    panic!("Missing destruction")
+                };
+                let id = g
+                    .directive_system_units(&s, seat, system)
+                    .into_iter()
+                    .find(|id| *id >= 9001)
+                    .unwrap();
+                g.resolve_directive(&mut s, &board, seat, DirectiveDecision::Unit(id))
+                    .unwrap();
+            }
+            assert_eq!(
+                (9001..=9004).filter(|id| s.units.contains_key(id)).count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
 fn incentive_program_reveals_an_unused_objective_of_the_voted_stage() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

@@ -255,6 +255,29 @@ impl Bot {
                 DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderTradeGood { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderActionCard { .. } => DirectiveDecision::Place(true),
+                DirectiveChoice::FreeResearch { .. } => state.find_research_plan(seat).map_or(
+                    DirectiveDecision::Decline,
+                    |(alias, specialties, aida)| DirectiveDecision::Research {
+                        alias,
+                        specialties,
+                        aida,
+                    },
+                ),
+                DirectiveChoice::DestroyInSystem { system, .. } => {
+                    let id = game
+                        .directive_system_units(state, seat, *system)
+                        .into_iter()
+                        .min_by_key(|id| {
+                            (
+                                state.units[id].kind.is_ship()
+                                    && state.units[id].kind != Kind::Fighter,
+                                state.units[id].kind == Kind::SpaceDock,
+                                *id,
+                            )
+                        })
+                        .ok_or("No unit for directive")?;
+                    DirectiveDecision::Unit(id)
+                }
                 DirectiveChoice::ResearchGrant { options, .. } => {
                     let alias = options
                         .iter()

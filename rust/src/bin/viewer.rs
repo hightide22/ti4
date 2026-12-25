@@ -129,9 +129,11 @@ async fn main() {
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
+    let artifact_smoke = args.iter().any(|a| a == "--artifact-smoke-test");
     let agenda_smoke = rider_smoke
         || xxcha_hero_smoke
         || committee_smoke
+        || artifact_smoke
         || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
@@ -4439,7 +4441,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if committee_smoke {
+                            == if artifact_smoke {
+                                "artifact"
+                            } else if committee_smoke {
                                 "minister_policy"
                             } else if defense_smoke {
                                 "defense_act"
@@ -4520,7 +4524,16 @@ async fn main() {
                         tactical.units.insert(id, ship.clone());
                     }
                 }
-                if directive_smoke || arms_smoke || defense_smoke {
+                if artifact_smoke {
+                    loop {
+                        let mut probe = g.clone();
+                        if probe.roll_d10() >= 6 {
+                            break;
+                        }
+                        g.roll_d10();
+                    }
+                }
+                if directive_smoke || arms_smoke || defense_smoke || artifact_smoke {
                     let first = g.agenda.current(g.speaker).unwrap();
                     let planet = tactical
                         .planet_owners
@@ -4558,7 +4571,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if committee_smoke {
+                        .join(if artifact_smoke {
+                            "rust-artifact-smoke.png"
+                        } else if committee_smoke {
                             "rust-committee-smoke.png"
                         } else if xxcha_hero_smoke {
                             "rust-xxcha-hero-smoke.png"

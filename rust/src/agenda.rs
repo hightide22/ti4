@@ -70,6 +70,7 @@ const SUPPORTED: &[&str] = &[
     "warrant",
     "grant_reallocation",
     "committee",
+    "artifact",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -172,6 +173,15 @@ pub enum DirectiveChoice {
     CommanderActionCard {
         seat: Seat,
     },
+    FreeResearch {
+        seat: Seat,
+        remaining: u8,
+    },
+    DestroyInSystem {
+        seat: Seat,
+        system: Hex,
+        remaining: u8,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -195,6 +205,8 @@ impl DirectiveChoice {
             | Self::ResearchGrant { seat, .. }
             | Self::CommanderTradeGood { seat, .. }
             | Self::CommanderActionCard { seat }
+            | Self::FreeResearch { seat, .. }
+            | Self::DestroyInSystem { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -208,6 +220,11 @@ pub enum DirectiveDecision {
     Grant(String),
     Decline,
     Place(bool),
+    Research {
+        alias: String,
+        specialties: Vec<String>,
+        aida: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -259,6 +276,8 @@ pub struct State {
     pub exhaust_for_technology: bool,
     #[serde(default)]
     pub galactic_threat_used: bool,
+    #[serde(default)]
+    pub artifact_roll: Option<u8>,
 }
 
 impl State {
@@ -338,6 +357,81 @@ impl State {
 }
 
 impl Game {
+    fn unit_system(state: &TacticalState, id: u64) -> Option<Hex> {
+        match &state.units.get(&id)?.location {
+            Location::Space(h) | Location::Planet { system: h, .. } => Some(*h),
+            Location::Cargo { carrier } => match state.units.get(carrier)?.location {
+                Location::Space(h) => Some(h),
+                _ => None,
+            },
+        }
+    }
+
+    pub fn directive_system_units(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+    ) -> Vec<u64> {
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && Self::unit_system(state, u.id) == Some(system))
+            .map(|u| u.id)
+            .collect()
+    }
+
+    fn resolve_ixthian_artifact(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+    ) -> Result<(), &'static str> {
+        let roll = self.roll_d10();
+        self.agenda.artifact_roll = Some(roll);
+        if roll >= 6 {
+            for seat in 0..self.players.len() {
+                if self.players[seat].faction != "nekro" {
+                    self.agenda
+                        .directives
+                        .push_back(DirectiveChoice::FreeResearch { seat, remaining: 2 });
+                }
+            }
+        } else {
+            let mecatol = state
+                .planets
+                .iter()
+                .find_map(|(&h, p)| p.contains("mr").then_some(h))
+                .ok_or("Mecatol Rex unavailable")?;
+            let removed: Vec<_> = state
+                .units
+                .keys()
+                .copied()
+                .filter(|&id| Self::unit_system(state, id) == Some(mecatol))
+                .collect();
+            for id in removed {
+                state.units.remove(&id);
+            }
+            for system in state.adjacent(board, mecatol) {
+                for seat in 0..self.players.len() {
+                    let count = self
+                        .directive_system_units(state, seat, system)
+                        .len()
+                        .min(3) as u8;
+                    if count > 0 {
+                        self.agenda
+                            .directives
+                            .push_back(DirectiveChoice::DestroyInSystem {
+                                seat,
+                                system,
+                                remaining: count,
+                            });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Committee Formation is resolved after reveal effects and before voting.
     pub fn pending_committee(&self) -> Option<Seat> {
         let session = self.agenda.session.as_ref()?;
@@ -921,6 +1015,64 @@ impl Game {
                 *fleet = fleet.saturating_sub(cost);
                 game.agenda.directives.pop_front();
             }
+            (
+                DirectiveChoice::FreeResearch { remaining, .. },
+                DirectiveDecision::Research {
+                    alias,
+                    specialties,
+                    aida,
+                },
+            ) => {
+                next.research(seat, &alias, &specialties, aida)?;
+                game.record_technology_gain(&next, seat);
+                game.agenda.directives.pop_front();
+                if remaining > 1 {
+                    game.agenda
+                        .directives
+                        .push_front(DirectiveChoice::FreeResearch {
+                            seat,
+                            remaining: remaining - 1,
+                        });
+                }
+            }
+            (DirectiveChoice::FreeResearch { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
+            (
+                DirectiveChoice::DestroyInSystem {
+                    system, remaining, ..
+                },
+                DirectiveDecision::Unit(id),
+            ) => {
+                if !game
+                    .directive_system_units(&next, seat, system)
+                    .contains(&id)
+                {
+                    return Err("Choose one of your units in this system");
+                }
+                let unit = &next.units[&id];
+                if unit.kind.is_ship()
+                    && unit.kind != Kind::Fighter
+                    && matches!(unit.location, Location::Space(_))
+                {
+                    next.return_ships(seat, &[id])?;
+                } else {
+                    next.units.remove(&id);
+                }
+                game.agenda.directives.pop_front();
+                let remaining = usize::from(remaining - 1)
+                    .min(game.directive_system_units(&next, seat, system).len())
+                    as u8;
+                if remaining > 0 {
+                    game.agenda
+                        .directives
+                        .push_front(DirectiveChoice::DestroyInSystem {
+                            seat,
+                            system,
+                            remaining,
+                        });
+                }
+            }
             (DirectiveChoice::CommanderTradeGood { .. }, DirectiveDecision::Place(gain)) => {
                 if gain {
                     next.production.gain_trade_goods(seat, 1);
@@ -1345,6 +1497,11 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "artifact" => {
+                if outcome == "for" {
+                    self.resolve_ixthian_artifact(state, board)?;
+                }
+            }
             "revolution" => {
                 if outcome == "against" {
                     self.agenda.exhaust_for_technology = true;

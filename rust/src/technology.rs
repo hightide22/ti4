@@ -152,6 +152,78 @@ impl Research {
 }
 
 impl TacticalState {
+    /// Find a legal research payment for a computer player, preferring fewer
+    /// specialty planets. Each candidate is validated by the normal research path.
+    pub fn find_research_plan(&self, seat: Seat) -> Option<(String, Vec<String>, bool)> {
+        fn combinations(
+            planets: &[String],
+            start: usize,
+            count: usize,
+            selected: &mut Vec<String>,
+            test: &mut impl FnMut(&[String]) -> bool,
+        ) -> bool {
+            if selected.len() == count {
+                return test(selected);
+            }
+            for i in start..planets.len() {
+                selected.push(planets[i].clone());
+                if combinations(planets, i + 1, count, selected, test) {
+                    return true;
+                }
+                selected.pop();
+            }
+            false
+        }
+        let planets: Vec<_> = self
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && self.technology.specialties.contains_key(key)
+                    && (self.technology.has(seat, "pa")
+                        || !self.production.exhausted.contains(&(seat, key.1.clone()))))
+                .then(|| key.1.clone())
+            })
+            .collect();
+        let mut cards: Vec<_> = self
+            .technology
+            .catalog
+            .cards
+            .values()
+            .filter(|c| self.technology.available(seat, &c.alias))
+            .collect();
+        cards.sort_by_key(|c| (c.requirements.as_deref().unwrap_or("").len(), &c.alias));
+        for card in cards {
+            let max = card
+                .requirements
+                .as_deref()
+                .unwrap_or("")
+                .len()
+                .min(planets.len());
+            for count in 0..=max {
+                let mut selected = Vec::new();
+                let mut aida_used = false;
+                let found = combinations(&planets, 0, count, &mut selected, &mut |chosen| {
+                    for aida in [false, true] {
+                        if self
+                            .clone()
+                            .research(seat, &card.alias, chosen, aida)
+                            .is_ok()
+                        {
+                            aida_used = aida;
+                            return true;
+                        }
+                    }
+                    false
+                });
+                if found {
+                    return Some((card.alias.clone(), selected, aida_used));
+                }
+            }
+        }
+        None
+    }
+
     fn apply_upgrade_profile(&mut self, seat: Seat, kind: Kind, p: Profile) {
         for unit in self
             .units

@@ -117,6 +117,7 @@ enum Op {
     DirectiveUnit(u64),
     DirectiveGain(Option<ti4_core::agenda::TechnologyGain>),
     DirectiveGrant(String),
+    DirectiveResearch,
     DirectivePlace(bool),
     Predict(Option<String>),
     PredictKeleres(Option<String>),
@@ -799,6 +800,85 @@ impl PlayUi {
                                 ));
                             }
                             format!("Seat {} | Research Grant Reallocation", seat + 1)
+                        }
+                        DirectiveChoice::FreeResearch { remaining, .. } => {
+                            if let Some(tech) = &self.form.tech {
+                                rows.push(row(format!("Research {tech}",), Op::DirectiveResearch));
+                                rows.push(row(
+                                    format!("{} Change technology", mark(false)),
+                                    Op::Tech(tech.clone()),
+                                ));
+                                for (key, &owner) in &state.planet_owners {
+                                    if owner == seat
+                                        && state.technology.specialties.contains_key(key)
+                                        && (state.technology.has(seat, "pa")
+                                            || !state
+                                                .production
+                                                .exhausted
+                                                .contains(&(seat, key.1.clone())))
+                                    {
+                                        rows.push(row(
+                                            format!(
+                                                "{} Specialty {}",
+                                                mark(self.form.specialties.contains(&key.1)),
+                                                key.1
+                                            ),
+                                            Op::Specialty(key.1.clone()),
+                                        ));
+                                    }
+                                }
+                                if state.technology.has(seat, "aida")
+                                    && !state.technology.exhausted.contains(&(seat, "aida".into()))
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "{} AI Development Algorithm",
+                                            mark(self.form.aida)
+                                        ),
+                                        Op::Aida,
+                                    ));
+                                }
+                            } else {
+                                for card in state
+                                    .technology
+                                    .catalog
+                                    .cards
+                                    .values()
+                                    .filter(|c| state.technology.available(seat, &c.alias))
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "{} [{}]",
+                                            if card.name.is_empty() {
+                                                &card.alias
+                                            } else {
+                                                &card.name
+                                            },
+                                            card.requirements.as_deref().unwrap_or("-")
+                                        ),
+                                        Op::Tech(card.alias.clone()),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Decline remaining research", Op::DirectiveGain(None)));
+                            format!(
+                                "Seat {} | Ixthian Artifact | Research {remaining} technologies",
+                                seat + 1
+                            )
+                        }
+                        DirectiveChoice::DestroyInSystem {
+                            system, remaining, ..
+                        } => {
+                            for id in game.directive_system_units(state, seat, *system) {
+                                rows.push(row(
+                                    format!("Destroy {:?} #{id}", state.units[&id].kind),
+                                    Op::DirectiveUnit(id),
+                                ));
+                            }
+                            format!(
+                                "Seat {} | Ixthian Artifact | Destroy {remaining} units",
+                                seat + 1
+                            )
                         }
                         DirectiveChoice::Reclamation { kind, .. } => {
                             rows.push(row(
@@ -2646,6 +2726,22 @@ impl PlayUi {
             Op::Antivirus(play) => {
                 if let Some((holder, _)) = game.pending_antivirus() {
                     match game.resolve_antivirus(holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveResearch => {
+                if let (Some(seat), Some(alias)) = (
+                    game.pending_directive().map(|c| c.seat()),
+                    self.form.tech.clone(),
+                ) {
+                    let decision = ti4_core::agenda::DirectiveDecision::Research {
+                        alias,
+                        specialties: self.form.specialties.clone(),
+                        aida: self.form.aida,
+                    };
+                    match game.resolve_directive(state, board, seat, decision) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }
