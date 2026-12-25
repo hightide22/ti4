@@ -103,6 +103,43 @@ fn blocked_route_and_invalid_cargo_do_not_move_ship() {
 }
 
 #[test]
+fn travel_ban_blocks_only_wormhole_movement() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::new());
+    let mut ship = unit(1, Kind::Carrier, Location::Space(hex(0)));
+    ship.move_value = 1;
+    state.units.insert(1, ship);
+    for h in [hex(0), hex(2)] {
+        state.terrain.insert(
+            h,
+            Terrain {
+                wormholes: ["ALPHA".into()].into(),
+                ..Default::default()
+            },
+        );
+    }
+    assert_eq!(
+        state
+            .route(&board, 1, hex(2), &Abilities::default(), false)
+            .unwrap(),
+        vec![hex(0), hex(2)]
+    );
+    state.enforced_travel_ban = true;
+    assert!(state
+        .route(&board, 1, hex(2), &Abilities::default(), false)
+        .is_none());
+    assert!(state
+        .route(&board, 1, hex(1), &Abilities::default(), false)
+        .is_some());
+    for h in [hex(0), hex(2)] {
+        state.terrain.get_mut(&h).unwrap().wormholes = ["DELTA".into()].into();
+    }
+    assert!(state
+        .route(&board, 1, hex(2), &Abilities::default(), false)
+        .is_some());
+}
+
+#[test]
 fn pickup_along_route_respects_command_tokens() {
     let board = board();
     let mut state = TacticalState::new(BTreeMap::from([(0, 2)]));

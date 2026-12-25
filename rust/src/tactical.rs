@@ -116,6 +116,10 @@ pub struct TacticalState {
     pub planet_owners: BTreeMap<(Hex, String), Seat>,
     pub production: crate::production::Economy,
     pub technology: crate::technology::Research,
+    #[serde(default)]
+    pub conventions_of_war: bool,
+    #[serde(default)]
+    pub enforced_travel_ban: bool,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -146,6 +150,8 @@ impl TacticalState {
             planet_owners: BTreeMap::new(),
             production: Default::default(),
             technology: Default::default(),
+            conventions_of_war: false,
+            enforced_travel_ban: false,
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,
@@ -295,6 +301,27 @@ impl TacticalState {
         result
     }
 
+    fn movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
+        if !self.enforced_travel_ban {
+            return self.adjacent(board, hex);
+        }
+        let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();
+        let holes = self.terrain_at(hex).wormholes;
+        for tile in board.tiles() {
+            if tile.position == hex || result.contains(&tile.position) {
+                continue;
+            }
+            let other = self.terrain_at(tile.position).wormholes;
+            if holes
+                .intersection(&other)
+                .any(|w| w != "ALPHA" && w != "BETA")
+            {
+                result.push(tile.position);
+            }
+        }
+        result
+    }
+
     /// Returns a shortest legal route, including both endpoints. Rift bonus is
     /// at most one; Gravity Drive is an optional additional movement point.
     pub fn route(
@@ -340,7 +367,7 @@ impl TacticalState {
                 continue;
             }
             let current = *path.last()?;
-            for next in self.adjacent(board, current) {
+            for next in self.movement_adjacent(board, current) {
                 let terrain = self.terrain_at(next);
                 if (terrain.supernova && (!abilities.pass_supernova || next == target))
                     || (terrain.asteroid && !abilities.antimass)

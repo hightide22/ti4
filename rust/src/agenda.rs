@@ -30,6 +30,8 @@ const SUPPORTED: &[&str] = &[
     "secret",
     "economic_equality",
     "incentive",
+    "conventions",
+    "travel_ban",
     "mutiny",
     "unconventional",
     "plowshares",
@@ -361,6 +363,49 @@ impl Game {
             .collect();
         match alias {
             "incentive" => self.reveal_bonus_public(if outcome == "for" { 1 } else { 2 }),
+            "conventions" => {
+                if outcome == "for" {
+                    state.conventions_of_war = true;
+                } else {
+                    for vote in &session.votes {
+                        if vote.outcome.as_deref() == Some("against") {
+                            self.discard_actions(vote.seat);
+                        }
+                    }
+                }
+            }
+            "travel_ban" => {
+                if outcome == "for" {
+                    state.enforced_travel_ban = true;
+                } else {
+                    let wormhole_systems: Vec<_> = state
+                        .terrain
+                        .iter()
+                        .filter(|(_, terrain)| !terrain.wormholes.is_empty())
+                        .map(|(&hex, _)| hex)
+                        .collect();
+                    let destroyed: Vec<_> = state
+                        .units
+                        .values()
+                        .filter(|u| {
+                            if u.kind != Kind::Pds {
+                                return false;
+                            }
+                            let Location::Planet { system, .. } = &u.location else {
+                                return false;
+                            };
+                            wormhole_systems.iter().any(|&wormhole| {
+                                *system == wormhole
+                                    || board.neighbors(wormhole).any(|t| t.position == *system)
+                            })
+                        })
+                        .map(|u| u.id)
+                        .collect();
+                    for id in destroyed {
+                        state.units.remove(&id);
+                    }
+                }
+            }
             "economic_equality" => {
                 for seat in 0..self.players.len() {
                     state

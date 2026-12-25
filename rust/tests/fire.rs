@@ -256,6 +256,51 @@ fn bombardment_respects_shields_and_limits_plasma_to_one_roll() {
 }
 
 #[test]
+fn conventions_prevents_bombardment_on_cultural_planets() {
+    use ti4_core::tactical::PlanetInfo;
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .units
+        .insert(1, unit(1, 0, Kind::Dreadnought, Location::Space(h)));
+    for (id, planet, trait_name) in [(2, "a", "CULTURAL"), (3, "b", "INDUSTRIAL")] {
+        state.units.insert(
+            id,
+            unit(
+                id,
+                1,
+                Kind::Infantry,
+                Location::Planet {
+                    system: h,
+                    planet: planet.into(),
+                },
+            ),
+        );
+        state.planet_info.insert(
+            (h, planet.into()),
+            PlanetInfo {
+                trait_name: Some(trait_name.into()),
+                ..Default::default()
+            },
+        );
+    }
+    state.production.profiles.insert(
+        (0, Kind::Dreadnought),
+        Profile {
+            bombardment: Some(Ability {
+                hits_on: 5,
+                dice: 1,
+            }),
+            ..Default::default()
+        },
+    );
+    assert_eq!(FireWindow::bombard_targets(&state, h, 0), vec!["a", "b"]);
+    state.conventions_of_war = true;
+    assert_eq!(FireWindow::bombard_targets(&state, h, 0), vec!["b"]);
+    assert!(FireWindow::bombardment(&state, h, 0, &BTreeMap::from([(1, "a".into())])).is_err());
+}
+
+#[test]
 fn maneuvering_jets_cancels_one_hit_per_cannon_roll() {
     let board = Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"}]}"#).unwrap();
     let h = Hex { q: 0, r: 0 };

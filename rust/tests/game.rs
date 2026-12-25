@@ -467,6 +467,100 @@ fn incentive_program_reveals_an_unused_objective_of_the_voted_stage() {
 }
 
 #[test]
+fn conventions_and_travel_ban_apply_both_outcomes() {
+    use std::collections::BTreeSet;
+    use ti4_core::tactical::{Kind, Location, Terrain};
+    for alias in ["conventions", "travel_ban"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let first = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone();
+        let second = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "economic_equality")
+            .unwrap()
+            .clone();
+        game.agenda.deck = vec![second, first];
+        enter_agenda(&board, &mut state, &mut game);
+        for outcome in ["for", "against"] {
+            let mut game = game.clone();
+            let mut state = state.clone();
+            let voter = game.agenda.current(game.speaker).unwrap();
+            let planet = state
+                .planet_owners
+                .iter()
+                .find(|(k, &s)| {
+                    s == voter && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+                })
+                .unwrap()
+                .0
+                 .1
+                .clone();
+            let hands: Vec<_> = game.players.iter().map(|p| p.actions.len()).collect();
+            let positions: Vec<_> = board.tiles().map(|t| t.position).collect();
+            let wormhole = positions[0];
+            let neighbor = board.neighbors(wormhole).next().unwrap().position;
+            let far = *positions
+                .iter()
+                .find(|&&h| h != wormhole && !board.neighbors(wormhole).any(|t| t.position == h))
+                .unwrap();
+            for t in state.terrain.values_mut() {
+                t.wormholes.clear();
+            }
+            state.terrain.insert(
+                wormhole,
+                Terrain {
+                    wormholes: ["ALPHA".into()].into(),
+                    ..Default::default()
+                },
+            );
+            let template = state.units.values().next().unwrap().clone();
+            for (id, system) in [(10000, wormhole), (10001, neighbor), (10002, far)] {
+                let mut unit = template.clone();
+                unit.id = id;
+                unit.kind = Kind::Pds;
+                unit.location = Location::Planet {
+                    system,
+                    planet: format!("test{id}"),
+                };
+                state.units.insert(id, unit);
+            }
+            game.cast_vote(&mut state, &board, voter, Some(outcome), &[planet].into())
+                .unwrap();
+            for _ in 1..game.players.len() {
+                let seat = game.agenda.current(game.speaker).unwrap();
+                game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                    .unwrap();
+            }
+            if alias == "conventions" {
+                assert_eq!(state.conventions_of_war, outcome == "for");
+                if outcome == "against" {
+                    assert!(game.players[voter].actions.is_empty());
+                    for (seat, player) in
+                        game.players.iter().enumerate().filter(|(s, _)| *s != voter)
+                    {
+                        assert_eq!(player.actions.len(), hands[seat]);
+                    }
+                }
+            } else {
+                assert_eq!(state.enforced_travel_ban, outcome == "for");
+                assert_eq!(state.units.contains_key(&10000), outcome == "for");
+                assert_eq!(state.units.contains_key(&10001), outcome == "for");
+                assert!(state.units.contains_key(&10002));
+            }
+        }
+    }
+}
+
+#[test]
 fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

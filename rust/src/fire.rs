@@ -115,6 +115,15 @@ impl FireWindow {
                 if *h != system {
                     continue;
                 }
+                if state.conventions_of_war
+                    && state
+                        .planet_info
+                        .get(&(*h, planet.clone()))
+                        .and_then(|p| p.trait_name.as_deref())
+                        .is_some_and(|t| t.split(',').any(|v| v.trim() == "CULTURAL"))
+                {
+                    continue;
+                }
                 let shielded = !disables_shields
                     && state.units.values().any(|v| {
                         v.location
