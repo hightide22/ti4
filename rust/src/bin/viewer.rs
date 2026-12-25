@@ -1,5 +1,9 @@
 use macroquad::prelude::*;
-use std::{collections::BTreeMap, fs, path::PathBuf};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::PathBuf,
+};
 use ti4_core::{
     board::Board,
     catalog::{load_players, load_tactical},
@@ -178,6 +182,9 @@ async fn main() {
     let mut battle: Option<Battle> = None;
     let mut battle_choice: Option<(usize, u64)> = None;
     let mut combat_menu = false;
+    let mut fire_team: Option<(usize, String)> = None;
+    let mut fire_team_selected = BTreeSet::new();
+    let mut fire_team_cursor = 0usize;
     let mut space_ready = false;
     let mut landing = false;
     let mut landing_planet: Option<String> = None;
@@ -836,7 +843,12 @@ async fn main() {
                 };
             }
         }
-        if battle.is_some() && game.is_some() && !retreat_picker && is_key_pressed(KeyCode::K) {
+        if battle.is_some()
+            && game.is_some()
+            && !retreat_picker
+            && fire_team.is_none()
+            && is_key_pressed(KeyCode::K)
+        {
             combat_menu = !combat_menu;
         }
         let combat_rows = || -> Vec<(usize, String, String)> {
@@ -854,7 +866,10 @@ async fn main() {
                     continue;
                 };
                 for card in &g.players[owner].actions {
-                    if b.clone().card_effect(side, &card.name).is_ok() {
+                    if (card.name == "Fire Team"
+                        && b.fire_team_dice(side).is_some_and(|d| !d.is_empty()))
+                        || b.clone().card_effect(side, &card.name).is_ok()
+                    {
                         rows.push((
                             side,
                             card.alias.clone(),
@@ -874,7 +889,7 @@ async fn main() {
         } else {
             Vec::new()
         };
-        let combat_input = combat_menu;
+        let combat_input = combat_menu || fire_team.is_some();
         if combat_menu {
             if is_key_pressed(KeyCode::Escape) {
                 combat_menu = false;
@@ -887,10 +902,50 @@ async fn main() {
                         game.as_mut(),
                         battle.as_mut(),
                     ) {
-                        if let Err(e) = g.combat_card(&tactical, b, *side, alias) {
+                        let is_fire_team = b.owner(*side).is_some_and(|owner| {
+                            g.players[owner]
+                                .actions
+                                .iter()
+                                .any(|c| c.alias == *alias && c.name == "Fire Team")
+                        });
+                        if is_fire_team {
+                            fire_team = Some((*side, alias.clone()));
+                            fire_team_selected.clear();
+                            fire_team_cursor = 0;
+                        } else if let Err(e) = g.combat_card(&tactical, b, *side, alias) {
                             notice = e.into();
                         }
                         combat_menu = false;
+                    }
+                }
+            }
+        }
+        if let Some((side, alias)) = fire_team.clone() {
+            let count = battle
+                .as_ref()
+                .and_then(|b| b.fire_team_dice(side))
+                .map_or(0, |d| d.len());
+            if is_key_pressed(KeyCode::Escape) || count == 0 {
+                fire_team = None;
+            } else {
+                if is_key_pressed(KeyCode::Down) {
+                    fire_team_cursor = (fire_team_cursor + 1) % count;
+                }
+                if is_key_pressed(KeyCode::Up) {
+                    fire_team_cursor = (fire_team_cursor + count - 1) % count;
+                }
+                if is_key_pressed(KeyCode::Space) && !fire_team_selected.remove(&fire_team_cursor) {
+                    fire_team_selected.insert(fire_team_cursor);
+                }
+                if is_key_pressed(KeyCode::Enter) && !fire_team_selected.is_empty() {
+                    if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                        match g.play_fire_team(b, side, &alias, &fire_team_selected) {
+                            Ok(()) => {
+                                fire_team = None;
+                                notice = "Fire Team rerolls resolved".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
                     }
                 }
             }
@@ -1812,6 +1867,40 @@ async fn main() {
             }
             draw_text(
                 "Click a card | Escape: close",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
+        if let Some((side, _)) = fire_team.as_ref() {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("FIRE TEAM", 32.0, 45.0, 28.0, SKYBLUE);
+            if let Some(dice) = battle.as_ref().and_then(|b| b.fire_team_dice(*side)) {
+                for (i, die) in dice.iter().enumerate() {
+                    draw_text(
+                        &format!(
+                            "{} [{}] Die {}  |  {}  |  {}+  |  {}",
+                            if i == fire_team_cursor { ">" } else { " " },
+                            if fire_team_selected.contains(&i) {
+                                "x"
+                            } else {
+                                " "
+                            },
+                            i + 1,
+                            die.value,
+                            die.threshold,
+                            if die.hit() { "hit" } else { "miss" }
+                        ),
+                        32.0,
+                        110.0 + i as f32 * 25.0,
+                        18.0,
+                        if i == fire_team_cursor { GOLD } else { WHITE },
+                    );
+                }
+            }
+            draw_text(
+                "Up/Down: select | Space: toggle | Enter: reroll | Escape: cancel",
                 32.0,
                 size.y - 30.0,
                 20.0,

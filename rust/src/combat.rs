@@ -37,6 +37,18 @@ pub enum Outcome {
     MutualDestruction,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct GroundDie {
+    pub value: u8,
+    pub threshold: i16,
+}
+
+impl GroundDie {
+    pub fn hit(self) -> bool {
+        i16::from(self.value) >= self.threshold
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Battle {
     sides: [BTreeMap<UnitId, Combatant>; 2],
@@ -58,6 +70,7 @@ pub struct Battle {
     last_sustain: Option<(usize, UnitId)>,
     played_cards: BTreeSet<(usize, String)>,
     direct_hit_immune: BTreeSet<UnitId>,
+    ground_rolls: Option<[Vec<GroundDie>; 2]>,
 }
 
 impl Battle {
@@ -193,6 +206,7 @@ impl Battle {
             last_sustain: None,
             played_cards: BTreeSet::new(),
             direct_hit_immune: BTreeSet::new(),
+            ground_rolls: None,
         })
     }
 
@@ -204,6 +218,55 @@ impl Battle {
     }
     pub fn close_sustain_reaction(&mut self) {
         self.last_sustain = None;
+    }
+
+    pub fn fire_team_dice(&self, side: usize) -> Option<&[GroundDie]> {
+        if self.space || side > 1 || self.played_cards.contains(&(side, "Fire Team".into())) {
+            return None;
+        }
+        self.ground_rolls.as_ref().map(|r| r[side].as_slice())
+    }
+
+    pub fn validate_fire_team(
+        &self,
+        side: usize,
+        selected: &BTreeSet<usize>,
+    ) -> Result<(), &'static str> {
+        let dice = self
+            .fire_team_dice(side)
+            .ok_or("Fire Team is unavailable")?;
+        if selected.is_empty() || selected.iter().any(|i| *i >= dice.len()) {
+            return Err("Select valid dice to reroll");
+        }
+        Ok(())
+    }
+
+    pub fn reroll_fire_team(
+        &mut self,
+        side: usize,
+        selected: &BTreeSet<usize>,
+        values: &[u8],
+    ) -> Result<(), &'static str> {
+        self.validate_fire_team(side, selected)?;
+        if values.len() != selected.len() || values.iter().any(|v| !(1..=10).contains(v)) {
+            return Err("Invalid reroll dice");
+        }
+        let rolls = self.ground_rolls.as_mut().unwrap();
+        for (&index, &value) in selected.iter().zip(values) {
+            rolls[side][index].value = value;
+        }
+        let hits = rolls
+            .each_ref()
+            .map(|r| r.iter().filter(|d| d.hit()).count() as u32);
+        for side in 0..2 {
+            let hp: u32 = self.sides[side]
+                .values()
+                .map(|u| 1 + u32::from(u.sustain && !u.damaged))
+                .sum();
+            self.pending[side] = hits[1 - side].min(hp);
+        }
+        self.played_cards.insert((side, "Fire Team".into()));
+        Ok(())
     }
 
     pub fn retreat_stage(&self) -> Option<usize> {
@@ -580,6 +643,7 @@ impl Battle {
             return Err("Cannot roll now");
         }
         let mut hits = [0u32; 2];
+        let mut ground_rolls = [Vec::new(), Vec::new()];
         for side in 0..2 {
             let expected: usize = self.sides[side].values().map(|u| usize::from(u.dice)).sum();
             if dice[side].len() != expected || dice[side].iter().any(|d| !(1..=10).contains(d)) {
@@ -593,12 +657,17 @@ impl Battle {
                     } else {
                         0
                     };
-                    if i16::from(*rolls.next().unwrap())
-                        + i16::from(modifiers[side])
-                        + i16::from(self.bonus[side])
-                        + i16::from(fighter_bonus)
-                        >= i16::from(unit.hits_on)
-                    {
+                    let die = GroundDie {
+                        value: *rolls.next().unwrap(),
+                        threshold: i16::from(unit.hits_on)
+                            - i16::from(modifiers[side])
+                            - i16::from(self.bonus[side])
+                            - i16::from(fighter_bonus),
+                    };
+                    if !self.space {
+                        ground_rolls[side].push(die);
+                    }
+                    if die.hit() {
                         hits[side] += 1;
                     }
                 }
@@ -616,6 +685,7 @@ impl Battle {
         }
         self.round += 1;
         self.played_cards.clear();
+        self.ground_rolls = (!self.space).then_some(ground_rolls);
         self.round_end_pending = self.space;
         Ok(())
     }
@@ -642,6 +712,7 @@ impl Battle {
             self.sides[side].remove(&id);
         }
         self.pending[side] -= 1;
+        self.ground_rolls = None;
         Ok(())
     }
 }

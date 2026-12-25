@@ -967,6 +967,27 @@ impl Game {
         Ok(())
     }
 
+    pub fn play_fire_team(
+        &mut self,
+        battle: &mut crate::combat::Battle,
+        side: usize,
+        alias: &str,
+        selected: &BTreeSet<usize>,
+    ) -> Result<(), &'static str> {
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias && c.name == "Fire Team")
+            .ok_or("Fire Team not in hand")?;
+        battle.validate_fire_team(side, selected)?;
+        let rolls: Vec<_> = selected.iter().map(|_| self.roll_d10()).collect();
+        battle.reroll_fire_team(side, selected, &rolls)?;
+        let card = self.players[seat].actions.remove(index);
+        self.action_discard.push(card);
+        Ok(())
+    }
+
     pub fn combat_card(
         &mut self,
         state: &TacticalState,
