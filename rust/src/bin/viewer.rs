@@ -130,10 +130,12 @@ async fn main() {
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
     let artifact_smoke = args.iter().any(|a| a == "--artifact-smoke-test");
+    let redistribution_smoke = args.iter().any(|a| a == "--redistribution-smoke-test");
     let agenda_smoke = rider_smoke
         || xxcha_hero_smoke
         || committee_smoke
         || artifact_smoke
+        || redistribution_smoke
         || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
@@ -4441,7 +4443,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if artifact_smoke {
+                            == if redistribution_smoke {
+                                "redistribution"
+                            } else if artifact_smoke {
                                 "artifact"
                             } else if committee_smoke {
                                 "minister_policy"
@@ -4490,7 +4494,26 @@ async fn main() {
                         target: "player:1".into(),
                     });
                 }
-                g.next_round(&board).unwrap();
+                let redistribution_target = if redistribution_smoke {
+                    let target = tactical
+                        .planets
+                        .iter()
+                        .filter(|(h, _)| !board.is_home_system(**h))
+                        .flat_map(|(h, planets)| {
+                            planets
+                                .iter()
+                                .filter(|p| p.as_str() != "mr")
+                                .map(move |p| (*h, p.clone()))
+                        })
+                        .next()
+                        .expect("Redistribution smoke test needs a non-home planet");
+                    tactical.planet_owners.insert(target.clone(), 0);
+                    g.players[0].points = 3;
+                    Some(target)
+                } else {
+                    None
+                };
+                g.next_round(&board, &tactical).unwrap();
                 if xxcha_hero_smoke {
                     let order = &mut g.agenda.session.as_mut().unwrap().order;
                     order.retain(|&seat| seat != 0);
@@ -4533,6 +4556,33 @@ async fn main() {
                         g.roll_d10();
                     }
                 }
+                if redistribution_smoke {
+                    let target = redistribution_target.as_ref().unwrap();
+                    let first = g.agenda.current(g.speaker).unwrap();
+                    let planet = tactical
+                        .planet_owners
+                        .iter()
+                        .find_map(|(key, &owner)| {
+                            (owner == first
+                                && tactical.production.influence.get(key).copied().unwrap_or(0) > 0)
+                                .then(|| key.1.clone())
+                        })
+                        .unwrap();
+                    g.cast_vote(
+                        &mut tactical,
+                        &board,
+                        first,
+                        Some(&format!("planet:{}", target.1)),
+                        &[planet].into(),
+                    )
+                    .unwrap();
+                    while g.agenda.session.is_some() {
+                        let seat = g.agenda.current(g.speaker).unwrap();
+                        g.cast_vote(&mut tactical, &board, seat, None, &Default::default())
+                            .unwrap();
+                    }
+                    assert!(g.pending_directive().is_some());
+                }
                 if directive_smoke || arms_smoke || defense_smoke || artifact_smoke {
                     let first = g.agenda.current(g.speaker).unwrap();
                     let planet = tactical
@@ -4571,7 +4621,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if artifact_smoke {
+                        .join(if redistribution_smoke {
+                            "rust-redistribution-smoke.png"
+                        } else if artifact_smoke {
                             "rust-artifact-smoke.png"
                         } else if committee_smoke {
                             "rust-committee-smoke.png"

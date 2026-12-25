@@ -255,6 +255,14 @@ impl Bot {
                 DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderTradeGood { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderActionCard { .. } => DirectiveDecision::Place(true),
+                DirectiveChoice::RedistributionChoose { .. } => DirectiveDecision::Player(
+                    *game
+                        .redistribution_candidates()
+                        .iter()
+                        .min_by_key(|&&s| (s != seat, s))
+                        .ok_or("No eligible player")?,
+                ),
+                DirectiveChoice::RedistributionPlace { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::FreeResearch { .. } => state.find_research_plan(seat).map_or(
                     DirectiveDecision::Decline,
                     |(alias, specialties, aida)| DirectiveDecision::Research {
@@ -370,7 +378,7 @@ impl Bot {
                 game.agenda.session.as_ref().is_some_and(|s| {
                     matches!(s.card.alias.as_str(), "fleet_regulations" | "mutiny")
                 });
-            game.resolve_quash(board, seat, play)?;
+            game.resolve_quash(board, state, seat, play)?;
             return Ok(true);
         }
         if let Some((_, holder, _)) = game.pending_political_secret() {

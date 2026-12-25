@@ -3914,7 +3914,7 @@ impl Game {
         Ok(())
     }
 
-    pub fn next_round(&mut self, board: &Board) -> Result<(), &'static str> {
+    pub fn next_round(&mut self, board: &Board, state: &TacticalState) -> Result<(), &'static str> {
         if self.has_pending_discards()
             || self.pending_cybernetic_enhancements().is_some()
             || self.status_pending.is_none()
@@ -3927,13 +3927,18 @@ impl Game {
         {
             self.turns.begin_agenda()?;
             self.status_pending = None;
-            self.open_agenda(board, 1)?;
+            self.open_agenda(board, state, 1)?;
             return Ok(());
         }
         self.begin_draft()
     }
 
-    pub(crate) fn open_agenda(&mut self, board: &Board, number: u8) -> Result<(), &'static str> {
+    pub(crate) fn open_agenda(
+        &mut self,
+        board: &Board,
+        state: &TacticalState,
+        number: u8,
+    ) -> Result<(), &'static str> {
         let limit = self.agenda.deck.len() + self.agenda.discard.len();
         let mut skipped = Vec::new();
         for _ in 0..limit {
@@ -3944,8 +3949,15 @@ impl Game {
             let Some(card) = self.agenda.deck.last() else {
                 break;
             };
-            if self.agenda.laws.is_empty()
-                && matches!(card.alias.as_str(), "constitution" | "abolishment")
+            if (self.agenda.laws.is_empty()
+                && matches!(card.alias.as_str(), "constitution" | "abolishment"))
+                || (card.alias == "redistribution"
+                    && !state
+                        .planet_owners
+                        .keys()
+                        .any(|(h, p)| p != "mr" && !board.is_home_system(*h)))
+                || (card.alias == "classified"
+                    && self.players.iter().all(|p| p.scored_secrets.is_empty()))
             {
                 skipped.push(self.agenda.deck.pop().unwrap());
             } else {

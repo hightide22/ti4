@@ -1710,7 +1710,7 @@ fn status_and_public_scoring_validate_payments() {
         )
         .unwrap();
     }
-    game.next_round(&board).unwrap();
+    game.next_round(&board, &state).unwrap();
     assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
     assert_eq!(game.turns.round(), 2);
 }
@@ -1748,7 +1748,7 @@ fn computer_players_complete_multiple_rounds() {
             if !game.status_started() {
                 game.finish_status(&mut state).unwrap();
             } else if game.pending_allocation().is_none() {
-                game.next_round(&board).unwrap();
+                game.next_round(&board, &state).unwrap();
             } else {
                 panic!("Bot failed to allocate commands");
             }
@@ -2503,7 +2503,7 @@ fn cybernetic_enhancements_adds_one_status_token_before_allocation() {
         )
         .unwrap();
     }
-    game.next_round(&board).unwrap();
+    game.next_round(&board, &state).unwrap();
 }
 
 #[test]
@@ -3666,7 +3666,7 @@ fn enter_agenda(board: &Board, state: &mut ti4_core::tactical::TacticalState, ga
         )
         .unwrap();
     }
-    game.next_round(board).unwrap();
+    game.next_round(board, state).unwrap();
     assert_eq!(game.turns.phase(), &Phase::Agenda);
 }
 
@@ -4006,6 +4006,168 @@ fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
             );
         }
     }
+}
+
+#[test]
+fn colonial_redistribution_elects_only_controlled_nonhome_planets() {
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "redistribution")
+        .unwrap()
+        .clone();
+    let next = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![next, card];
+    let key = state
+        .planets
+        .iter()
+        .filter(|(h, _)| !board.is_home_system(**h))
+        .flat_map(|(h, planets)| {
+            planets
+                .iter()
+                .filter(|p| p.as_str() != "mr")
+                .map(move |p| (*h, p.clone()))
+        })
+        .next()
+        .unwrap();
+    state.planet_owners.insert(key.clone(), 0);
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    unit.id = 9000;
+    unit.owner = 0;
+    unit.location = Location::Planet {
+        system: key.0,
+        planet: key.1.clone(),
+    };
+    state.units.insert(unit.id, unit);
+    game.players[0].points = 3;
+    game.players[1].points = 1;
+    game.players[2].points = 1;
+    enter_agenda(&board, &mut state, &mut game);
+    let options = game.agenda_options(&state);
+    assert!(options
+        .iter()
+        .any(|(id, _)| *id == format!("planet:{}", key.1)));
+    assert!(options.iter().all(|(id, _)| {
+        let p = id.strip_prefix("planet:").unwrap();
+        p != "mr"
+            && state
+                .planet_owners
+                .keys()
+                .any(|(h, name)| name == p && !board.is_home_system(*h))
+    }));
+    while let Some(seat) = game.agenda.current(game.speaker) {
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(_, &owner)| owner == seat)
+            .unwrap()
+            .0
+            .clone();
+        state.production.influence.insert(planet.clone(), 1);
+        let first = game.agenda.session.as_ref().unwrap().votes.is_empty();
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            first.then_some(format!("planet:{}", key.1)).as_deref(),
+            &if first {
+                [planet.1].into()
+            } else {
+                Default::default()
+            },
+        )
+        .unwrap();
+        if game.pending_directive().is_some() {
+            break;
+        }
+    }
+    assert!(!state.units.contains_key(&9000));
+    assert!(matches!(
+        game.pending_directive(),
+        Some(DirectiveChoice::RedistributionChoose { seat: 0, .. })
+    ));
+    assert_eq!(game.redistribution_candidates(), vec![1, 2]);
+    assert!(game
+        .resolve_directive(&mut state, &board, 0, DirectiveDecision::Player(0))
+        .is_err());
+    game.resolve_directive(&mut state, &board, 0, DirectiveDecision::Player(1))
+        .unwrap();
+    assert!(matches!(
+        game.pending_directive(),
+        Some(DirectiveChoice::RedistributionPlace { seat: 1, .. })
+    ));
+    let (mut declined_game, mut declined_state) = (game.clone(), state.clone());
+    declined_game
+        .resolve_directive(
+            &mut declined_state,
+            &board,
+            1,
+            DirectiveDecision::Place(false),
+        )
+        .unwrap();
+    assert_eq!(declined_state.planet_owners[&key], 0);
+    game.resolve_directive(&mut state, &board, 1, DirectiveDecision::Place(true))
+        .unwrap();
+    assert_eq!(state.planet_owners[&key], 1);
+    assert!(state.production.exhausted.contains(&(1, key.1.clone())));
+    assert!(state.units.values().any(|u| u.owner == 1
+        && u.kind == Kind::Infantry
+        && u.location
+            == (Location::Planet {
+                system: key.0,
+                planet: key.1.clone()
+            })));
+}
+
+#[test]
+fn redistribution_without_an_eligible_planet_is_discarded_on_reveal() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let redistribution = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "redistribution")
+        .unwrap()
+        .clone();
+    let next = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![next, redistribution];
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(
+        game.agenda.session.as_ref().unwrap().card.alias,
+        "revolution"
+    );
+    assert!(game
+        .agenda
+        .discard
+        .iter()
+        .any(|c| c.alias == "redistribution"));
 }
 
 #[test]
@@ -4799,7 +4961,7 @@ fn commanders_unlock_and_modify_agenda_votes() {
         let seat = game.agenda.current(game.speaker).unwrap();
         game.players[seat].faction = faction.into();
         if game.pending_quash() == Some(seat) {
-            game.resolve_quash(&board, seat, false).unwrap();
+            game.resolve_quash(&board, &state, seat, false).unwrap();
         }
         let key = state
             .planet_owners
@@ -4862,7 +5024,7 @@ fn xxcha_commander_can_vote_after_public_execution() {
     let target = game.agenda.current(game.speaker).unwrap();
     game.players[target].faction = "xxcha".into();
     if game.pending_quash() == Some(target) {
-        game.resolve_quash(&board, target, false).unwrap();
+        game.resolve_quash(&board, &state, target, false).unwrap();
     }
     let key = state
         .planet_owners
@@ -5512,7 +5674,7 @@ fn quash_replaces_the_revealed_agenda_before_predictions_and_votes() {
         .cast_vote(&mut state, &board, voter, None, &BTreeSet::new())
         .is_err());
     let tokens = game.players[0].strategic;
-    game.resolve_quash(&board, 0, true).unwrap();
+    game.resolve_quash(&board, &state, 0, true).unwrap();
     assert_eq!(game.players[0].strategic, tokens - 1);
     assert_eq!(
         game.agenda.session.as_ref().unwrap().card.alias,
@@ -5520,7 +5682,7 @@ fn quash_replaces_the_revealed_agenda_before_predictions_and_votes() {
     );
     assert!(game.agenda.discard.iter().any(|c| c.alias == first.alias));
     if game.pending_quash().is_some() {
-        game.resolve_quash(&board, 0, false).unwrap();
+        game.resolve_quash(&board, &state, 0, false).unwrap();
     }
     assert_eq!(game.pending_galactic_threat(), Some(1));
 }

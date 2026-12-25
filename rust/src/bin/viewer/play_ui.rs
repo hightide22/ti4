@@ -119,6 +119,7 @@ enum Op {
     DirectiveGrant(String),
     DirectiveResearch,
     DirectivePlace(bool),
+    DirectivePlayer(Seat),
     Predict(Option<String>),
     PredictKeleres(Option<String>),
     Committee(Option<Seat>),
@@ -879,6 +880,26 @@ impl PlayUi {
                                 "Seat {} | Ixthian Artifact | Destroy {remaining} units",
                                 seat + 1
                             )
+                        }
+                        DirectiveChoice::RedistributionChoose { planet, .. } => {
+                            for recipient in game.redistribution_candidates() {
+                                rows.push(row(
+                                    format!("Choose {}", game.players[recipient].faction),
+                                    Op::DirectivePlayer(recipient),
+                                ));
+                            }
+                            format!(
+                                "Seat {} | Colonial Redistribution | Choose recipient for {planet}",
+                                seat + 1
+                            )
+                        }
+                        DirectiveChoice::RedistributionPlace { planet, .. } => {
+                            rows.push(row(
+                                format!("Place 1 infantry on {planet}"),
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Decline placement", Op::DirectivePlace(false)));
+                            format!("Seat {} | Colonial Redistribution", seat + 1)
                         }
                         DirectiveChoice::Reclamation { kind, .. } => {
                             rows.push(row(
@@ -2799,6 +2820,19 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DirectivePlayer(recipient) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Player(recipient),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::DirectivePlace(place) => {
                 if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
                     match game.resolve_directive(
@@ -2834,7 +2868,7 @@ impl PlayUi {
             }
             Op::Quash(play) => {
                 if let Some(seat) = game.pending_quash() {
-                    match game.resolve_quash(board, seat, play) {
+                    match game.resolve_quash(board, state, seat, play) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }
@@ -3221,7 +3255,7 @@ impl PlayUi {
                     self.mode(Mode::Allocate(seat, count));
                     self.form.allocation.tactical = count;
                 } else {
-                    match game.next_round(board) {
+                    match game.next_round(board, state) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }

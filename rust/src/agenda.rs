@@ -71,6 +71,7 @@ const SUPPORTED: &[&str] = &[
     "grant_reallocation",
     "committee",
     "artifact",
+    "redistribution",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -182,6 +183,16 @@ pub enum DirectiveChoice {
         system: Hex,
         remaining: u8,
     },
+    RedistributionChoose {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    },
+    RedistributionPlace {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -207,6 +218,8 @@ impl DirectiveChoice {
             | Self::CommanderActionCard { seat }
             | Self::FreeResearch { seat, .. }
             | Self::DestroyInSystem { seat, .. }
+            | Self::RedistributionChoose { seat, .. }
+            | Self::RedistributionPlace { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -220,6 +233,7 @@ pub enum DirectiveDecision {
     Grant(String),
     Decline,
     Place(bool),
+    Player(Seat),
     Research {
         alias: String,
         specialties: Vec<String>,
@@ -278,6 +292,8 @@ pub struct State {
     pub galactic_threat_used: bool,
     #[serde(default)]
     pub artifact_roll: Option<u8>,
+    #[serde(default)]
+    pub home_systems: BTreeSet<Hex>,
 }
 
 impl State {
@@ -301,6 +317,11 @@ impl State {
         if homes.len() != count {
             return Err("Invalid agenda seating");
         }
+        self.home_systems = board
+            .tiles()
+            .filter(|t| board.is_home_system(t.position))
+            .map(|t| t.position)
+            .collect();
         let mut order: Vec<_> = (0..count).collect();
         order.sort_by(|&a, &b| {
             let angle = |i: usize| {
@@ -357,6 +378,36 @@ impl State {
 }
 
 impl Game {
+    pub fn redistribution_candidates(&self) -> Vec<Seat> {
+        let Some(minimum) = self.players.iter().map(|p| p.points).min() else {
+            return Vec::new();
+        };
+        self.players
+            .iter()
+            .enumerate()
+            .filter_map(|(seat, p)| (p.points == minimum).then_some(seat))
+            .collect()
+    }
+
+    fn can_place_redistribution(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+        planet: &str,
+    ) -> bool {
+        !state
+            .planet_info
+            .get(&(system, planet.into()))
+            .is_some_and(|p| p.blocked)
+            && state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind == Kind::Infantry)
+                .count()
+                < crate::production::limit(Kind::Infantry).unwrap_or(usize::MAX)
+    }
+
     fn unit_system(state: &TacticalState, id: u64) -> Option<Hex> {
         match &state.units.get(&id)?.location {
             Location::Space(h) | Location::Planet { system: h, .. } => Some(*h),
@@ -555,6 +606,7 @@ impl Game {
     pub fn resolve_quash(
         &mut self,
         board: &Board,
+        state: &TacticalState,
         seat: Seat,
         play: bool,
     ) -> Result<(), &'static str> {
@@ -568,7 +620,7 @@ impl Game {
         let mut next = self.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
         next.spend_strategy_token(seat)?;
-        next.open_agenda(board, old.number)?;
+        next.open_agenda(board, state, old.number)?;
         next.agenda.discard.push(old.card);
         *self = next;
         Ok(())
@@ -1039,6 +1091,53 @@ impl Game {
                 game.agenda.directives.pop_front();
             }
             (
+                DirectiveChoice::RedistributionChoose { system, planet, .. },
+                DirectiveDecision::Player(recipient),
+            ) => {
+                if !game.redistribution_candidates().contains(&recipient)
+                    || next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
+                {
+                    return Err("Choose a player with the fewest victory points");
+                }
+                game.agenda.directives.pop_front();
+                if game.can_place_redistribution(&next, recipient, system, &planet) {
+                    game.agenda
+                        .directives
+                        .push_front(DirectiveChoice::RedistributionPlace {
+                            seat: recipient,
+                            system,
+                            planet,
+                        });
+                }
+            }
+            (
+                DirectiveChoice::RedistributionPlace { system, planet, .. },
+                DirectiveDecision::Place(place),
+            ) => {
+                if place {
+                    if !game.can_place_redistribution(&next, seat, system, &planet) {
+                        return Err("Infantry cannot be placed on this planet");
+                    }
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        Kind::Infantry,
+                        Location::Planet {
+                            system,
+                            planet: planet.clone(),
+                        },
+                    )?;
+                    let key = (system, planet.clone());
+                    if next.planet_owners.insert(key, seat) != Some(seat) {
+                        next.production.exhausted.insert((seat, planet));
+                        if game.players[seat].faction == "saar" {
+                            next.production.gain_trade_goods(seat, 1);
+                        }
+                    }
+                }
+                game.agenda.directives.pop_front();
+            }
+            (
                 DirectiveChoice::DestroyInSystem {
                     system, remaining, ..
                 },
@@ -1245,6 +1344,14 @@ impl Game {
                 .laws
                 .iter()
                 .map(|law| (format!("law:{}", law.card.alias), law.card.name.clone()))
+                .collect(),
+            _ if s.card.alias == "redistribution" => state
+                .planet_owners
+                .keys()
+                .filter(|(system, planet)| {
+                    planet != "mr" && !self.agenda.home_systems.contains(system)
+                })
+                .map(|(_, planet)| (format!("planet:{planet}"), planet.clone()))
                 .collect(),
             "Elect Planet" => state
                 .planets
@@ -1497,6 +1604,36 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "redistribution" => {
+                let planet = outcome
+                    .strip_prefix("planet:")
+                    .ok_or("Missing elected planet")?;
+                let (system, owner) = state
+                    .planet_owners
+                    .iter()
+                    .find_map(|((h, p), &owner)| (p == planet).then_some((*h, owner)))
+                    .ok_or("Elected planet is not controlled")?;
+                if planet == "mr" || board.is_home_system(system) {
+                    return Err("Choose a non-home planet other than Mecatol Rex");
+                }
+                state.units.retain(|_, u| {
+                    !matches!(&u.location,
+                    Location::Planet { system: h, planet: p } if *h == system && p == planet)
+                });
+                if !state
+                    .planet_info
+                    .get(&(system, planet.into()))
+                    .is_some_and(|p| p.blocked)
+                {
+                    self.agenda
+                        .directives
+                        .push_back(DirectiveChoice::RedistributionChoose {
+                            seat: owner,
+                            system,
+                            planet: planet.into(),
+                        });
+                }
+            }
             "artifact" => {
                 if outcome == "for" {
                     self.resolve_ixthian_artifact(state, board)?;
@@ -1977,7 +2114,7 @@ impl Game {
             let owner = note.owner;
             if predicted == outcome {
                 self.draw_actions(holder, 1);
-                *state.production.trade_goods.entry(holder).or_default() += 2;
+                state.production.gain_trade_goods(holder, 2);
             }
             self.notes[*index].holder = owner;
         }
@@ -2027,7 +2164,7 @@ impl Game {
         number: u8,
     ) -> Result<(), &'static str> {
         if number == 1 {
-            self.open_agenda(board, 2)?;
+            self.open_agenda(board, state, 2)?;
         } else {
             self.agenda.galactic_threat_used = false;
             if self.agenda.ready_three {
