@@ -150,6 +150,23 @@ fn salvage_converts_the_defeated_players_commodities_to_trade_goods() {
     assert_eq!(game.players[1].commodities, 0);
     assert!(game.players[0].actions.is_empty());
     assert!(battle.salvage_opponent(0).is_none());
+    state.terrain.entry(h).or_default().gravity_rift = true;
+    game.players[1].points = 5;
+    game.players[0].secrets = ["btv", "sar"]
+        .into_iter()
+        .map(|alias| {
+            let mut c = card(alias, alias);
+            c.phase = "Action".into();
+            c.points = 1;
+            c
+        })
+        .collect();
+    game.record_combat_secrets(&state, &board, &battle);
+    let (owner, choices) = game.action_secret_window().unwrap();
+    assert_eq!(owner, 0);
+    assert_eq!(choices.len(), 2);
+    game.score_action_secret(0, "btv").unwrap();
+    assert!(game.score_action_secret(0, "sar").is_err());
 }
 
 #[test]

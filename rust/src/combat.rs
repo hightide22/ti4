@@ -106,6 +106,7 @@ impl Battle {
         }
         let mut battle = Self::new(sides)?;
         battle.owners = [Some(attacker), defender];
+        battle.system = Some(target);
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
         Ok(Some(battle))
@@ -234,6 +235,13 @@ impl Battle {
 
     pub fn owner(&self, side: usize) -> Option<Seat> {
         self.owners.get(side).copied().flatten()
+    }
+
+    pub fn system(&self) -> Option<Hex> {
+        self.system
+    }
+    pub fn is_space(&self) -> bool {
+        self.space
     }
 
     fn set_faction_bonuses(&mut self, state: &TacticalState) {

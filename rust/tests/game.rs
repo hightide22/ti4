@@ -38,6 +38,48 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn last_player_to_pass_can_score_prove_endurance() {
+    let Some((_, state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for player in &mut game.players {
+        player.secrets.push(ti4_core::game::Card {
+            alias: "pe".into(),
+            name: "Prove Endurance".into(),
+            text: String::new(),
+            points: 1,
+            phase: "Action".into(),
+            source: "pok".into(),
+        });
+    }
+    let last = loop {
+        let seat = game.turns.active();
+        let unused = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c));
+        if let Some(card) = unused {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break seat;
+        }
+    };
+    let (owner, aliases) = game.action_secret_window().unwrap();
+    assert_eq!(owner, last);
+    assert_eq!(aliases, &["pe".to_string()]);
+    assert!(game.score_action_secret((last + 1) % 3, "pe").is_err());
+    game.score_action_secret(last, "pe").unwrap();
+    assert_eq!(game.players[last].points, 1);
+    assert!(game.action_secret_window().is_none());
+}
+
+#[test]
 fn strategy_resolution_is_atomic_and_rotates_secondary_offers() {
     let Some((board, mut state, mut game)) = setup() else {
         return;

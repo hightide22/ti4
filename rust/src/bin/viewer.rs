@@ -91,6 +91,7 @@ async fn main() {
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
+    let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
@@ -249,6 +250,40 @@ async fn main() {
     let mut manual = false;
     let mut drag: Option<Vec2> = None;
     let mut frames = 0;
+    let mut action_secret_cursor = 0usize;
+    if secret_smoke {
+        let g = game.as_mut().expect("Secret smoke test needs a game");
+        for card in [1, 2, 3, 4, 5, 6] {
+            g.pick(card).unwrap();
+        }
+        for p in &mut g.players {
+            p.secrets.push(ti4_core::game::Card {
+                alias: "pe".into(),
+                name: "Prove Endurance".into(),
+                text: String::new(),
+                points: 1,
+                phase: "Action".into(),
+                source: "pok".into(),
+            });
+        }
+        loop {
+            let seat = g.turns.active();
+            if let Some(card) = g
+                .turns
+                .cards(seat)
+                .unwrap()
+                .iter()
+                .copied()
+                .find(|&c| !g.turns.used(seat, c))
+            {
+                g.turns.use_strategy(card, false).unwrap();
+            }
+            g.end_turn(&tactical).unwrap();
+            if g.action_secret_window().is_some() {
+                break;
+            }
+        }
+    }
     loop {
         let save_path = root.join("saves/rust-game.json");
         if feedback_frames > 0 {
@@ -304,6 +339,87 @@ async fn main() {
             }
         }
         let size = vec2(screen_width(), screen_height());
+        if let Some((owner, aliases)) = game.as_ref().and_then(|g| g.action_secret_window()) {
+            let aliases = aliases.to_vec();
+            let g = game.as_mut().unwrap();
+            if human.is_some_and(|h| h != owner) {
+                let _ = g.score_action_secret(owner, &aliases[0]);
+                action_secret_cursor = 0;
+                next_frame().await;
+                continue;
+            }
+            action_secret_cursor %= aliases.len();
+            if is_key_pressed(KeyCode::Down) {
+                action_secret_cursor = (action_secret_cursor + 1) % aliases.len();
+            }
+            if is_key_pressed(KeyCode::Up) {
+                action_secret_cursor = (action_secret_cursor + aliases.len() - 1) % aliases.len();
+            }
+            if is_key_pressed(KeyCode::Enter) {
+                match g.score_action_secret(owner, &aliases[action_secret_cursor]) {
+                    Ok(()) => {
+                        action_secret_cursor = 0;
+                        notice = "Secret objective scored".into();
+                    }
+                    Err(e) => notice = e.into(),
+                }
+            } else if is_key_pressed(KeyCode::D) {
+                let _ = g.decline_action_secret();
+                action_secret_cursor = 0;
+            }
+            clear_background(Color::from_rgba(8, 13, 23, 255));
+            draw_text(
+                &format!("PLAYER {} | ACTION SECRET OBJECTIVE", owner + 1),
+                32.0,
+                45.0,
+                28.0,
+                SKYBLUE,
+            );
+            for (i, alias) in aliases.iter().enumerate() {
+                let name = g.players[owner]
+                    .secrets
+                    .iter()
+                    .find(|c| &c.alias == alias)
+                    .map(|c| c.name.as_str())
+                    .unwrap_or(alias);
+                draw_text(
+                    &format!(
+                        "{} {name}",
+                        if i == action_secret_cursor { ">" } else { " " }
+                    ),
+                    32.0,
+                    110.0 + i as f32 * 28.0,
+                    20.0,
+                    if i == action_secret_cursor {
+                        GOLD
+                    } else {
+                        WHITE
+                    },
+                );
+            }
+            draw_text(
+                "Up/Down: select | Enter: score | D: decline",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+            if secret_smoke {
+                frames += 1;
+                if frames == 12 {
+                    let directory = root.join("previews");
+                    fs::create_dir_all(&directory).unwrap();
+                    get_screen_data().export_png(
+                        &directory
+                            .join("rust-action-secret-smoke.png")
+                            .to_string_lossy(),
+                    );
+                    std::process::exit(0);
+                }
+            }
+            next_frame().await;
+            continue;
+        }
         let panel = 280.0_f32.min(size.x * 0.32);
         let area = size.x - panel;
         if (!manual && size != last_size) || is_key_pressed(KeyCode::F) {
@@ -1171,6 +1287,9 @@ async fn main() {
         {
             if let Some(b) = battle.take() {
                 let outcome = b.outcome();
+                if let Some(g) = game.as_mut() {
+                    g.record_combat_secrets(&tactical, &board, &b);
+                }
                 if b.apply(&mut tactical).is_ok() {
                     if let Some(planet) = ground_battle.take() {
                         if outcome == Outcome::Winner(0) {

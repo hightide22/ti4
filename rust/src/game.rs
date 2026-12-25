@@ -290,6 +290,8 @@ pub struct Game {
     #[serde(default)]
     pub agenda: agenda::State,
     pub(crate) traded_with: BTreeSet<Seat>,
+    #[serde(default)]
+    action_secret_windows: Vec<(Seat, Vec<String>)>,
     public_deck: Vec<Card>,
     action_deck: Vec<Card>,
     action_discard: Vec<Card>,
@@ -348,6 +350,7 @@ impl Game {
             custodians_removed: false,
             agenda: agenda::State::new(decks.agendas),
             traded_with: BTreeSet::new(),
+            action_secret_windows: Vec::new(),
             public_deck: decks.public,
             action_deck: decks.actions,
             action_discard: Vec::new(),
@@ -450,6 +453,7 @@ impl Game {
 
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
+            && self.action_secret_windows.is_empty()
             && self.strategy.is_none()
             && self.exploration.pending.is_empty()
             && self.custodians.is_none()
@@ -1628,8 +1632,136 @@ impl Game {
         Ok(())
     }
 
+    fn open_action_secrets(&mut self, events: &[(Seat, &str)]) {
+        if !self.action_secret_windows.is_empty() {
+            return;
+        }
+        let mut by_seat = BTreeMap::<Seat, Vec<String>>::new();
+        for &(seat, alias) in events {
+            if self.players.get(seat).is_some_and(|p| {
+                p.secrets
+                    .iter()
+                    .any(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+            }) {
+                let aliases = by_seat.entry(seat).or_default();
+                if !aliases.iter().any(|a| a == alias) {
+                    aliases.push(alias.into());
+                }
+            }
+        }
+        self.action_secret_windows = by_seat.into_iter().collect();
+    }
+
+    pub fn record_combat_secrets(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        battle: &crate::combat::Battle,
+    ) {
+        use crate::combat::Outcome;
+        if battle.outcome() == Outcome::Ongoing {
+            return;
+        }
+        let Some(system) = battle.system() else {
+            return;
+        };
+        let mut events = Vec::new();
+        if battle.is_space() {
+            for side in 0..2 {
+                if let (Some(owner), Some(units)) = (battle.owner(side), battle.side(side)) {
+                    let ships = units
+                        .keys()
+                        .filter(|id| {
+                            state
+                                .units
+                                .get(id)
+                                .is_some_and(|u| u.kind.is_ship() && u.kind != Kind::Fighter)
+                        })
+                        .count();
+                    if ships >= 3 {
+                        events.push((owner, "dyp"));
+                    }
+                }
+            }
+        }
+        if let Outcome::Winner(side) = battle.outcome() {
+            if let (Some(winner), Some(loser)) = (battle.owner(side), battle.owner(1 - side)) {
+                if self
+                    .players
+                    .iter()
+                    .all(|p| p.points <= self.players[loser].points)
+                {
+                    events.push((winner, "sar"));
+                }
+                let terrain = state.terrain.get(&system).cloned().unwrap_or_default();
+                if terrain.asteroid || terrain.supernova || terrain.nebula || terrain.gravity_rift {
+                    events.push((winner, "btv"));
+                }
+                if board.get(system).is_some_and(|t| {
+                    t.faction
+                        .as_ref()
+                        .is_some_and(|f| f != &self.players[winner].faction)
+                }) {
+                    events.push((winner, "dts"));
+                }
+                if battle.is_space()
+                    && battle.side(side).is_some_and(|units| {
+                        units.keys().any(|id| {
+                            state
+                                .units
+                                .get(id)
+                                .is_some_and(|u| u.kind == Kind::Flagship)
+                        })
+                    })
+                {
+                    events.push((winner, "uf"));
+                }
+            }
+        }
+        self.open_action_secrets(&events);
+    }
+
+    pub fn action_secret_window(&self) -> Option<(Seat, &[String])> {
+        self.action_secret_windows
+            .first()
+            .map(|(seat, aliases)| (*seat, aliases.as_slice()))
+    }
+
+    pub fn decline_action_secret(&mut self) -> Result<(), &'static str> {
+        if self.action_secret_windows.is_empty() {
+            return Err("No action objective window");
+        }
+        self.action_secret_windows.remove(0);
+        Ok(())
+    }
+
+    pub fn score_action_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
+        let (owner, aliases) = self
+            .action_secret_window()
+            .ok_or("No action objective window")?;
+        if owner != seat || !aliases.iter().any(|a| a == alias) {
+            return Err("Objective is not eligible");
+        }
+        let player = &mut self.players[seat];
+        let index = player
+            .secrets
+            .iter()
+            .position(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+            .ok_or("Secret objective unavailable")?;
+        let card = player.secrets.remove(index);
+        player.points = player.points.saturating_add(card.points);
+        player.scored_secrets.push(card);
+        self.action_secret_windows.remove(0);
+        if player.points >= 10 {
+            self.winner = Some(seat);
+            self.action_secret_windows.clear();
+        }
+        Ok(())
+    }
+
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if self.strategy.is_some()
+            || !self.action_secret_windows.is_empty()
             || state.active.is_some()
             || self.winner.is_some()
             || !self.exploration.pending.is_empty()
@@ -1637,7 +1769,11 @@ impl Game {
         {
             return Err("Finish the current action first");
         }
+        let seat = self.turns.active();
         self.turns.end_turn()?;
+        if self.turns.phase() == &Phase::Status {
+            self.open_action_secrets(&[(seat, "pe")]);
+        }
         self.traded_with.clear();
         Ok(())
     }
@@ -1975,7 +2111,8 @@ impl Game {
         alias: &str,
         payment: &ScorePayment,
     ) -> Result<(), &'static str> {
-        if self.turns.phase() != &Phase::Status
+        if !self.action_secret_windows.is_empty()
+            || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
             || self.winner.is_some()
             || self.scored_status.contains(&seat)
@@ -1999,7 +2136,8 @@ impl Game {
         alias: &str,
         discard: &[String],
     ) -> Result<(), &'static str> {
-        if self.turns.phase() != &Phase::Status
+        if !self.action_secret_windows.is_empty()
+            || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
             || self.winner.is_some()
             || self.scored_secret_status.contains(&seat)
@@ -2044,7 +2182,8 @@ impl Game {
 
     /// Start command allocation after status scoring has finished.
     pub fn finish_status(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
-        if self.turns.phase() != &Phase::Status
+        if !self.action_secret_windows.is_empty()
+            || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
             || self.winner.is_some()
         {
