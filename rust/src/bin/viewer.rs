@@ -167,6 +167,7 @@ async fn main() {
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
     let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
     let starting_secret_smoke = args.iter().any(|a| a == "--starting-secret-smoke-test");
+    let starting_technology_smoke = args.iter().any(|a| a == "--starting-technology-smoke-test");
     let secret_discard_smoke = args.iter().any(|a| a == "--secret-discard-smoke-test");
     let action_discard_smoke = args.iter().any(|a| a == "--action-discard-smoke-test");
     let mitosis_smoke = args.iter().any(|a| a == "--mitosis-smoke-test");
@@ -211,7 +212,18 @@ async fn main() {
     let board = if let Some((board, _)) = setup_result {
         board
     } else {
-        Board::from_json(&fs::read_to_string(map).expect("Cannot read map")).expect("Invalid map")
+        let board = Board::from_json(&fs::read_to_string(map).expect("Cannot read map"))
+            .expect("Invalid map");
+        if starting_technology_smoke {
+            let factions = ti4_core::catalog::load_faction_setup(&resources).unwrap();
+            let picks: Vec<_> = ["keleresm", "argent", "winnu"]
+                .iter()
+                .map(|alias| factions.iter().find(|f| f.alias == *alias).unwrap().clone())
+                .collect();
+            board.with_factions(&picks).unwrap()
+        } else {
+            board
+        }
     };
     let mut tactical = load_tactical(&board, &resources).expect("Cannot load tactical catalog");
     let mut game = if args.iter().any(|a| a == "--sandbox")
@@ -4010,6 +4022,24 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-secret-discard-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if starting_technology_smoke {
+            frames += 1;
+            if frames == 12 {
+                assert!(game
+                    .as_ref()
+                    .unwrap()
+                    .starting_technology_choice(&tactical)
+                    .is_some());
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-starting-technology-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

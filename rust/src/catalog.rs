@@ -56,14 +56,10 @@ struct Faction {
 
 pub fn load_faction_setup(resources: &Path) -> Result<Vec<crate::board::FactionSetup>, String> {
     let mut result = Vec::new();
-    for file in ["base.json", "pok.json"] {
+    for file in ["base.json", "pok.json", "keleres.json"] {
         let entries: Vec<crate::board::FactionSetup> =
             read(&resources.join("data/factions").join(file))?;
-        result.extend(
-            entries
-                .into_iter()
-                .filter(|f| !f.alias.starts_with("keleres")),
-        );
+        result.extend(entries);
     }
     result.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(result)
@@ -423,7 +419,10 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
             .owned
             .insert(seat, faction.starting_tech.iter().cloned().collect());
         state.production.fleet_supply.insert(seat, 3);
-        state.production.trade_goods.insert(seat, 0);
+        state
+            .production
+            .trade_goods
+            .insert(seat, u16::from(alias.starts_with("keleres")));
         if alias == "muaat" || faction.starting_tech.iter().any(|t| t == "ws") {
             state.production.war_sun.insert(seat);
         }

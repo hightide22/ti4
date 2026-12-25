@@ -3546,15 +3546,20 @@ fn starter_setup_loads_each_supported_faction() {
     let factions = ti4_core::catalog::load_faction_setup(&resources).unwrap();
     assert!(factions.len() >= 20);
     for faction in &factions {
-        let mut picks = vec![faction.clone()];
-        picks.extend(
-            factions
-                .iter()
-                .filter(|f| f.alias != faction.alias)
-                .take(2)
-                .cloned(),
-        );
-        let configured = board.with_factions(&picks).unwrap();
+        let configured = factions
+            .iter()
+            .filter(|f| f.alias != faction.alias)
+            .find_map(|second| {
+                factions
+                    .iter()
+                    .filter(|f| f.alias != faction.alias && f.alias != second.alias)
+                    .find_map(|third| {
+                        board
+                            .with_factions(&[faction.clone(), second.clone(), third.clone()])
+                            .ok()
+                    })
+            })
+            .unwrap_or_else(|| panic!("No valid setup for {}", faction.alias));
         let state = load_tactical(&configured, &resources)
             .unwrap_or_else(|e| panic!("{}: {e}", faction.alias));
         assert_eq!(state.technology.factions[&0], faction.alias);
@@ -3567,6 +3572,64 @@ fn starter_setup_loads_each_supported_faction() {
             factions[1].clone()
         ])
         .is_err());
+}
+
+#[test]
+fn council_setup_waits_for_other_starting_technologies() {
+    let Some((board, _, _)) = setup() else { return };
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    let factions = ti4_core::catalog::load_faction_setup(&resources).unwrap();
+    let faction = |alias: &str| factions.iter().find(|f| f.alias == alias).unwrap().clone();
+    assert!(board
+        .with_factions(&[faction("keleresm"), faction("mentak"), faction("sol")])
+        .is_err());
+    assert!(board
+        .with_factions(&[faction("keleresm"), faction("keleresx"), faction("sol")])
+        .is_err());
+    let board = board
+        .with_factions(&[faction("keleresm"), faction("argent"), faction("winnu")])
+        .unwrap();
+    let mut state = load_tactical(&board, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&board, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    common::finish_starting_secrets(&mut game);
+    assert!(game.pick(1).is_err());
+    assert_eq!(game.players[0].commodities, 2);
+    assert_eq!(state.production.trade_goods[&0], 1);
+    let (seat, _) = game.starting_technology_choice(&state).unwrap();
+    assert_eq!(seat, 1);
+    assert!(game
+        .choose_starting_technology(&mut state, 0, Some("nm"))
+        .is_err());
+    game.choose_starting_technology(&mut state, 1, Some("nm"))
+        .unwrap();
+    game.choose_starting_technology(&mut state, 1, Some("st"))
+        .unwrap();
+    game.choose_starting_technology(&mut state, 2, Some("amd"))
+        .unwrap();
+    let (seat, options) = game.starting_technology_choice(&state).unwrap();
+    assert_eq!(seat, 0);
+    assert_eq!(options, vec!["amd", "nm", "st"]);
+    assert!(game
+        .choose_starting_technology(&mut state, 0, Some("iihq"))
+        .is_err());
+    game.choose_starting_technology(&mut state, 0, Some("st"))
+        .unwrap();
+    game.choose_starting_technology(&mut state, 0, Some("amd"))
+        .unwrap();
+    assert!(game.starting_technology_choice(&state).is_none());
+    assert!(state.technology.has(0, "st"));
+    assert!(state.production.sarween.contains(&0));
+    assert!(game.pick(1).is_ok());
 }
 
 fn enter_agenda(board: &Board, state: &mut ti4_core::tactical::TacticalState, game: &mut Game) {

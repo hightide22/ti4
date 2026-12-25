@@ -363,6 +363,13 @@ impl Bot {
             game.choose_exploration_trait(seat, &trait_name)?;
             return Ok(true);
         }
+        if let Some((seat, options)) = game.starting_technology_choice(state) {
+            if seat == human {
+                return Ok(false);
+            }
+            game.choose_starting_technology(state, seat, options.first().map(String::as_str))?;
+            return Ok(true);
+        }
         if let Some((seat, cards)) = game.starting_secret_choice() {
             if seat == human {
                 return Ok(false);

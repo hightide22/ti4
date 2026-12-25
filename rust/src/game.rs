@@ -484,6 +484,10 @@ pub struct Game {
     #[serde(default)]
     starting_secrets: BTreeMap<Seat, Vec<Card>>,
     #[serde(default)]
+    starting_technology: BTreeMap<Seat, (Vec<String>, u8)>,
+    #[serde(default)]
+    keleres_starting_technology: Option<(Seat, u8)>,
+    #[serde(default)]
     secret_discards: Vec<Seat>,
     #[serde(default)]
     action_card_discards: Vec<Seat>,
@@ -547,14 +551,34 @@ impl Game {
         let turns = TurnOrder::new(players.len(), speaker)?;
         let factions: Vec<_> = players.iter().map(|(f, _)| f.clone()).collect();
         let notes = crate::promissory::starting_notes(&factions);
+        let mut starting_technology = BTreeMap::new();
+        for (seat, faction) in factions.iter().enumerate() {
+            let (options, count): (&[&str], u8) = match faction.as_str() {
+                "argent" => (&["nm", "st", "ps"], 2),
+                "winnu" => (&["amd", "det", "nm", "pa", "st", "sdn", "ps", "aida"], 1),
+                _ => (&[], 0),
+            };
+            if count > 0 {
+                starting_technology
+                    .insert(seat, (options.iter().map(|s| (*s).into()).collect(), count));
+            }
+        }
+        let keleres_starting_technology = factions
+            .iter()
+            .position(|f| f.starts_with("keleres"))
+            .map(|s| (s, 2));
         let mut game = Self {
             turns,
             players: players
                 .into_iter()
                 .map(|(faction, commodity_limit)| Player {
+                    commodities: if faction.starts_with("keleres") {
+                        commodity_limit
+                    } else {
+                        0
+                    },
                     faction,
                     commodity_limit,
-                    commodities: 0,
                     strategic: 2,
                     points: 0,
                     actions: Vec::new(),
@@ -597,6 +621,8 @@ impl Game {
             relic_deck: decks.relics,
             secret_deck: decks.secrets,
             starting_secrets: BTreeMap::new(),
+            starting_technology,
+            keleres_starting_technology,
             secret_discards: Vec::new(),
             action_card_discards: Vec::new(),
             mitosis: Vec::new(),
@@ -649,6 +675,75 @@ impl Game {
             .iter()
             .next()
             .map(|(&seat, cards)| (seat, cards.as_slice()))
+    }
+
+    /// Resolve other factions' starting choices before the Council chooses its technologies.
+    pub fn starting_technology_choice(&self, state: &TacticalState) -> Option<(Seat, Vec<String>)> {
+        if let Some((&seat, (options, _))) = self.starting_technology.iter().next() {
+            return Some((seat, options.clone()));
+        }
+        let (seat, _) = self.keleres_starting_technology?;
+        let mut options = BTreeSet::new();
+        for (&other, owned) in &state.technology.owned {
+            if other != seat {
+                for alias in owned {
+                    if state
+                        .technology
+                        .catalog
+                        .cards
+                        .get(alias)
+                        .is_some_and(|t| t.faction.is_none())
+                        && state.technology.can_gain(seat, alias)
+                    {
+                        options.insert(alias.clone());
+                    }
+                }
+            }
+        }
+        Some((seat, options.into_iter().collect()))
+    }
+
+    pub fn choose_starting_technology(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        alias: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let (current, options) = self
+            .starting_technology_choice(state)
+            .ok_or("No starting technology choice")?;
+        if current != seat {
+            return Err("It is not this player's choice");
+        }
+        let Some(alias) = alias else {
+            if options.is_empty()
+                && self
+                    .keleres_starting_technology
+                    .is_some_and(|(s, _)| s == seat)
+                && self.starting_technology.is_empty()
+            {
+                self.keleres_starting_technology = None;
+                return Ok(());
+            }
+            return Err("Choose an offered technology");
+        };
+        if !options.iter().any(|t| t == alias) {
+            return Err("Choose an offered technology");
+        }
+        state.gain_technology(seat, alias)?;
+        if let Some((options, remaining)) = self.starting_technology.get_mut(&seat) {
+            options.retain(|t| t != alias);
+            *remaining -= 1;
+            if *remaining == 0 {
+                self.starting_technology.remove(&seat);
+            }
+        } else if let Some((_, remaining)) = self.keleres_starting_technology.as_mut() {
+            *remaining -= 1;
+            if *remaining == 0 {
+                self.keleres_starting_technology = None;
+            }
+        }
+        Ok(())
     }
 
     pub fn choose_starting_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
@@ -876,6 +971,9 @@ impl Game {
         if self.starting_secret_choice().is_some() {
             return Err("Choose starting secret objectives first");
         }
+        if !self.starting_technology.is_empty() || self.keleres_starting_technology.is_some() {
+            return Err("Choose starting technologies first");
+        }
         if !self.draft_recipients().contains(&recipient) {
             return Err("Choose an eligible strategy card recipient");
         }
@@ -891,6 +989,7 @@ impl Game {
 
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
+            && self.starting_technology_choice(state).is_none()
             && self.pending_trade_agreement().is_none()
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
@@ -3878,6 +3977,12 @@ impl Game {
 
     pub(crate) fn begin_draft(&mut self) -> Result<(), &'static str> {
         self.turns.begin_next_draft(self.speaker)?;
+        for seat in 0..self.players.len() {
+            if self.players[seat].faction.starts_with("keleres") {
+                self.players[seat].commodities = self.players[seat].commodity_limit;
+                self.queue_trade_agreement(seat);
+            }
+        }
         self.status_pending = None;
         self.scored_status.clear();
         self.scored_secret_status.clear();

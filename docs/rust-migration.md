@@ -16,7 +16,7 @@ The default is local hotseat play on `maps/three_player.json`. To play against t
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --human=1
 ```
 
-For the setup screen, use `-- --setup`. Press **3** or **4** to choose the player count, **Tab** to select a seat, and **Space** to assign the highlighted faction. **H** switches between hotseat and computer opponents, **Y** makes the selected seat human, and **Enter** starts the game. Council Keleres setup is still pending.
+For the setup screen, use `-- --setup`. Press **3** or **4** to choose the player count, **Tab** to select a seat, and **Space** to assign the highlighted faction. **H** switches between hotseat and computer opponents, **Y** makes the selected seat human, and **Enter** starts the game. Council Keleres must choose an unplayed Mentak, Xxcha, or Argent home system.
 
 Pass a map path before the options to use another starting map. The viewer reads assets from `assets/source/asyncti4/src/main/resources`. If those assets are absent, install the Python requirements and run `scripts/fetch_assets.py` as described in the main README.
 
@@ -36,7 +36,8 @@ Pass a map path before the options to use another starting map. The viewer reads
 - After space combat, the bombardment form assigns each ship to a planet. Use **Up/Down** to select a ship, **Left/Right** to change its target, and **Space** to toggle it. **Enter** confirms and **D** declines. Planetary Shield and War Suns are accounted for. Plasma Scoring is assigned automatically to the first eligible roll.
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
 - If War Machine is in hand, press **W** in tactical production to apply it. At the start of an invasion, players may play Blitz, Bunker or Disable when eligible.
-- At the start of a new game, each player chooses one of two secret objectives. The other objective returns to the shuffled deck. Select a name to read its requirement and press **Enter** to keep it.
+- At the start of a new game, resolve Argent and Winnu starting technology choices before the Council Keleres chooses up to two non-faction technologies owned by other players. Select a technology and press **Enter** to keep it.
+- Each player chooses one of two secret objectives. The other objective returns to the shuffled deck. Select a name to read its requirement and press **Enter** to keep it.
 - When drawing a secret objective above the three-objective limit, choose an unscored objective to return to the deck before play continues.
 - Action cards are drawn before applying the hand limit. Choose cards to discard when the limit is exceeded. Executive Sanctions changes the limit to three while its law is in play. The Yssaril ignore hand limits and draw an extra card followed by a mandatory discard.
 - Yssaril Stall Tactics discards an action card to take a component action. You may also deploy a mech on a controlled planet.
@@ -75,7 +76,7 @@ Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It al
 
 The Rust core includes draft and initiative, strategy cards and secondaries, tactical movement and transport, basic space and ground combat, production, technology research and upgrades, planet exploration, fragments and relic draws, public and several secret objectives, status allocation, basic transactions, agenda voting and local saves. The computer opponents use the same game commands and can advance through rounds. The viewer retains the existing asset identifiers and uses a GPU-rendered window.
 
-Rules still requiring work include most agents and heroes, several commanders and faction abilities, action cards with interrupt timing, technology and relic effects, event-based secret objectives, and transaction reactions. The Council Keleres setup is unavailable. Bombardment currently offers planets with defending ground forces. The agenda deck contains a supported subset of the base game and Prophecy of Kings. Remaining agendas include Classified Document Leaks, Colonial Redistribution, Committee Formation, and Ixthian Artifact. Agenda-phase transactions and riders are not implemented. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
+Rules still requiring work include most agents and heroes, several commanders and faction abilities, action cards with interrupt timing, technology and relic effects, event-based secret objectives, and transaction reactions. Council Keleres setup and Council Patronage are supported, with other Council abilities still pending. Bombardment currently offers planets with defending ground forces. The agenda deck contains a supported subset of the base game and Prophecy of Kings. Remaining agendas include Classified Document Leaks, Colonial Redistribution, Committee Formation, and Ixthian Artifact. Agenda-phase transactions and riders are not implemented. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
 
 Implemented leader effects include Hacan's agent, the commanders of Hacan, Xxcha, Winnu, L1Z1X, Muaat, Titans, Sol and Nekro, and Alliance access to supported commanders. Recent faction abilities include Mentak Ambush, L1Z1X Harrow, Yin Devotion, Naalu Foresight, Xxcha Quash, Winnu Reclamation, and Nekro's technology gains. Search Warrant and Research Grant Reallocation are supported. The action deck includes Signal Jamming. The catalogs deliberately exclude unsupported cards from draws.
 
@@ -97,7 +98,7 @@ For the next expansion, add catalog entries and rules with their timing, eligibi
 
 ### Remaining parity work
 
-1. Complete faction setup, including Council Keleres choices, and add missing leader and faction abilities. Verify unlocks, Alliance access and timing windows.
+1. Add missing leader and faction abilities, including the Council Keleres abilities. Verify unlocks, Alliance access and timing windows.
 2. Complete interrupt cards, agenda effects, riders and agenda transactions. Replace catalog exclusions as each effect becomes playable.
 3. Finish technology, relic, exploration and objective edge cases. Compare representative complete games against the rules reference and Python behavior.
 4. Expand bot decisions for the completed rules and verify full games across faction combinations. Measure equivalent scenarios before making speed comparisons.

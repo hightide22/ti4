@@ -16,6 +16,8 @@ type Planet = (Hex, String);
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Technology {
     pub alias: String,
+    #[serde(default)]
+    pub name: String,
     pub types: Vec<String>,
     pub requirements: Option<String>,
     pub faction: Option<String>,

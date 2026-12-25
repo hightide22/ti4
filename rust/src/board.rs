@@ -98,8 +98,21 @@ impl Board {
         if seats.len() != factions.len() || unique.len() != factions.len() {
             return Err("Choose a distinct faction for each seat".into());
         }
-        if factions.iter().any(|f| f.alias.starts_with("keleres")) {
-            return Err("Council Keleres setup is not supported yet".into());
+        let keleres: Vec<_> = factions
+            .iter()
+            .filter_map(|f| match f.alias.as_str() {
+                "keleresm" => Some("mentak"),
+                "keleresx" => Some("xxcha"),
+                "keleresa" => Some("argent"),
+                _ => None,
+            })
+            .collect();
+        if keleres.len() > 1
+            || keleres
+                .iter()
+                .any(|parent| unique.contains(&parent.to_string()))
+        {
+            return Err("Council Keleres must use one unchosen faction home system".into());
         }
         // Remove the old Creuss home if this board was already configured.
         board.tiles.retain(|_, t| t.id != "51");

@@ -13,6 +13,7 @@ use ti4_core::{
 enum Mode {
     Idle,
     PublicSecrets,
+    StartingTechnology,
     StartingSecret,
     DiscardSecret,
     DiscardAction,
@@ -82,6 +83,7 @@ struct Form {
 #[derive(Clone)]
 enum Op {
     ReadOnly,
+    StartingTechnology(Option<String>),
     StartingSecret(String),
     DiscardSecret(String),
     DiscardAction(usize),
@@ -368,6 +370,31 @@ impl PlayUi {
                     rows.push(row("No revealed secret objectives", Op::ReadOnly));
                 }
                 "Public secret objectives".into()
+            }
+            Mode::StartingTechnology => {
+                if let Some((seat, options)) = game.starting_technology_choice(state) {
+                    if options.is_empty() {
+                        rows.push(row(
+                            "Continue without another technology",
+                            Op::StartingTechnology(None),
+                        ));
+                    }
+                    for alias in options {
+                        let label = state
+                            .technology
+                            .catalog
+                            .cards
+                            .get(&alias)
+                            .map(|t| t.name.as_str())
+                            .filter(|name| !name.is_empty())
+                            .unwrap_or(&alias)
+                            .to_owned();
+                        rows.push(row(label, Op::StartingTechnology(Some(alias))));
+                    }
+                    format!("Seat {} | Choose a starting technology", seat + 1)
+                } else {
+                    "Starting technologies".into()
+                }
             }
             Mode::StartingSecret => {
                 if let Some((seat, cards)) = game.starting_secret_choice() {
@@ -2413,6 +2440,14 @@ impl PlayUi {
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
             Op::ReadOnly => {}
+            Op::StartingTechnology(alias) => {
+                if let Some((seat, _)) = game.starting_technology_choice(state) {
+                    match game.choose_starting_technology(state, seat, alias.as_deref()) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::StartingSecret(alias) => {
                 if let Some((seat, _)) = game.starting_secret_choice() {
                     match game.choose_starting_secret(seat, &alias) {
@@ -2982,6 +3017,8 @@ impl PlayUi {
         if matches!(self.mode, Mode::Idle) {
             if game.winner.is_some() {
                 self.mode(Mode::Winner);
+            } else if game.starting_technology_choice(state).is_some() {
+                self.mode(Mode::StartingTechnology);
             } else if game.starting_secret_choice().is_some() {
                 self.mode(Mode::StartingSecret);
             } else if game.custodians.is_some() {
@@ -3104,7 +3141,8 @@ impl PlayUi {
             || (is_key_pressed(KeyCode::Enter)
                 && matches!(
                     self.mode,
-                    Mode::StartingSecret
+                    Mode::StartingTechnology
+                        | Mode::StartingSecret
                         | Mode::DiscardSecret
                         | Mode::DiscardAction
                         | Mode::Draft
@@ -3288,6 +3326,9 @@ impl PlayUi {
             Mode::Agenda => "Select outcome and planets | Enter: vote | D: abstain",
             Mode::PublicSecrets => "Public information | Esc: close",
             Mode::DiscardAction => "Click / Space / Enter: discard card | Arrows: navigate",
+            Mode::StartingTechnology => {
+                "Click / Space / Enter: choose technology | Arrows: navigate"
+            }
             Mode::StartingSecret | Mode::DiscardSecret => {
                 "Click / Space / Enter: choose objective | Arrows: navigate"
             }
