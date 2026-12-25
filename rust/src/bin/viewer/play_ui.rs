@@ -538,6 +538,8 @@ impl PlayUi {
                     if matches!(
                         card.name.as_str(),
                         "War Effort"
+                            | "Focused Research"
+                            | "Impersonation"
                             | "Refit Troops"
                             | "Fighter Conscription"
                             | "Plagiarize"
@@ -865,6 +867,49 @@ impl PlayUi {
                                     ),
                                     Op::System(h),
                                 ));
+                            }
+                        } else if name == Some("Impersonation") {
+                            self.payment_rows(&mut rows, state, seat, 5);
+                        } else if name == Some("Focused Research") {
+                            if let Some(tech) = &self.form.tech {
+                                rows.push(row(format!("Research: {tech}"), Op::Tech(tech.clone())));
+                                for (key, &owner) in &state.planet_owners {
+                                    if owner == seat
+                                        && state.technology.specialties.contains_key(key)
+                                    {
+                                        rows.push(row(
+                                            format!(
+                                                "{} Specialty {}",
+                                                mark(self.form.specialties.contains(&key.1)),
+                                                key.1
+                                            ),
+                                            Op::Specialty(key.1.clone()),
+                                        ));
+                                    }
+                                }
+                                rows.push(row(
+                                    format!("{} AI Development Algorithm", mark(self.form.aida)),
+                                    Op::Aida,
+                                ));
+                            } else {
+                                let mut cards: Vec<_> = state
+                                    .technology
+                                    .catalog
+                                    .cards
+                                    .values()
+                                    .filter(|c| state.technology.available(seat, &c.alias))
+                                    .collect();
+                                cards.sort_by_key(|c| &c.alias);
+                                for c in cards {
+                                    rows.push(row(
+                                        format!(
+                                            "{} [{}]",
+                                            c.alias,
+                                            c.requirements.as_deref().unwrap_or("-")
+                                        ),
+                                        Op::Tech(c.alias.clone()),
+                                    ));
+                                }
                             }
                         } else if name == Some("Plagiarize") {
                             for tech in game.plagiarize_targets(state, board, seat) {
@@ -1540,6 +1585,21 @@ impl PlayUi {
                                 payment: self.form.payment.clone(),
                             })
                     }
+                    _ if card_name == Some("Focused Research") => {
+                        self.form
+                            .tech
+                            .clone()
+                            .map(|technology| Component::FocusedResearch {
+                                card: id,
+                                technology,
+                                specialties: self.form.specialties.clone(),
+                                aida: self.form.aida,
+                            })
+                    }
+                    _ if card_name == Some("Impersonation") => Some(Component::Impersonation {
+                        card: id,
+                        payment: self.form.payment.clone(),
+                    }),
                     _ if card_name == Some("Fighter Conscription") => {
                         Some(Component::FighterConscription { card: id })
                     }

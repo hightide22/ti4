@@ -903,6 +903,71 @@ fn yin_indoctrination_replaces_only_participating_infantry_atomically() {
 }
 
 #[test]
+fn focused_research_and_impersonation_use_their_required_payments() {
+    use ti4_core::game::{Card, Component, Payment};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let card = |name: &str| Card {
+        alias: name.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    };
+    game.players[seat].actions.push(card("Focused Research"));
+    let technology = state
+        .technology
+        .catalog
+        .cards
+        .keys()
+        .find(|t| {
+            let mut candidate = state.clone();
+            candidate.research(seat, t, &[], false).is_ok()
+        })
+        .unwrap()
+        .clone();
+    state.production.trade_goods.insert(seat, 3);
+    let research = Component::FocusedResearch {
+        card: "Focused Research".into(),
+        technology: technology.clone(),
+        specialties: vec![],
+        aida: false,
+    };
+    assert!(game
+        .component(&mut state, &board, research.clone())
+        .is_err());
+    assert!(!state.technology.has(seat, &technology));
+    state.production.trade_goods.insert(seat, 4);
+    game.component(&mut state, &board, research).unwrap();
+    assert!(state.technology.has(seat, &technology));
+    assert_eq!(state.production.trade_goods[&seat], 0);
+
+    game.end_turn(&state).unwrap();
+    let seat = game.turns.active();
+    game.players[seat].actions.push(card("Impersonation"));
+    state.production.trade_goods.insert(seat, 3);
+    let before = game.players[seat].secrets.len();
+    game.component(
+        &mut state,
+        &board,
+        Component::Impersonation {
+            card: "Impersonation".into(),
+            payment: Payment {
+                goods: 3,
+                ..Default::default()
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(game.players[seat].secrets.len(), before + 1);
+    assert_eq!(state.production.trade_goods[&seat], 0);
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

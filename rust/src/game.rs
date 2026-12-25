@@ -150,6 +150,8 @@ const ACTION_DECK: &[&str] = &[
     "unstable",
     "tactical",
     "meltdown",
+    "f_researched",
+    "impersonation",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -332,6 +334,16 @@ pub enum Component {
     Plagiarize {
         card: String,
         technology: String,
+        payment: Payment,
+    },
+    FocusedResearch {
+        card: String,
+        technology: String,
+        specialties: Vec<String>,
+        aida: bool,
+    },
+    Impersonation {
+        card: String,
         payment: Payment,
     },
     OrbitalDrop {
@@ -1240,6 +1252,8 @@ impl Game {
             | Component::WarEffort { card, .. }
             | Component::Refit { card, .. }
             | Component::Plagiarize { card, .. }
+            | Component::FocusedResearch { card, .. }
+            | Component::Impersonation { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -1263,6 +1277,8 @@ impl Game {
                 Component::WarEffort { .. } => "War Effort",
                 Component::Refit { .. } => "Refit Troops",
                 Component::Plagiarize { .. } => "Plagiarize",
+                Component::FocusedResearch { .. } => "Focused Research",
+                Component::Impersonation { .. } => "Impersonation",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -1545,6 +1561,23 @@ impl Game {
                 }
                 game.pay(&mut next, seat, &payment, 5, true)?;
                 next.gain_technology(seat, &technology)?;
+            }
+            Component::FocusedResearch {
+                technology,
+                specialties,
+                aida,
+                ..
+            } => {
+                let payment = Payment {
+                    goods: 4,
+                    ..Default::default()
+                };
+                game.pay(&mut next, seat, &payment, 4, false)?;
+                next.research(seat, &technology, &specialties, aida)?;
+            }
+            Component::Impersonation { payment, .. } => {
+                game.pay(&mut next, seat, &payment, 3, true)?;
+                game.draw_secret(seat);
             }
             Component::FighterConscription { .. } => {
                 let systems: BTreeSet<_> = next
