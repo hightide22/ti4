@@ -40,6 +40,7 @@ impl Game {
         let active = self.turns.active();
         if self.turns.phase() != &Phase::Action
             || self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
             || self.has_pending_discards()
             || self.winner.is_some()
             || self.strategy.is_some()
@@ -124,7 +125,7 @@ impl Game {
                 !self
                     .notes
                     .get(i)
-                    .is_some_and(|n| n.holder == holder && !n.in_play)
+                    .is_some_and(|n| n.holder == holder && !n.in_play && n.kind.available())
             }) {
                 return Err("A promissory note is unavailable");
             }

@@ -160,6 +160,13 @@ impl Bot {
             game.resolve_trade_agreement(state, holder, true)?;
             return Ok(true);
         }
+        if let Some((holder, _, _)) = game.pending_research_agreement() {
+            if holder == human {
+                return Ok(false);
+            }
+            game.resolve_research_agreement(state, holder, true)?;
+            return Ok(true);
+        }
         if let Some((_, holder, _)) = game.pending_political_secret() {
             if holder == human {
                 return Ok(false);

@@ -137,6 +137,7 @@ async fn main() {
     let convoys_smoke = args.iter().any(|a| a == "--convoys-smoke-test");
     let terraform_smoke = args.iter().any(|a| a == "--terraform-smoke-test");
     let trait_smoke = args.iter().any(|a| a == "--exploration-trait-smoke-test");
+    let research_note_smoke = args.iter().any(|a| a == "--research-agreement-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -220,6 +221,7 @@ async fn main() {
         || convoys_smoke
         || terraform_smoke
         || trait_smoke
+        || research_note_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2890,6 +2892,74 @@ async fn main() {
                 std::process::exit(0);
             }
         }
+        if research_note_smoke {
+            frames += 1;
+            if frames == 1 {
+                use ti4_core::{
+                    game::{Card, Component},
+                    promissory::{Kind, Note},
+                };
+                let g = game
+                    .as_mut()
+                    .expect("Research Agreement smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let owner = g.turns.active();
+                let holder = (owner + 1) % g.players.len();
+                g.notes.push(Note {
+                    kind: Kind::ResearchAgreement,
+                    owner,
+                    holder,
+                    in_play: false,
+                    attached_planet: None,
+                });
+                let tech = tactical
+                    .technology
+                    .catalog
+                    .cards
+                    .keys()
+                    .find(|t| {
+                        let mut candidate = tactical.clone();
+                        candidate.technology.catalog.cards[*t].faction.is_none()
+                            && candidate.technology.can_gain(holder, t)
+                            && candidate.research(owner, t, &[], false).is_ok()
+                    })
+                    .unwrap()
+                    .clone();
+                g.players[owner].actions.push(Card {
+                    alias: "focused".into(),
+                    name: "Focused Research".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: String::new(),
+                    source: "base".into(),
+                });
+                tactical.production.trade_goods.insert(owner, 4);
+                g.component(
+                    &mut tactical,
+                    &board,
+                    Component::FocusedResearch {
+                        card: "focused".into(),
+                        technology: tech,
+                        specialties: vec![],
+                        aida: false,
+                    },
+                )
+                .unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-research-agreement-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
         if trait_smoke {
             frames += 1;
             if frames == 1 {
@@ -2928,14 +2998,14 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let holder = g.turns.active();
-                let index = g
-                    .notes
-                    .iter()
-                    .position(|n| {
-                        n.owner != holder && n.kind == ti4_core::promissory::Kind::Terraform
-                    })
-                    .unwrap();
-                g.notes[index].holder = holder;
+                let index = g.notes.len();
+                g.notes.push(ti4_core::promissory::Note {
+                    kind: ti4_core::promissory::Kind::Terraform,
+                    owner: (holder + 1) % g.players.len(),
+                    holder,
+                    in_play: false,
+                    attached_planet: None,
+                });
                 let target = tactical
                     .planets
                     .iter()
@@ -2971,13 +3041,14 @@ async fn main() {
                 let holder = g.turns.active();
                 let owner = (holder + 1) % g.players.len();
                 g.players[owner].faction = "hacan".into();
-                let index = g
-                    .notes
-                    .iter()
-                    .position(|n| {
-                        n.owner == owner && n.kind == ti4_core::promissory::Kind::TradeConvoys
-                    })
-                    .unwrap();
+                let index = g.notes.len();
+                g.notes.push(ti4_core::promissory::Note {
+                    kind: ti4_core::promissory::Kind::TradeConvoys,
+                    owner,
+                    holder: owner,
+                    in_play: false,
+                    attached_planet: None,
+                });
                 g.trade(
                     &mut tactical,
                     &board,

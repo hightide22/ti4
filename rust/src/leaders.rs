@@ -16,6 +16,7 @@ impl Game {
             && !self.exhausted_agents.contains(&seat)
             && self.winner.is_none()
             && self.pending_trade_agreement().is_none()
+            && self.pending_research_agreement().is_none()
             && self.strategy.is_none()
             && self.custodians.is_none()
             && self.exploration.pending.is_empty()

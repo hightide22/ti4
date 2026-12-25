@@ -442,6 +442,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_political_secrets: Vec<usize>,
     #[serde(default)]
+    pub(crate) pending_research_agreements: Vec<(usize, String)>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -476,7 +478,8 @@ pub struct Game {
 impl Game {
     /// Populate the agenda deck when loading a save from before agendas existed.
     pub fn migrate_agendas(&mut self, resources: &Path) -> Result<(), String> {
-        crate::promissory::add_missing_notes(&mut self.notes, self.players.len());
+        let factions: Vec<_> = self.players.iter().map(|p| p.faction.clone()).collect();
+        crate::promissory::add_missing_notes(&mut self.notes, &factions);
         if !self.public_reserve_initialized {
             let path = resources.join("data/public_objectives/public_objectives.json");
             let data = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -513,7 +516,8 @@ impl Game {
         seed: u64,
     ) -> Result<Self, &'static str> {
         let turns = TurnOrder::new(players.len(), speaker)?;
-        let notes = crate::promissory::starting_notes(players.len());
+        let factions: Vec<_> = players.iter().map(|(f, _)| f.clone()).collect();
+        let notes = crate::promissory::starting_notes(&factions);
         let mut game = Self {
             turns,
             players: players
@@ -543,6 +547,7 @@ impl Game {
             notes,
             pending_trade_agreements: Vec::new(),
             pending_political_secrets: Vec::new(),
+            pending_research_agreements: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -812,6 +817,7 @@ impl Game {
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
             && self.pending_trade_agreement().is_none()
+            && self.pending_research_agreement().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
             && self.action_secret_windows.is_empty()
@@ -1206,8 +1212,8 @@ impl Game {
         state: &mut TacticalState,
         activation: Activation,
     ) -> Result<(), &'static str> {
-        if self.pending_trade_agreement().is_some() {
-            return Err("Resolve Trade Agreement first");
+        if self.pending_trade_agreement().is_some() || self.pending_research_agreement().is_some() {
+            return Err("Resolve pending promissory notes first");
         }
         self.turns
             .complete_action(state.technology.has(self.turns.active(), "fl"))?;
@@ -1752,7 +1758,7 @@ impl Game {
                     ..Default::default()
                 };
                 game.pay(&mut next, seat, &payment, 4, false)?;
-                next.research(seat, &technology, &specialties, aida)?;
+                game.research_technology(&mut next, seat, &technology, &specialties, aida)?;
             }
             Component::Impersonation { payment, .. } => {
                 game.pay(&mut next, seat, &payment, 3, true)?;
@@ -2336,7 +2342,10 @@ impl Game {
     }
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
-        if self.has_pending_discards() || self.pending_trade_agreement().is_some() {
+        if self.has_pending_discards()
+            || self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
+        {
             return Err("Resolve card discards first");
         }
         if self.strategy.as_ref().is_none_or(|s| s.primary) {
@@ -2464,7 +2473,10 @@ impl Game {
         if state.fleet_violation().is_some() {
             return Err("Return excess fleet ships first");
         }
-        if self.has_pending_discards() || self.pending_trade_agreement().is_some() {
+        if self.has_pending_discards()
+            || self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
+        {
             return Err("Resolve card discards first");
         }
         let mut next_game = self.clone();
@@ -2770,7 +2782,7 @@ impl Game {
                         0
                     };
                     self.pay(state, seat, &r.payment, cost, false)?;
-                    state.research(seat, &r.technology, &r.specialties, r.aida)?;
+                    self.research_technology(state, seat, &r.technology, &r.specialties, r.aida)?;
                 }
             }
             (7, Choice::Propagation { allocation }) if self.players[seat].faction == "nekro" => {
@@ -2971,6 +2983,7 @@ impl Game {
         if state.fleet_violation().is_some()
             || !self.exploration.trait_choices.is_empty()
             || self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
             || self.has_pending_discards()
             || self.strategy.is_some()
             || !self.action_secret_windows.is_empty()
@@ -3049,6 +3062,7 @@ impl Game {
     ) -> Result<(), &'static str> {
         if self.has_pending_discards()
             || self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
             || !self.exploration.trait_choices.is_empty()
         {
             return Err("Resolve card discards first");

@@ -17,6 +17,8 @@ pub enum Kind {
     PoliticalSecret,
     TradeConvoys,
     Terraform,
+    ResearchAgreement,
+    Unavailable,
 }
 
 impl Kind {
@@ -29,7 +31,22 @@ impl Kind {
             Self::PoliticalSecret => "Political Secret",
             Self::TradeConvoys => "Trade Convoys",
             Self::Terraform => "Terraform",
+            Self::ResearchAgreement => "Research Agreement",
+            Self::Unavailable => "Unavailable",
         }
+    }
+
+    fn faction(self) -> Option<&'static str> {
+        match self {
+            Self::TradeConvoys => Some("hacan"),
+            Self::Terraform => Some("titans"),
+            Self::ResearchAgreement => Some("jolnar"),
+            _ => None,
+        }
+    }
+
+    pub fn available(self) -> bool {
+        self != Self::Unavailable
     }
 }
 
@@ -43,13 +60,26 @@ pub struct Note {
     pub attached_planet: Option<(Hex, String)>,
 }
 
-pub(crate) fn starting_notes(seats: usize) -> Vec<Note> {
+pub(crate) fn starting_notes(factions: &[String]) -> Vec<Note> {
     let mut notes = Vec::new();
-    add_missing_notes(&mut notes, seats);
+    add_missing_notes(&mut notes, factions);
     notes
 }
 
-pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
+pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
+    // Earlier saves included every supported faction note for every seat.
+    // Keep indices stable while removing cards belonging to absent factions.
+    for note in notes.iter_mut() {
+        if note
+            .kind
+            .faction()
+            .is_some_and(|f| factions.get(note.owner).map(String::as_str) != Some(f))
+        {
+            note.kind = Kind::Unavailable;
+            note.in_play = false;
+            note.attached_planet = None;
+        }
+    }
     // Append new kinds so existing note indices remain stable in saves.
     for kind in [
         Kind::SupportForTheThrone,
@@ -59,8 +89,12 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
         Kind::PoliticalSecret,
         Kind::TradeConvoys,
         Kind::Terraform,
+        Kind::ResearchAgreement,
     ] {
-        for owner in 0..seats {
+        for (owner, faction) in factions.iter().enumerate() {
+            if kind.faction().is_some_and(|f| f != faction) {
+                continue;
+            }
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
                 notes.push(Note {
                     kind,
@@ -75,6 +109,63 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
 }
 
 impl Game {
+    /// Research is distinct from gaining a technology without research.
+    pub(crate) fn research_technology(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        alias: &str,
+        planets: &[String],
+        aida: bool,
+    ) -> Result<(), &'static str> {
+        state.research(seat, alias, planets, aida)?;
+        if state.technology.catalog.cards[alias].faction.is_none() {
+            for (index, note) in self.notes.iter().enumerate() {
+                if note.kind == Kind::ResearchAgreement
+                    && note.owner == seat
+                    && note.holder != seat
+                    && !note.in_play
+                    && state.technology.can_gain(note.holder, alias)
+                {
+                    self.pending_research_agreements
+                        .push((index, alias.to_owned()));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn pending_research_agreement(&self) -> Option<(Seat, Seat, &str)> {
+        let (index, alias) = self.pending_research_agreements.first()?;
+        let note = self.notes.get(*index)?;
+        Some((note.holder, note.owner, alias))
+    }
+
+    pub fn resolve_research_agreement(
+        &mut self,
+        state: &mut TacticalState,
+        holder: Seat,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        let (recipient, _, alias) = self
+            .pending_research_agreement()
+            .ok_or("No Research Agreement window")?;
+        if recipient != holder {
+            return Err("This Research Agreement belongs to another player");
+        }
+        let alias = alias.to_owned();
+        let index = self.pending_research_agreements[0].0;
+        if play {
+            state.gain_technology(holder, &alias)?;
+            self.notes[index].holder = self.notes[index].owner;
+            self.pending_research_agreements
+                .retain(|(i, _)| *i != index);
+        } else {
+            self.pending_research_agreements.remove(0);
+        }
+        Ok(())
+    }
+
     /// Terraform attaches permanently to an eligible controlled planet.
     pub fn terraform_targets(
         &self,

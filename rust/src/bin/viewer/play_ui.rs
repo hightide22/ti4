@@ -24,6 +24,7 @@ enum Mode {
     Custodians,
     HacanAgent(Seat),
     TradeAgreement,
+    ResearchAgreement,
     PoliticalSecret,
     Terraform(usize),
     Freelancers,
@@ -89,6 +90,7 @@ enum Op {
     TradeCard(bool, usize),
     TradeNote(bool, usize),
     TradeAgreement(bool),
+    ResearchAgreement(bool),
     PoliticalSecret(bool),
     PlayTradeConvoys(usize),
     OpenTerraform(usize),
@@ -494,6 +496,15 @@ impl PlayUi {
                     "Trade Agreement".into()
                 }
             }
+            Mode::ResearchAgreement => {
+                if let Some((holder, _, technology)) = game.pending_research_agreement() {
+                    rows.push(row("Play Research Agreement", Op::ResearchAgreement(true)));
+                    rows.push(row("Keep the note", Op::ResearchAgreement(false)));
+                    format!("Seat {} | Gain {}", holder + 1, technology)
+                } else {
+                    "Research Agreement".into()
+                }
+            }
             Mode::PoliticalSecret => {
                 if let Some((_, holder, owner)) = game.pending_political_secret() {
                     rows.push(row("Play Political Secret", Op::PoliticalSecret(true)));
@@ -608,7 +619,7 @@ impl PlayUi {
                     [(true, a, &offer.give_notes), (false, b, &offer.take_notes)]
                 {
                     for (i, note) in game.notes.iter().enumerate() {
-                        if note.holder == seat && !note.in_play {
+                        if note.holder == seat && !note.in_play && note.kind.available() {
                             rows.push(row(
                                 format!(
                                     "{} {}: {} ({})",
@@ -2120,6 +2131,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::ResearchAgreement(play) => {
+                if let Some((holder, _, _)) = game.pending_research_agreement() {
+                    match game.resolve_research_agreement(state, holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PoliticalSecret(play) => {
                 if let Some((_, holder, _)) = game.pending_political_secret() {
                     match game.resolve_political_secret(holder, play) {
@@ -2334,6 +2353,11 @@ impl PlayUi {
         if game.pending_trade_agreement().is_some() && !matches!(self.mode, Mode::TradeAgreement) {
             self.mode(Mode::TradeAgreement);
         }
+        if game.pending_research_agreement().is_some()
+            && !matches!(self.mode, Mode::ResearchAgreement)
+        {
+            self.mode(Mode::ResearchAgreement);
+        }
         if game.pending_political_secret().is_some() && !matches!(self.mode, Mode::PoliticalSecret)
         {
             self.mode(Mode::PoliticalSecret);
@@ -2462,7 +2486,10 @@ impl PlayUi {
         }
         if is_key_pressed(KeyCode::Escape) {
             match self.mode.clone() {
-                Mode::TradeAgreement | Mode::PoliticalSecret | Mode::ExploreTrait => {}
+                Mode::TradeAgreement
+                | Mode::ResearchAgreement
+                | Mode::PoliticalSecret
+                | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
                 Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
@@ -2487,6 +2514,7 @@ impl PlayUi {
                         | Mode::Draft
                         | Mode::Strategies
                         | Mode::TradeAgreement
+                        | Mode::ResearchAgreement
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait
                         | Mode::Status(_)

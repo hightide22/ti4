@@ -1077,11 +1077,14 @@ fn trade_convoys_is_a_component_action_and_allows_non_neighbor_transactions() {
     game.players[owner].faction = "hacan".into();
     game.players[holder].faction = "sol".into();
     game.players[other].faction = "jolnar".into();
-    let index = game
-        .notes
-        .iter()
-        .position(|n| n.owner == owner && n.kind == Kind::TradeConvoys)
-        .unwrap();
+    let index = game.notes.len();
+    game.notes.push(ti4_core::promissory::Note {
+        kind: Kind::TradeConvoys,
+        owner,
+        holder: owner,
+        in_play: false,
+        attached_planet: None,
+    });
     assert!(!game.can_play_trade_convoys(&state, index));
     game.trade(
         &mut state,
@@ -1125,11 +1128,14 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
     draft(&mut game);
     let holder = game.turns.active();
     let owner = (holder + 1) % game.players.len();
-    let index = game
-        .notes
-        .iter()
-        .position(|n| n.owner == owner && n.kind == Kind::Terraform)
-        .unwrap();
+    let index = game.notes.len();
+    game.notes.push(ti4_core::promissory::Note {
+        kind: Kind::Terraform,
+        owner,
+        holder: owner,
+        in_play: false,
+        attached_planet: None,
+    });
     game.notes[index].holder = holder;
     let target = state
         .planets
@@ -1178,6 +1184,109 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
         loaded.notes[index].attached_planet,
         game.notes[index].attached_planet
     );
+}
+
+#[test]
+fn faction_notes_belong_only_to_their_faction() {
+    use ti4_core::promissory::Kind;
+    let Some((_, _, mut game)) = setup() else {
+        return;
+    };
+    for note in &game.notes {
+        let faction = game.players[note.owner].faction.as_str();
+        match note.kind {
+            Kind::TradeConvoys => assert_eq!(faction, "hacan"),
+            Kind::Terraform => assert_eq!(faction, "titans"),
+            Kind::ResearchAgreement => assert_eq!(faction, "jolnar"),
+            _ => (),
+        }
+    }
+    let original = game.notes.len();
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.kind == Kind::TradeConvoys)
+        .unwrap();
+    game.notes[index].owner = game
+        .players
+        .iter()
+        .position(|p| p.faction == "sol")
+        .unwrap();
+    game.migrate_agendas(
+        &PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../assets/source/asyncti4/src/main/resources"),
+    )
+    .unwrap();
+    assert_eq!(game.notes[index].kind, Kind::Unavailable);
+    assert!(game.notes.len() >= original);
+}
+
+#[test]
+fn research_agreement_only_triggers_on_research_and_returns_to_owner() {
+    use ti4_core::{
+        game::{Card, Component},
+        promissory::{Kind, Note},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let owner = game.turns.active();
+    let holder = (owner + 1) % game.players.len();
+    let index = game.notes.len();
+    game.notes.push(Note {
+        kind: Kind::ResearchAgreement,
+        owner,
+        holder,
+        in_play: false,
+        attached_planet: None,
+    });
+    let technology = state
+        .technology
+        .catalog
+        .cards
+        .keys()
+        .find(|t| {
+            let mut candidate = state.clone();
+            candidate.technology.catalog.cards[*t].faction.is_none()
+                && candidate.technology.can_gain(holder, t)
+                && candidate.research(owner, t, &[], false).is_ok()
+        })
+        .unwrap()
+        .clone();
+    game.players[owner].actions.push(Card {
+        alias: "focused".into(),
+        name: "Focused Research".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    });
+    state.production.trade_goods.insert(owner, 4);
+    game.component(
+        &mut state,
+        &board,
+        Component::FocusedResearch {
+            card: "focused".into(),
+            technology: technology.clone(),
+            specialties: vec![],
+            aida: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        game.pending_research_agreement(),
+        Some((holder, owner, technology.as_str()))
+    );
+    assert!(!game.can_act(&state));
+    assert!(game
+        .resolve_research_agreement(&mut state, owner, true)
+        .is_err());
+    game.resolve_research_agreement(&mut state, holder, true)
+        .unwrap();
+    assert!(state.technology.has(holder, &technology));
+    assert_eq!(game.notes[index].holder, owner);
+    assert!(game.pending_research_agreement().is_none());
 }
 
 #[test]
