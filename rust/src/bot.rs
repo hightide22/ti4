@@ -181,6 +181,41 @@ impl Bot {
             game.discard_action_card(seat, 0)?;
             return Ok(true);
         }
+        if let Some((seat, aliases)) = game.action_secret_window() {
+            if seat == human {
+                return Ok(false);
+            }
+            let alias = aliases[0].clone();
+            game.score_action_secret(seat, &alias)?;
+            return Ok(true);
+        }
+        if let Some(seat) = game.pending_mitosis() {
+            if seat == human {
+                return Ok(false);
+            }
+            let (system, planet) = state
+                .planet_owners
+                .iter()
+                .filter(|(key, &owner)| {
+                    owner == seat && !state.planet_info.get(*key).is_some_and(|p| p.blocked)
+                })
+                .map(|(key, _)| key.clone())
+                .next()
+                .ok_or("No planet for Mitosis")?;
+            let mech_count = state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind == Kind::Mech)
+                .count();
+            let kind =
+                if mech_count < 4 && state.production.profiles.contains_key(&(seat, Kind::Mech)) {
+                    Kind::Mech
+                } else {
+                    Kind::Infantry
+                };
+            game.resolve_mitosis(state, seat, system, &planet, kind)?;
+            return Ok(true);
+        }
         if let Some((seat, _, _)) = game.custodians {
             if seat == human {
                 return Ok(false);

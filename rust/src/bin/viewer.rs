@@ -95,6 +95,7 @@ async fn main() {
     let starting_secret_smoke = args.iter().any(|a| a == "--starting-secret-smoke-test");
     let secret_discard_smoke = args.iter().any(|a| a == "--secret-discard-smoke-test");
     let action_discard_smoke = args.iter().any(|a| a == "--action-discard-smoke-test");
+    let mitosis_smoke = args.iter().any(|a| a == "--mitosis-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -154,6 +155,7 @@ async fn main() {
         || component_smoke
         || secret_discard_smoke
         || action_discard_smoke
+        || mitosis_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2399,6 +2401,46 @@ async fn main() {
                         .join("rust-invasion-card-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if mitosis_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Mitosis smoke test needs a game");
+                g.players[0].faction = "arborec".into();
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                loop {
+                    let seat = g.turns.active();
+                    if let Some(card) = g
+                        .turns
+                        .cards(seat)
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .find(|&c| !g.turns.used(seat, c))
+                    {
+                        g.turns.use_strategy(card, false).unwrap();
+                    }
+                    g.end_turn(&tactical).unwrap();
+                    if g.turns.phase() == &ti4_core::turns::Phase::Status {
+                        break;
+                    }
+                }
+                while g.action_secret_window().is_some() {
+                    g.decline_action_secret().unwrap();
+                }
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-mitosis-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

@@ -118,3 +118,33 @@ fn paired_costs_round_each_unit_type_and_conscription_changes_the_rate() {
     state.regulated_conscription = true;
     assert_eq!(state.quote_production(0, h, &order).unwrap().cost, 2);
 }
+
+#[test]
+fn arborec_infantry_requires_ground_production() {
+    let (board, mut state, h) = setup();
+    state.technology.factions.insert(0, "arborec".into());
+    let _activation = state.activate(&board, 0, h).unwrap();
+    let order = Order {
+        units: BTreeMap::from([(Kind::Infantry, 1)]),
+        planet: Some("jord".into()),
+        pay_planets: ["jord".into()].into(),
+        trade_goods: 0,
+    };
+    assert!(state.quote_production(0, h, &order).is_err());
+    state
+        .production
+        .profiles
+        .get_mut(&(0, Kind::Infantry))
+        .unwrap()
+        .production = Some(Production::Fixed(1));
+    let mut letani = state.units[&1].clone();
+    letani.id = 2;
+    letani.kind = Kind::Infantry;
+    state.units.insert(2, letani);
+    assert!(state.quote_production(0, h, &order).is_ok());
+    let too_many = Order {
+        units: BTreeMap::from([(Kind::Infantry, 2)]),
+        ..order
+    };
+    assert!(state.quote_production(0, h, &too_many).is_err());
+}

@@ -210,6 +210,58 @@ impl TacticalState {
                 return Err("Planet is blocked");
             }
         }
+        if self
+            .technology
+            .factions
+            .get(&owner)
+            .is_some_and(|f| f == "arborec")
+        {
+            let infantry = u16::from(order.units.get(&Kind::Infantry).copied().unwrap_or(0));
+            if infantry > 0 {
+                let mut ground_capacity = 0u16;
+                let mut producer_on_planet = false;
+                let mut dock_on_planet = false;
+                for unit in self.units.values().filter(|u| u.owner == owner) {
+                    let Location::Planet { system, ref planet } = unit.location else {
+                        continue;
+                    };
+                    if system != target
+                        || self.planet_owners.get(&(system, planet.clone())) != Some(&owner)
+                    {
+                        continue;
+                    }
+                    if unit.kind == Kind::SpaceDock && order.planet.as_ref() == Some(planet) {
+                        dock_on_planet = true;
+                    }
+                    if matches!(unit.kind, Kind::Infantry | Kind::Mech) {
+                        if let Some(production) = self
+                            .production
+                            .profiles
+                            .get(&(owner, unit.kind))
+                            .and_then(|p| p.production)
+                        {
+                            let value = match production {
+                                Production::Fixed(n) => n,
+                                Production::PlanetPlus(n) => self
+                                    .production
+                                    .resources
+                                    .get(&(system, planet.clone()))
+                                    .copied()
+                                    .unwrap_or(0)
+                                    .saturating_add(n),
+                            };
+                            ground_capacity = ground_capacity.saturating_add(value);
+                            producer_on_planet |= order.planet.as_ref() == Some(planet);
+                        }
+                    }
+                }
+                if infantry > ground_capacity
+                    || (!producer_on_planet && !(dock_on_planet && count > u32::from(infantry)))
+                {
+                    return Err("Arborec space docks cannot produce infantry");
+                }
+            }
+        }
         if order.units.get(&Kind::Infantry).copied().unwrap_or(0) > 0 {
             let mut areas = BTreeSet::new();
             for unit in self

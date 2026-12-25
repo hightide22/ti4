@@ -393,6 +393,8 @@ pub struct Game {
     secret_discards: Vec<Seat>,
     #[serde(default)]
     action_card_discards: Vec<Seat>,
+    #[serde(default)]
+    mitosis: Vec<Seat>,
     status_pending: Option<BTreeMap<Seat, u8>>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
@@ -475,6 +477,7 @@ impl Game {
             starting_secrets: BTreeMap::new(),
             secret_discards: Vec::new(),
             action_card_discards: Vec::new(),
+            mitosis: Vec::new(),
             status_pending: None,
             scored_status: BTreeSet::new(),
             scored_secret_status: BTreeSet::new(),
@@ -657,6 +660,39 @@ impl Game {
 
     pub fn has_pending_discards(&self) -> bool {
         !self.secret_discards.is_empty() || !self.action_card_discards.is_empty()
+    }
+
+    pub fn pending_mitosis(&self) -> Option<Seat> {
+        self.mitosis.first().copied()
+    }
+
+    /// Place the Arborec infantry, or substitute a mech using their deploy ability.
+    pub fn resolve_mitosis(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        system: Hex,
+        planet: &str,
+        kind: Kind,
+    ) -> Result<(), &'static str> {
+        if self.pending_mitosis() != Some(seat)
+            || !self.action_secret_windows.is_empty()
+            || !matches!(kind, Kind::Infantry | Kind::Mech)
+            || state.planet_owners.get(&(system, planet.to_owned())) != Some(&seat)
+        {
+            return Err("Choose a controlled planet and an available unit for Mitosis");
+        }
+        Self::place_unit(
+            state,
+            seat,
+            kind,
+            Location::Planet {
+                system,
+                planet: planet.into(),
+            },
+        )?;
+        self.mitosis.remove(0);
+        Ok(())
     }
 
     pub fn discard_action_card(&mut self, seat: Seat, index: usize) -> Result<(), &'static str> {
@@ -2111,6 +2147,47 @@ impl Game {
                 if self.players[seat].strategic == 0 {
                     return Err("No strategy token");
                 }
+                if self.players[seat].faction == "arborec" {
+                    let count: u16 = order.units.values().map(|&n| u16::from(n)).sum();
+                    let mut dock_capacity = 0u16;
+                    for unit in state
+                        .units
+                        .values()
+                        .filter(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+                    {
+                        if let Location::Planet {
+                            system: h,
+                            ref planet,
+                        } = unit.location
+                        {
+                            if h == system {
+                                if let Some(production) = state
+                                    .production
+                                    .profiles
+                                    .get(&(seat, Kind::SpaceDock))
+                                    .and_then(|p| p.production)
+                                {
+                                    let value = match production {
+                                        crate::production::Production::Fixed(n) => n,
+                                        crate::production::Production::PlanetPlus(n) => state
+                                            .production
+                                            .resources
+                                            .get(&(h, planet.clone()))
+                                            .copied()
+                                            .unwrap_or(0)
+                                            .saturating_add(n),
+                                    };
+                                    dock_capacity = dock_capacity.saturating_add(value);
+                                }
+                            }
+                        }
+                    }
+                    if order.units.get(&Kind::Infantry).copied().unwrap_or(0) > 0
+                        || count > dock_capacity
+                    {
+                        return Err("Warfare secondary uses only space dock production");
+                    }
+                }
                 let home = board.tiles().any(|t| {
                     t.position == system
                         && t.faction.as_deref() == Some(&self.players[seat].faction)
@@ -2362,6 +2439,14 @@ impl Game {
         self.turns.end_turn()?;
         if self.turns.phase() == &Phase::Status {
             self.open_action_secrets(&[(seat, "pe")]);
+            self.mitosis = (0..self.players.len())
+                .filter(|&s| {
+                    self.players[s].faction == "arborec"
+                        && state.planet_owners.iter().any(|(key, &owner)| {
+                            owner == s && !state.planet_info.get(key).is_some_and(|p| p.blocked)
+                        })
+                })
+                .collect();
         }
         self.traded_with.clear();
         Ok(())
@@ -2710,7 +2795,8 @@ impl Game {
         alias: &str,
         payment: &ScorePayment,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards()
+        if self.pending_mitosis().is_some()
+            || self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
@@ -2736,7 +2822,8 @@ impl Game {
         alias: &str,
         discard: &[String],
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards()
+        if self.pending_mitosis().is_some()
+            || self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
@@ -2783,7 +2870,8 @@ impl Game {
 
     /// Start command allocation after status scoring has finished.
     pub fn finish_status(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
-        if self.has_pending_discards()
+        if self.pending_mitosis().is_some()
+            || self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()

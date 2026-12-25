@@ -15,6 +15,7 @@ enum Mode {
     StartingSecret,
     DiscardSecret,
     DiscardAction,
+    Mitosis,
     Draft,
     Winner,
     Explore,
@@ -64,6 +65,7 @@ enum Op {
     StartingSecret(String),
     DiscardSecret(String),
     DiscardAction(usize),
+    Mitosis(Hex, String, Kind),
     Pick(u8),
     Start(u8),
     StatusScore(String),
@@ -308,6 +310,40 @@ impl PlayUi {
                     format!("Seat {} | Discard an action card", seat + 1)
                 } else {
                     "Action cards".into()
+                }
+            }
+            Mode::Mitosis => {
+                if let Some(seat) = game.pending_mitosis() {
+                    let mech_count = state
+                        .units
+                        .values()
+                        .filter(|u| u.owner == seat && u.kind == Kind::Mech)
+                        .count();
+                    for ((system, planet), &owner) in &state.planet_owners {
+                        if owner != seat
+                            || state
+                                .planet_info
+                                .get(&(*system, planet.clone()))
+                                .is_some_and(|p| p.blocked)
+                        {
+                            continue;
+                        }
+                        for kind in [Kind::Infantry, Kind::Mech] {
+                            if kind == Kind::Mech
+                                && (mech_count >= 4
+                                    || !state.production.profiles.contains_key(&(seat, kind)))
+                            {
+                                continue;
+                            }
+                            rows.push(row(
+                                format!("Place {kind:?} on {planet}"),
+                                Op::Mitosis(*system, planet.clone(), kind),
+                            ));
+                        }
+                    }
+                    format!("Seat {} | Mitosis", seat + 1)
+                } else {
+                    "Mitosis".into()
                 }
             }
             Mode::Draft => {
@@ -1525,6 +1561,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Mitosis(system, planet, kind) => {
+                if let Some(seat) = game.pending_mitosis() {
+                    match game.resolve_mitosis(state, seat, system, &planet, kind) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Pick(card) => match game.pick(card) {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
@@ -1778,7 +1822,9 @@ impl PlayUi {
             } else if game.turns.phase() == &Phase::Agenda {
                 self.mode(Mode::Agenda);
             } else if game.turns.phase() == &Phase::Status {
-                if !game.status_started() {
+                if game.pending_mitosis().is_some() {
+                    self.mode(Mode::Mitosis);
+                } else if !game.status_started() {
                     self.mode(Mode::Status(self.human.unwrap_or(0)));
                 } else if let Some((seat, count)) = game.pending_allocation() {
                     self.mode(Mode::Allocate(seat, count));

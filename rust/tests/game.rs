@@ -399,6 +399,61 @@ fn naaz_fabrication_exchanges_fragments_for_a_relic_or_command() {
 }
 
 #[test]
+fn arborec_mitosis_precedes_status_scoring_and_can_deploy_a_mech() {
+    use ti4_core::tactical::Kind;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "arborec".into();
+    draft(&mut game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    while game.action_secret_window().is_some() {
+        game.decline_action_secret().unwrap();
+    }
+    assert_eq!(game.pending_mitosis(), Some(0));
+    assert!(game.finish_status(&mut state).is_err());
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == 0)
+        .map(|(k, _)| k.clone())
+        .unwrap();
+    assert!(game
+        .resolve_mitosis(&mut state, 1, system, &planet, Kind::Infantry)
+        .is_err());
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (loaded, _) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert_eq!(loaded.pending_mitosis(), Some(0));
+    game.resolve_mitosis(&mut state, 0, system, &planet, Kind::Mech)
+        .unwrap();
+    assert_eq!(game.pending_mitosis(), None);
+    assert!(state.units.values().any(|u| u.owner == 0
+        && u.kind == Kind::Mech
+        && u.location
+            == ti4_core::tactical::Location::Planet {
+                system,
+                planet: planet.clone()
+            }));
+    game.finish_status(&mut state).unwrap();
+}
+
+#[test]
 fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
     use std::collections::BTreeSet;
     use ti4_core::game::Card;
