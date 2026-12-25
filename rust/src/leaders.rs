@@ -259,6 +259,95 @@ impl Game {
         Ok(())
     }
 
+    pub fn can_use_arborec_agent(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.faction == "arborec")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && !self.exhausted_agents.contains(&seat)
+            && !self.arborec_agent_ships(state).is_empty()
+    }
+
+    pub fn arborec_agent_ships(&self, state: &TacticalState) -> Vec<u64> {
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.kind.is_ship()
+                    && u.kind != crate::tactical::Kind::Fighter
+                    && matches!(u.location, Location::Space(_))
+            })
+            .map(|u| u.id)
+            .collect()
+    }
+
+    pub fn arborec_replacements(
+        &self,
+        state: &TacticalState,
+        ship: u64,
+    ) -> Vec<crate::tactical::Kind> {
+        use crate::tactical::Kind;
+        let Some(unit) = state.units.get(&ship) else {
+            return Vec::new();
+        };
+        if !self.arborec_agent_ships(state).contains(&ship) {
+            return Vec::new();
+        }
+        let Some(profile) = state.production.profiles.get(&(unit.owner, unit.kind)) else {
+            return Vec::new();
+        };
+        [
+            Kind::Fighter,
+            Kind::Destroyer,
+            Kind::Cruiser,
+            Kind::Carrier,
+            Kind::Dreadnought,
+            Kind::Flagship,
+            Kind::WarSun,
+        ]
+        .into_iter()
+        .filter(|&kind| {
+            (kind != Kind::WarSun || state.production.war_sun.contains(&unit.owner))
+                && crate::production::limit(kind).is_none_or(|limit| {
+                    state
+                        .units
+                        .values()
+                        .filter(|u| u.owner == unit.owner && u.kind == kind)
+                        .count()
+                        < limit
+                })
+                && state
+                    .production
+                    .profiles
+                    .get(&(unit.owner, kind))
+                    .is_some_and(|p| p.cost_halves <= profile.cost_halves.saturating_add(4))
+        })
+        .collect()
+    }
+
+    pub fn use_arborec_agent(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        ship: u64,
+    ) -> Result<(), &'static str> {
+        if !self.can_use_arborec_agent(state, seat)
+            || !self.arborec_agent_ships(state).contains(&ship)
+        {
+            return Err("Arborec agent unavailable");
+        }
+        let owner = state.units[&ship].owner;
+        self.turns
+            .complete_action(state.technology.has(seat, "fl"))?;
+        self.exhausted_agents.insert(seat);
+        self.agenda
+            .directives
+            .push_back(crate::agenda::DirectiveChoice::ArborecAgent { seat: owner, ship });
+        Ok(())
+    }
+
     /// Gain two commodities, or replenish another player's commodities.
     pub fn use_hacan_agent(
         &mut self,

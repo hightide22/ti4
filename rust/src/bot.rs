@@ -182,6 +182,24 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                DirectiveChoice::ArborecAgent { ship, .. } => {
+                    let current = state
+                        .units
+                        .get(ship)
+                        .and_then(|u| state.production.profiles.get(&(seat, u.kind)))
+                        .map_or(0, |p| p.cost_halves);
+                    game.arborec_replacements(state, *ship)
+                        .into_iter()
+                        .filter(|kind| {
+                            state
+                                .production
+                                .profiles
+                                .get(&(seat, *kind))
+                                .is_some_and(|p| p.cost_halves > current)
+                        })
+                        .max_by_key(|kind| state.production.profiles[&(seat, *kind)].cost_halves)
+                        .map_or(DirectiveDecision::Decline, DirectiveDecision::ReplaceShip)
+                }
                 DirectiveChoice::NekroAgent { .. } => {
                     if let Some(index) = game.players[seat].actions.len().checked_sub(1) {
                         DirectiveDecision::DiscardAction(index)
@@ -632,6 +650,20 @@ impl Bot {
                 {
                     game.use_hacan_agent(state, seat, None)?;
                     return Ok(true);
+                }
+                if game.turns.actions_taken() == 0 && game.can_use_arborec_agent(state, seat) {
+                    let ship = game.arborec_agent_ships(state).into_iter().find(|id| {
+                        let u = &state.units[id];
+                        u.owner == seat
+                            && game.arborec_replacements(state, *id).iter().any(|kind| {
+                                state.production.profiles[&(seat, *kind)].cost_halves
+                                    > state.production.profiles[&(seat, u.kind)].cost_halves
+                            })
+                    });
+                    if let Some(ship) = ship {
+                        game.use_arborec_agent(state, seat, ship)?;
+                        return Ok(true);
+                    }
                 }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;

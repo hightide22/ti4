@@ -26,6 +26,7 @@ enum Mode {
     ExploreTrait,
     Custodians,
     HacanAgent(Seat),
+    ArborecAgent(Seat),
     NekroAgent(Seat),
     XxchaAgent(Seat),
     TradeAgreement,
@@ -143,6 +144,8 @@ enum Op {
     AgentTarget(Seat),
     UseXxchaAgent(Seat, Hex, String, Option<u64>),
     UseNekroAgent(Seat, Seat),
+    UseArborecAgent(Seat, u64),
+    ReplaceShip(Kind),
     DirectiveDiscardAction(usize),
     UnitId(u64),
     GroundAt(Hex, String),
@@ -259,6 +262,10 @@ impl PlayUi {
 
     pub fn show_nekro_agent(&mut self, seat: Seat) {
         self.mode(Mode::NekroAgent(seat));
+    }
+
+    pub fn show_arborec_agent(&mut self, seat: Seat) {
+        self.mode(Mode::ArborecAgent(seat));
     }
 
     pub fn show_xxcha_agent(&mut self, seat: Seat) {
@@ -642,6 +649,16 @@ impl PlayUi {
                 }
                 "Carth of Golden Sands | Exhaust agent".into()
             }
+            Mode::ArborecAgent(owner) => {
+                for id in game.arborec_agent_ships(state) {
+                    let ship = &state.units[&id];
+                    rows.push(row(
+                        format!("Choose seat {} {:?} #{id}", ship.owner + 1, ship.kind),
+                        Op::UseArborecAgent(*owner, id),
+                    ));
+                }
+                "Letani Ospha | Choose a ship".into()
+            }
             Mode::NekroAgent(owner) => {
                 for (seat, player) in game.players.iter().enumerate() {
                     rows.push(row(
@@ -711,6 +728,16 @@ impl PlayUi {
                 if let Some(choice) = game.pending_directive() {
                     let seat = choice.seat();
                     match choice {
+                        DirectiveChoice::ArborecAgent { ship, .. } => {
+                            for kind in game.arborec_replacements(state, *ship) {
+                                rows.push(row(
+                                    format!("Replace with {kind:?}"),
+                                    Op::ReplaceShip(kind),
+                                ));
+                            }
+                            rows.push(row("Keep ship", Op::DirectiveGain(None)));
+                            format!("Seat {} | Letani Ospha", seat + 1)
+                        }
                         DirectiveChoice::NekroAgent { .. } => {
                             for (index, card) in game.players[seat].actions.iter().enumerate() {
                                 rows.push(row(
@@ -2921,6 +2948,23 @@ impl PlayUi {
                     }
                 }
             }
+            Op::ReplaceShip(kind) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::ReplaceShip(kind),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::UseArborecAgent(owner, ship) => match game.use_arborec_agent(state, owner, ship) {
+                Ok(()) => self.mode(Mode::Idle),
+                Err(e) => self.error = e.into(),
+            },
             Op::DirectiveDiscardAction(index) => {
                 if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
                     match game.resolve_directive(
@@ -3477,6 +3521,8 @@ impl PlayUi {
                     let owner = self.human.unwrap_or(game.turns.active());
                     if game.can_use_hacan_agent(state, owner) {
                         self.mode(Mode::HacanAgent(owner));
+                    } else if game.can_use_arborec_agent(state, owner) {
+                        self.mode(Mode::ArborecAgent(owner));
                     } else if game.can_use_nekro_agent(state, owner) {
                         self.mode(Mode::NekroAgent(owner));
                     } else if game.can_use_xxcha_agent(state, owner) {
@@ -3561,6 +3607,7 @@ impl PlayUi {
                 Mode::Freelancers => self.mode(Mode::Explore),
                 Mode::Fragments => self.mode(Mode::Idle),
                 Mode::HacanAgent(_) => self.mode(Mode::Idle),
+                Mode::ArborecAgent(_) => self.mode(Mode::Idle),
                 Mode::NekroAgent(_) => self.mode(Mode::Idle),
                 Mode::XxchaAgent(_) => self.mode(Mode::Idle),
                 Mode::Components => self.mode(Mode::Idle),
@@ -3582,6 +3629,7 @@ impl PlayUi {
                         | Mode::Draft
                         | Mode::DraftRecipient(_)
                         | Mode::Strategies
+                        | Mode::ArborecAgent(_)
                         | Mode::NekroAgent(_)
                         | Mode::TradeAgreement
                         | Mode::ResearchAgreement

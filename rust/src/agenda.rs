@@ -245,6 +245,10 @@ pub enum DirectiveChoice {
     NekroAgent {
         seat: Seat,
     },
+    ArborecAgent {
+        seat: Seat,
+        ship: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -276,6 +280,7 @@ impl DirectiveChoice {
             | Self::RiderDiplomacy { seat }
             | Self::RiderCommands { seat, .. }
             | Self::NekroAgent { seat }
+            | Self::ArborecAgent { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -284,6 +289,7 @@ impl DirectiveChoice {
 pub enum DirectiveDecision {
     Token(TokenPool),
     DiscardAction(usize),
+    ReplaceShip(Kind),
     Planet(Hex, String),
     Unit(u64),
     Technology(TechnologyGain),
@@ -1234,6 +1240,18 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (DirectiveChoice::ArborecAgent { ship, .. }, DirectiveDecision::ReplaceShip(kind)) => {
+                if !game.arborec_replacements(&next, ship).contains(&kind) {
+                    return Err("Invalid ship replacement");
+                }
+                let location = next.units[&ship].location.clone();
+                Self::place_unit(&mut next, seat, kind, location)?;
+                next.return_ships(seat, &[ship])?;
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::ArborecAgent { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
             (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::DiscardAction(index)) => {
                 let alias = game.players[seat]
                     .actions

@@ -3690,6 +3690,73 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn arborec_agent_allows_the_ship_owner_to_replace_with_an_eligible_ship() {
+    use ti4_core::agenda::DirectiveDecision;
+    use ti4_core::tactical::Kind;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let owner = game.turns.active();
+    let target = (owner + 1) % game.players.len();
+    game.players[owner].faction = "arborec".into();
+    let ship = state
+        .units
+        .values()
+        .find(|u| u.owner == target && u.kind == Kind::Carrier)
+        .unwrap()
+        .id;
+    let location = state.units[&ship].location.clone();
+    assert!(game
+        .arborec_replacements(&state, ship)
+        .contains(&Kind::Dreadnought));
+    let actions = game.turns.actions_taken();
+    assert!(game.use_arborec_agent(&state, owner, u64::MAX).is_err());
+    game.use_arborec_agent(&state, owner, ship).unwrap();
+    assert_eq!(game.turns.actions_taken(), actions + 1);
+    let mut declined = game.clone();
+    let mut declined_state = state.clone();
+    declined
+        .resolve_directive(
+            &mut declined_state,
+            &board,
+            target,
+            DirectiveDecision::Decline,
+        )
+        .unwrap();
+    assert!(declined_state.units.contains_key(&ship));
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            owner,
+            DirectiveDecision::ReplaceShip(Kind::Dreadnought)
+        )
+        .is_err());
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            target,
+            DirectiveDecision::ReplaceShip(Kind::WarSun)
+        )
+        .is_err());
+    game.resolve_directive(
+        &mut state,
+        &board,
+        target,
+        DirectiveDecision::ReplaceShip(Kind::Dreadnought),
+    )
+    .unwrap();
+    assert!(!state.units.contains_key(&ship));
+    assert!(state
+        .units
+        .values()
+        .any(|u| u.owner == target && u.kind == Kind::Dreadnought && u.location == location));
+    assert!(!game.can_use_arborec_agent(&state, owner));
+}
+
+#[test]
 fn nekro_agent_offers_an_optional_exchange_without_consuming_an_action() {
     use ti4_core::agenda::{DirectiveDecision, TokenPool};
     let Some((board, mut state, mut game)) = setup() else {
