@@ -54,6 +54,10 @@ pub struct Battle {
     retreat: Option<(usize, Hex)>,
     round_end_pending: bool,
     retreated: BTreeSet<UnitId>,
+    owners: [Option<Seat>; 2],
+    last_sustain: Option<(usize, UnitId)>,
+    played_cards: BTreeSet<(usize, String)>,
+    direct_hit_immune: BTreeSet<UnitId>,
 }
 
 impl Battle {
@@ -78,7 +82,9 @@ impl Battle {
         if sides[0].is_empty() || sides[1].is_empty() {
             return Ok(None);
         }
-        Self::new(sides).map(Some)
+        let mut battle = Self::new(sides)?;
+        battle.owners = [Some(attacker), defender];
+        Ok(Some(battle))
     }
     pub fn space(
         state: &crate::tactical::TacticalState,
@@ -110,6 +116,7 @@ impl Battle {
         }
         let mut battle = Self::new(sides)?;
         battle.space = true;
+        battle.owners = [Some(attacker), defender];
         battle.system = Some(target);
         battle.retreat_stage = Some(1);
         battle.fighters = state
@@ -119,6 +126,19 @@ impl Battle {
                 u.kind == crate::tactical::Kind::Fighter && u.location == Location::Space(target)
             })
             .map(|u| u.id)
+            .collect();
+        battle.direct_hit_immune = battle
+            .participants
+            .iter()
+            .filter(|id| {
+                let u = &state.units[id];
+                state
+                    .production
+                    .profiles
+                    .get(&(u.owner, u.kind))
+                    .is_some_and(|p| p.direct_hit_immune)
+            })
+            .copied()
             .collect();
         for side in 0..2 {
             for id in battle.sides[side].keys() {
@@ -169,7 +189,21 @@ impl Battle {
             retreat: None,
             round_end_pending: false,
             retreated: BTreeSet::new(),
+            owners: [None, None],
+            last_sustain: None,
+            played_cards: BTreeSet::new(),
+            direct_hit_immune: BTreeSet::new(),
         })
+    }
+
+    pub fn owner(&self, side: usize) -> Option<Seat> {
+        self.owners.get(side).copied().flatten()
+    }
+    pub fn sustain_reaction(&self) -> Option<(usize, UnitId)> {
+        self.last_sustain
+    }
+    pub fn close_sustain_reaction(&mut self) {
+        self.last_sustain = None;
     }
 
     pub fn retreat_stage(&self) -> Option<usize> {
@@ -392,12 +426,18 @@ impl Battle {
     }
 
     pub fn round_needs_finish(&self) -> bool {
-        self.round_end_pending && self.pending == [0, 0]
+        self.round_end_pending && self.pending == [0, 0] && self.last_sustain.is_none()
     }
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
         if side > 1 || self.barrage_pending || self.outcome() != Outcome::Ongoing {
             return Err("Combat card unavailable");
+        }
+        if self.played_cards.contains(&(side, name.to_owned())) {
+            return Err("This card was already played this round");
+        }
+        if self.last_sustain.is_some() && name != "Direct Hit" {
+            return Err("Resolve the sustain reaction first");
         }
         match name {
             "Morale Boost" if self.pending == [0, 0] => self.bonus[side] += 1,
@@ -412,13 +452,30 @@ impl Battle {
             "Shields Holding" if self.space && self.pending[side] > 0 => {
                 self.pending[side] = self.pending[side].saturating_sub(2);
             }
+            "Intercept"
+                if self.space
+                    && self.retreat.is_some_and(|(s, _)| s != side)
+                    && self.pending == [0, 0] =>
+            {
+                self.retreat = None;
+            }
+            "Direct Hit" if self.space && self.last_sustain.is_some_and(|(s, _)| s != side) => {
+                let (target_side, id) = self.last_sustain.take().unwrap();
+                self.sides[target_side].remove(&id);
+                let hp: u32 = self.sides[target_side]
+                    .values()
+                    .map(|u| 1 + u32::from(u.sustain && !u.damaged))
+                    .sum();
+                self.pending[target_side] = self.pending[target_side].min(hp);
+            }
             _ => return Err("Card cannot be played in this combat window"),
         }
+        self.played_cards.insert((side, name.to_owned()));
         Ok(())
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.pending != [0, 0] {
+        if self.pending != [0, 0] || self.last_sustain.is_some() {
             return Outcome::Ongoing;
         }
         match (self.sides[0].is_empty(), self.sides[1].is_empty()) {
@@ -516,6 +573,7 @@ impl Battle {
         if self.barrage_pending
             || self.retreat_stage.is_some()
             || self.round_end_pending
+            || self.last_sustain.is_some()
             || self.pending != [0, 0]
             || self.outcome() != Outcome::Ongoing
         {
@@ -557,6 +615,7 @@ impl Battle {
             self.pending[side] = hits[1 - side].min(hp);
         }
         self.round += 1;
+        self.played_cards.clear();
         self.round_end_pending = self.space;
         Ok(())
     }
@@ -567,7 +626,7 @@ impl Battle {
         id: UnitId,
         sustain: bool,
     ) -> Result<(), &'static str> {
-        if side > 1 || self.pending[side] == 0 {
+        if side > 1 || self.pending[side] == 0 || self.last_sustain.is_some() {
             return Err("No hit to assign");
         }
         let unit = self.sides[side].get_mut(&id).ok_or("Unknown combatant")?;
@@ -576,6 +635,9 @@ impl Battle {
                 return Err("Cannot sustain damage");
             }
             unit.damaged = true;
+            if self.space && !self.direct_hit_immune.contains(&id) {
+                self.last_sustain = Some((side, id));
+            }
         } else {
             self.sides[side].remove(&id);
         }

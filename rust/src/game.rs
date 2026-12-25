@@ -936,6 +936,37 @@ impl Game {
         Ok(())
     }
 
+    pub fn maneuvering_jets_card(&self, window: &crate::fire::FireWindow) -> Option<(Seat, &str)> {
+        let seat = window.space_cannon_target()?;
+        let card = self
+            .players
+            .get(seat)?
+            .actions
+            .iter()
+            .find(|c| c.name == "Maneuvering Jets")?;
+        Some((seat, card.alias.as_str()))
+    }
+
+    pub fn play_maneuvering_jets(
+        &mut self,
+        state: &TacticalState,
+        window: &mut crate::fire::FireWindow,
+        alias: &str,
+    ) -> Result<(), &'static str> {
+        let seat = window
+            .space_cannon_target()
+            .ok_or("No Space Cannon hit to cancel")?;
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias && c.name == "Maneuvering Jets")
+            .ok_or("Maneuvering Jets not in hand")?;
+        window.cancel_space_cannon_hit(state, seat)?;
+        self.action_discard
+            .push(self.players[seat].actions.remove(index));
+        Ok(())
+    }
+
     pub fn combat_card(
         &mut self,
         state: &TacticalState,
@@ -944,10 +975,14 @@ impl Game {
         alias: &str,
     ) -> Result<(), &'static str> {
         let seat = battle
-            .side(side)
-            .and_then(|s| s.keys().next())
-            .and_then(|id| state.units.get(id))
-            .map(|u| u.owner)
+            .owner(side)
+            .or_else(|| {
+                battle
+                    .side(side)
+                    .and_then(|s| s.keys().next())
+                    .and_then(|id| state.units.get(id))
+                    .map(|u| u.owner)
+            })
             .ok_or("No combat participant")?;
         let index = self.players[seat]
             .actions

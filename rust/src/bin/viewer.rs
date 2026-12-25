@@ -845,12 +845,12 @@ async fn main() {
             };
             let mut rows = Vec::new();
             for side in 0..2 {
-                let Some(owner) = b
-                    .side(side)
-                    .and_then(|s| s.keys().next())
-                    .and_then(|id| tactical.units.get(id))
-                    .map(|u| u.owner)
-                else {
+                let Some(owner) = b.owner(side).or_else(|| {
+                    b.side(side)
+                        .and_then(|s| s.keys().next())
+                        .and_then(|id| tactical.units.get(id))
+                        .map(|u| u.owner)
+                }) else {
                     continue;
                 };
                 for card in &g.players[owner].actions {
@@ -896,6 +896,26 @@ async fn main() {
             }
         }
         if let Some(b) = battle.as_mut().filter(|_| !combat_input) {
+            if let Some((side, _)) = b.sustain_reaction() {
+                let available = game
+                    .as_ref()
+                    .and_then(|g| b.owner(1 - side).map(|owner| (g, owner)))
+                    .is_some_and(|(g, owner)| {
+                        g.players[owner]
+                            .actions
+                            .iter()
+                            .any(|c| c.name == "Direct Hit")
+                            && b.clone().card_effect(1 - side, "Direct Hit").is_ok()
+                    });
+                if !available || is_key_pressed(KeyCode::D) {
+                    b.close_sustain_reaction();
+                }
+            }
+        }
+        if let Some(b) = battle
+            .as_mut()
+            .filter(|b| !combat_input && b.sustain_reaction().is_none())
+        {
             while let Some(side) = b.retreat_stage() {
                 let destinations = b.retreat_destinations(&tactical, &board, side);
                 if destinations.is_empty() {
@@ -1089,6 +1109,19 @@ async fn main() {
         }
         // The fire window owns input until every player has resolved their fire.
         if let Some(window) = cannon.as_mut() {
+            if macroquad::prelude::is_key_pressed(KeyCode::K) {
+                if let Some(g) = game.as_mut() {
+                    if let Some((_, alias)) = g
+                        .maneuvering_jets_card(window)
+                        .map(|(s, a)| (s, a.to_owned()))
+                    {
+                        match g.play_maneuvering_jets(&tactical, window, &alias) {
+                            Ok(()) => notice = "Maneuvering Jets canceled one hit".into(),
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
             if macroquad::prelude::is_mouse_button_pressed(MouseButton::Left)
                 && window.pending() > 0
             {
@@ -1582,7 +1615,15 @@ async fn main() {
             }
             draw_text(
                 if window.pending() > 0 {
-                    "Click unit | S: sustain | D: destroy"
+                    if game
+                        .as_ref()
+                        .and_then(|g| g.maneuvering_jets_card(window))
+                        .is_some()
+                    {
+                        "Click unit | S: sustain | D: destroy | K: Maneuvering Jets"
+                    } else {
+                        "Click unit | S: sustain | D: destroy"
+                    }
                 } else {
                     if bombardment_active {
                         "R: roll bombardment"
@@ -1708,6 +1749,8 @@ async fn main() {
             }
             let hint = if b.barrage_pending() {
                 "R: roll anti-fighter barrage"
+            } else if b.sustain_reaction().is_some() {
+                "K: Direct Hit | D: continue"
             } else if b.retreat_stage().is_some() {
                 "T: choose retreat | D: decline retreat"
             } else if b.outcome() != Outcome::Ongoing {

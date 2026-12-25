@@ -119,6 +119,8 @@ pub struct TacticalState {
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
+    #[serde(default)]
+    pub(crate) combat_cards_version: u8,
 }
 
 #[derive(Debug)]
@@ -146,6 +148,7 @@ impl TacticalState {
             technology: Default::default(),
             active: None,
             effects: TacticalEffects::default(),
+            combat_cards_version: 1,
         }
     }
 

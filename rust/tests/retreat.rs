@@ -132,3 +132,45 @@ fn retreat_enforces_fleet_and_transport_capacity() {
     assert_eq!(state.units[&2].location, Location::Space(dest));
     assert_eq!(state.units[&3].location, Location::Cargo { carrier: 2 });
 }
+
+#[test]
+fn intercept_cancels_only_the_opponents_announced_retreat() {
+    let (board, state, h, dest) = setup();
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.announce_retreat(&state, &board, 1, dest).unwrap();
+    assert!(battle.card_effect(1, "Intercept").is_err());
+    battle.card_effect(0, "Intercept").unwrap();
+    assert_eq!(battle.announced_retreat(), None);
+    assert!(battle.card_effect(0, "Intercept").is_err());
+}
+
+#[test]
+fn direct_hit_resolves_immediately_after_sustain_unless_immune() {
+    let (_, mut state, h, _) = setup();
+    state.units.get_mut(&2).unwrap().sustain = true;
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 2, true).unwrap();
+    assert_eq!(battle.sustain_reaction(), Some((1, 2)));
+    assert!(!battle.round_needs_finish());
+    assert!(battle.card_effect(1, "Direct Hit").is_err());
+    battle.card_effect(0, "Direct Hit").unwrap();
+    assert_eq!(battle.outcome(), Outcome::Winner(0));
+
+    state.production.profiles.insert(
+        (1, Kind::Carrier),
+        ti4_core::production::Profile {
+            direct_hit_immune: true,
+            ..Default::default()
+        },
+    );
+    let mut immune = Battle::space(&state, h, 0).unwrap().unwrap();
+    immune.decline_retreat(1).unwrap();
+    immune.decline_retreat(0).unwrap();
+    immune.roll([&[10], &[1]], [0, 0]).unwrap();
+    immune.assign_hit(1, 2, true).unwrap();
+    assert_eq!(immune.sustain_reaction(), None);
+    assert!(immune.card_effect(0, "Direct Hit").is_err());
+}

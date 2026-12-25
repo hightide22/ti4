@@ -41,6 +41,8 @@ pub struct Profile {
     pub planetary_shield: bool,
     #[serde(default)]
     pub disables_planetary_shield: bool,
+    #[serde(default)]
+    pub direct_hit_immune: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

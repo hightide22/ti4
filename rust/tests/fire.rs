@@ -254,3 +254,46 @@ fn bombardment_respects_shields_and_limits_plasma_to_one_roll() {
         .insert(7, unit(7, 1, Kind::Fighter, Location::Space(h)));
     assert!(FireWindow::bombard_ships(&state, h, 0).is_empty());
 }
+
+#[test]
+fn maneuvering_jets_cancels_one_hit_per_cannon_roll() {
+    let board = Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"}]}"#).unwrap();
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
+    state
+        .units
+        .insert(1, unit(1, 0, Kind::Carrier, Location::Space(h)));
+    state
+        .units
+        .insert(3, unit(3, 0, Kind::Fighter, Location::Space(h)));
+    state.units.insert(
+        2,
+        unit(
+            2,
+            1,
+            Kind::Pds,
+            Location::Planet {
+                system: h,
+                planet: "a".into(),
+            },
+        ),
+    );
+    state.production.profiles.insert(
+        (1, Kind::Pds),
+        profile(
+            None,
+            Some(Ability {
+                hits_on: 6,
+                dice: 2,
+            }),
+            false,
+        ),
+    );
+    let mut fire = FireWindow::offense(&state, &board, h, 0, 2).unwrap();
+    fire.roll(&state, &[10, 10]).unwrap();
+    assert_eq!(fire.space_cannon_target(), Some(0));
+    assert!(fire.cancel_space_cannon_hit(&state, 1).is_err());
+    fire.cancel_space_cannon_hit(&state, 0).unwrap();
+    assert_eq!(fire.pending(), 1);
+    assert!(fire.cancel_space_cannon_hit(&state, 0).is_err());
+}

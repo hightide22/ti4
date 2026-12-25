@@ -61,6 +61,7 @@ pub struct FireWindow {
     rolled: bool,
     plasma_used: BTreeSet<Seat>,
     bombardment: bool,
+    jets_used: bool,
 }
 
 impl FireWindow {
@@ -333,6 +334,7 @@ impl FireWindow {
             if self.rolled || !target_exists || !weapon_exists {
                 self.groups.pop_front();
                 self.rolled = false;
+                self.jets_used = false;
             } else {
                 break;
             }
@@ -347,6 +349,25 @@ impl FireWindow {
     }
     pub fn pending(&self) -> u32 {
         self.pending
+    }
+    pub fn space_cannon_target(&self) -> Option<Seat> {
+        if self.pending == 0 || self.bombardment || self.jets_used {
+            return None;
+        }
+        self.groups.front().map(|g| g.target.seat())
+    }
+    pub fn cancel_space_cannon_hit(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> Result<(), &'static str> {
+        if self.space_cannon_target() != Some(seat) {
+            return Err("No Space Cannon hit to cancel");
+        }
+        self.pending -= 1;
+        self.jets_used = true;
+        self.advance(state);
+        Ok(())
     }
     pub fn targets(&self, state: &TacticalState) -> Vec<UnitId> {
         self.groups

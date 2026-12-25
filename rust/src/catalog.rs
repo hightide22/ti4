@@ -121,6 +121,7 @@ struct Profile {
     planetary_shield: bool,
     #[serde(default)]
     disables_planetary_shield: bool,
+    can_be_direct_hit: Option<bool>,
 }
 
 fn build_profile(p: &Profile, kind: Kind) -> BuildProfile {
@@ -166,6 +167,7 @@ fn build_profile(p: &Profile, kind: Kind) -> BuildProfile {
         deep_space_cannon: p.deep_space_cannon,
         planetary_shield: p.planetary_shield,
         disables_planetary_shield: p.disables_planetary_shield,
+        direct_hit_immune: p.can_be_direct_hit == Some(false),
     }
 }
 
@@ -236,6 +238,7 @@ pub fn migrate_combat_profiles(
         .profiles
         .iter()
         .any(|((_, kind), p)| *kind == Kind::Pds && p.space_cannon.is_some() && p.planetary_shield)
+        && state.combat_cards_version >= 1
     {
         return Ok(());
     }
@@ -272,9 +275,11 @@ pub fn migrate_combat_profiles(
             profile.deep_space_cannon = source.deep_space_cannon;
             profile.planetary_shield = source.planetary_shield;
             profile.disables_planetary_shield = source.disables_planetary_shield;
+            profile.direct_hit_immune = source.direct_hit_immune;
         }
     }
     state.technology.catalog = fresh.technology.catalog;
+    state.combat_cards_version = 1;
     Ok(())
 }
 
