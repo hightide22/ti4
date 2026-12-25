@@ -2389,6 +2389,72 @@ fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
 }
 
 #[test]
+fn winnu_commander_unlocks_in_mecatol_combat_and_boosts_legendary_systems() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "winnu".into();
+    state.technology.factions.insert(0, "winnu".into());
+    let mr = *state
+        .planets
+        .iter()
+        .find(|(_, p)| p.contains("mr"))
+        .unwrap()
+        .0;
+    let legendary = state
+        .planet_info
+        .keys()
+        .find(|(h, _)| *h != mr)
+        .unwrap()
+        .clone();
+    state.planet_info.get_mut(&legendary).unwrap().legendary = true;
+    let ordinary = state
+        .planet_info
+        .iter()
+        .find(|((h, _), p)| {
+            !p.legendary
+                && *h != mr
+                && *h != legendary.0
+                && board.get(*h).and_then(|t| t.faction.as_deref()) != Some("winnu")
+        })
+        .map(|((h, p), _)| (*h, p.clone()))
+        .unwrap();
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    unit.combat_hits_on = 8;
+    unit.combat_dice = 1;
+    state.units.clear();
+    assert!(!game.commander_unlocked(&state, 0));
+    for (index, (system, planet)) in [(mr, "mr".to_owned()), legendary, ordinary]
+        .into_iter()
+        .enumerate()
+    {
+        for (id, owner) in [(1, 0), (2, 1)] {
+            unit.id = id;
+            unit.owner = owner;
+            unit.location = Location::Planet {
+                system,
+                planet: planet.clone(),
+            };
+            state.units.insert(id, unit.clone());
+        }
+        let mut battle = Battle::ground(&state, system, &planet, 0).unwrap().unwrap();
+        game.prepare_battle(&state, &board, &mut battle);
+        assert!(game.commander_unlocked(&state, 0));
+        battle.roll([&[6], &[1]], [0, 0]).unwrap();
+        assert_eq!(battle.pending(1), Some(u32::from(index < 2)));
+    }
+}
+
+#[test]
 fn hacan_agent_exhausts_without_spending_an_action_and_readies_at_status() {
     let Some((board, mut state, mut game)) = setup() else {
         return;

@@ -253,6 +253,37 @@ impl Battle {
         self.owners.get(side).copied().flatten()
     }
 
+    pub(crate) fn set_winnu_commander_bonus(&mut self, side: usize) {
+        self.faction_bonus[side] = 2;
+    }
+
+    /// Current combat threshold, including faction, unit and card modifiers.
+    pub fn hit_threshold(&self, side: usize, id: UnitId) -> Option<i16> {
+        self.threshold_with_modifier(side, id, 0)
+    }
+
+    fn threshold_with_modifier(&self, side: usize, id: UnitId, modifier: i8) -> Option<i16> {
+        let unit = self.sides.get(side)?.get(&id)?;
+        let fighter = if self.fighters.contains(&id) {
+            self.fighter_bonus[side]
+        } else {
+            0
+        };
+        let flagship = if self.flagship_present(side) {
+            *self.unit_bonus.get(&id).unwrap_or(&0)
+        } else {
+            0
+        };
+        Some(
+            i16::from(unit.hits_on)
+                - i16::from(modifier)
+                - i16::from(self.bonus[side])
+                - i16::from(self.faction_bonus[side])
+                - i16::from(flagship)
+                - i16::from(fighter),
+        )
+    }
+
     pub(crate) fn indoctrination_open(&self) -> bool {
         !self.space && self.round == 0 && !self.indoctrination_closed
     }
@@ -964,24 +995,12 @@ impl Battle {
             let mut rolls = dice[side].iter();
             for (id, unit) in &self.sides[side] {
                 for _ in 0..unit.dice {
-                    let fighter_bonus = if self.fighters.contains(id) {
-                        self.fighter_bonus[side]
-                    } else {
-                        0
-                    };
                     let die = GroundDie {
                         value: *rolls.next().unwrap(),
                         extra_hits_on_nine: self.extra_hits_on_nine.contains(id),
-                        threshold: i16::from(unit.hits_on)
-                            - i16::from(modifiers[side])
-                            - i16::from(self.bonus[side])
-                            - i16::from(self.faction_bonus[side])
-                            - i16::from(if self.flagship_present(side) {
-                                *self.unit_bonus.get(id).unwrap_or(&0)
-                            } else {
-                                0
-                            })
-                            - i16::from(fighter_bonus),
+                        threshold: self
+                            .threshold_with_modifier(side, *id, modifiers[side])
+                            .unwrap(),
                     };
                     ground_rolls[side].push(die);
                     hits[side] += die.hits();

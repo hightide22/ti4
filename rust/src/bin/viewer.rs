@@ -57,17 +57,33 @@ enum LandingResolution {
     Claimed,
 }
 
+fn prepare_combat(
+    mut battle: Battle,
+    game: Option<&mut Game>,
+    state: &TacticalState,
+    board: &Board,
+) -> Battle {
+    if let Some(game) = game {
+        game.prepare_battle(state, board, &mut battle);
+    }
+    battle
+}
+
 fn resolve_landing(
     state: &mut TacticalState,
     activation: &Activation,
     planet: &str,
     seat: usize,
+    game: Option<&mut Game>,
+    board: &Board,
 ) -> Result<LandingResolution, &'static str> {
     if let Some(window) = FireWindow::defense(state, activation.target(), planet, seat) {
         return Ok(LandingResolution::Cannon(window));
     }
     if let Some(battle) = Battle::ground(state, activation.target(), planet, seat)? {
-        return Ok(LandingResolution::Battle(battle));
+        return Ok(LandingResolution::Battle(prepare_combat(
+            battle, game, state, board,
+        )));
     }
     state.claim(activation, planet)?;
     Ok(LandingResolution::Claimed)
@@ -113,6 +129,7 @@ async fn main() {
     let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
+    let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -188,6 +205,7 @@ async fn main() {
         || agenda_smoke
         || commander_vote_smoke
         || agent_smoke
+        || winnu_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -517,7 +535,7 @@ async fn main() {
         {
             if let Some(a) = activation.as_ref().filter(|a| a.target() == system) {
                 defended_planets.insert(planet.clone());
-                match resolve_landing(&mut tactical, a, &planet, owner) {
+                match resolve_landing(&mut tactical, a, &planet, owner, game.as_mut(), &board) {
                     Ok(LandingResolution::Cannon(window)) => {
                         cannon = Some(window);
                         cannon_ground = Some(planet);
@@ -787,7 +805,7 @@ async fn main() {
                     } else {
                         match Battle::space(&tactical, a.target(), seat) {
                             Ok(Some(b)) => {
-                                battle = Some(b);
+                                battle = Some(prepare_combat(b, game.as_mut(), &tactical, &board));
                                 notice = "Space combat".into();
                             }
                             Ok(None) => {
@@ -996,7 +1014,8 @@ async fn main() {
                 match landed {
                     Ok(true) => {
                         defended_planets.insert(planet.clone());
-                        match resolve_landing(&mut tactical, a, planet, seat) {
+                        match resolve_landing(&mut tactical, a, planet, seat, game.as_mut(), &board)
+                        {
                             Ok(LandingResolution::Cannon(window)) => {
                                 cannon = Some(window);
                                 cannon_ground = Some(planet.clone());
@@ -1610,7 +1629,7 @@ async fn main() {
                 if let Some(a) = activation.as_ref() {
                     match Battle::ground(&tactical, a.target(), &planet, seat) {
                         Ok(Some(b)) => {
-                            battle = Some(b);
+                            battle = Some(prepare_combat(b, game.as_mut(), &tactical, &board));
                             ground_battle = Some(planet);
                         }
                         Ok(None) => {
@@ -1621,7 +1640,9 @@ async fn main() {
                 }
             } else if let Some(a) = activation.as_ref() {
                 match Battle::space(&tactical, a.target(), seat) {
-                    Ok(Some(b)) => battle = Some(b),
+                    Ok(Some(b)) => {
+                        battle = Some(prepare_combat(b, game.as_mut(), &tactical, &board))
+                    }
                     Ok(None) => {
                         space_ready = true;
                         notice = "Space clear. L: land".into();
@@ -2186,7 +2207,8 @@ async fn main() {
                                 "{} Unit {} | {}+ {}",
                                 if selected { ">" } else { " " },
                                 id,
-                                unit.hits_on,
+                                b.hit_threshold(side, *id)
+                                    .unwrap_or(i16::from(unit.hits_on)),
                                 if unit.damaged { "damaged" } else { "" }
                             ),
                             x,
@@ -2793,6 +2815,54 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-indoctrination-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if winnu_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Winnu smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "winnu".into();
+                tactical.technology.factions.insert(0, "winnu".into());
+                let system = *tactical
+                    .planets
+                    .iter()
+                    .find(|(_, p)| p.contains("mr"))
+                    .unwrap()
+                    .0;
+                let mut unit = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                tactical.units.clear();
+                for (id, owner) in [(1, 0), (2, 1)] {
+                    unit.id = id;
+                    unit.owner = owner;
+                    unit.location = Location::Planet {
+                        system,
+                        planet: "mr".into(),
+                    };
+                    tactical.units.insert(id, unit.clone());
+                }
+                let b = Battle::ground(&tactical, system, "mr", 0).unwrap().unwrap();
+                battle = Some(prepare_combat(b, Some(g), &tactical, &board));
+                ground_battle = Some("mr".into());
+                seat = 0;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-winnu-commander-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

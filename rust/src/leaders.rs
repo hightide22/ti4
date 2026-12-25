@@ -1,5 +1,7 @@
 //! Commander unlocks and abilities shared by the rules and the viewer.
 use crate::{
+    board::Board,
+    combat::Battle,
     game::Game,
     tactical::{Seat, TacticalState},
     turns::Phase,
@@ -72,6 +74,10 @@ impl Game {
                     .sum::<u32>()
                     >= 12
             }
+            "winnu" => state
+                .planet_owners
+                .iter()
+                .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
             _ => return false,
         };
         self.unlocked_commanders.contains(&seat) || condition
@@ -81,6 +87,33 @@ impl Game {
         for seat in 0..self.players.len() {
             if self.commander_unlocked(state, seat) {
                 self.unlocked_commanders.insert(seat);
+            }
+        }
+    }
+
+    /// Unlock Winnu when combat begins at Mecatol Rex and apply its combat bonus.
+    pub fn prepare_battle(&mut self, state: &TacticalState, board: &Board, battle: &mut Battle) {
+        let Some(system) = battle.system() else {
+            return;
+        };
+        let mecatol = state.planets.get(&system).is_some_and(|p| p.contains("mr"));
+        let eligible_system = mecatol
+            || board.get(system).and_then(|t| t.faction.as_deref()) == Some("winnu")
+            || state
+                .planet_info
+                .iter()
+                .any(|((h, _), info)| *h == system && info.legendary);
+        for side in 0..2 {
+            let Some(seat) = battle.owner(side) else {
+                continue;
+            };
+            if self.players[seat].faction == "winnu" {
+                if mecatol {
+                    self.unlocked_commanders.insert(seat);
+                }
+                if eligible_system && self.commander_unlocked(state, seat) {
+                    battle.set_winnu_commander_bonus(side);
+                }
             }
         }
     }
