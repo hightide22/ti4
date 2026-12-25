@@ -12,7 +12,7 @@ use ti4_core::{
     game::{Decks, Game},
     hex::Hex,
     production::Order,
-    tactical::{Activation, Kind, Location},
+    tactical::{Activation, Kind, Location, TacticalState},
 };
 
 #[path = "viewer/indoctrination.rs"]
@@ -49,6 +49,28 @@ fn root() -> PathBuf {
 fn point(hex: Hex) -> Vec2 {
     let (x, y) = hex.world();
     vec2(x as f32, -y as f32)
+}
+
+enum LandingResolution {
+    Cannon(FireWindow),
+    Battle(Battle),
+    Claimed,
+}
+
+fn resolve_landing(
+    state: &mut TacticalState,
+    activation: &Activation,
+    planet: &str,
+    seat: usize,
+) -> Result<LandingResolution, &'static str> {
+    if let Some(window) = FireWindow::defense(state, activation.target(), planet, seat) {
+        return Ok(LandingResolution::Cannon(window));
+    }
+    if let Some(battle) = Battle::ground(state, activation.target(), planet, seat)? {
+        return Ok(LandingResolution::Battle(battle));
+    }
+    state.claim(activation, planet)?;
+    Ok(LandingResolution::Claimed)
 }
 
 fn sprite_code(kind: Kind) -> &'static str {
@@ -101,6 +123,7 @@ async fn main() {
     let fleet_smoke = args.iter().any(|a| a == "--fleet-smoke-test");
     let munitions_smoke = args.iter().any(|a| a == "--munitions-smoke-test");
     let blood_ties_smoke = args.iter().any(|a| a == "--blood-ties-smoke-test");
+    let custodians_smoke = args.iter().any(|a| a == "--custodians-smoke-test");
     let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
@@ -171,6 +194,7 @@ async fn main() {
         || fleet_smoke
         || munitions_smoke
         || blood_ties_smoke
+        || custodians_smoke
         || indoctrination_smoke
         || research_card_smoke
         || scuttle_smoke
@@ -483,6 +507,26 @@ async fn main() {
         if let Some(g) = game.as_ref() {
             if activation.is_none() {
                 seat = g.turns.active();
+            }
+        }
+        if let Some((owner, system, planet)) = game.as_mut().and_then(Game::take_custodians_landing)
+        {
+            if let Some(a) = activation.as_ref().filter(|a| a.target() == system) {
+                defended_planets.insert(planet.clone());
+                match resolve_landing(&mut tactical, a, &planet, owner) {
+                    Ok(LandingResolution::Cannon(window)) => {
+                        cannon = Some(window);
+                        cannon_ground = Some(planet);
+                    }
+                    Ok(LandingResolution::Battle(b)) => {
+                        battle = Some(b);
+                        ground_battle = Some(planet);
+                    }
+                    Ok(LandingResolution::Claimed) => {}
+                    Err(e) => notice = e.into(),
+                }
+            } else {
+                notice = "Custodians landing has no active system".into();
             }
         }
         let bot_acted = if let (Some(g), Some(h)) = (game.as_mut(), human) {
@@ -940,28 +984,32 @@ async fn main() {
         }
         if landing && is_key_pressed(KeyCode::M) && !landing_units.is_empty() {
             if let (Some(a), Some(planet)) = (activation.as_ref(), landing_planet.as_ref()) {
-                match tactical.land(a, planet, &landing_units) {
-                    Ok(()) => {
+                let landed = if let Some(g) = game.as_mut() {
+                    g.land(&mut tactical, a, planet, &landing_units)
+                } else {
+                    tactical.land(a, planet, &landing_units).map(|()| true)
+                };
+                match landed {
+                    Ok(true) => {
                         defended_planets.insert(planet.clone());
-                        if let Some(window) =
-                            FireWindow::defense(&tactical, a.target(), planet, seat)
-                        {
-                            cannon = Some(window);
-                            cannon_ground = Some(planet.clone());
-                        } else {
-                            match Battle::ground(&tactical, a.target(), planet, seat) {
-                                Ok(Some(b)) => {
-                                    battle = Some(b);
-                                    ground_battle = Some(planet.clone());
-                                }
-                                Ok(None) => {
-                                    if let Err(e) = tactical.claim(a, planet) {
-                                        notice = e.into();
-                                    }
-                                }
-                                Err(e) => notice = e.into(),
+                        match resolve_landing(&mut tactical, a, planet, seat) {
+                            Ok(LandingResolution::Cannon(window)) => {
+                                cannon = Some(window);
+                                cannon_ground = Some(planet.clone());
                             }
+                            Ok(LandingResolution::Battle(b)) => {
+                                battle = Some(b);
+                                ground_battle = Some(planet.clone());
+                            }
+                            Ok(LandingResolution::Claimed) => {}
+                            Err(e) => notice = e.into(),
                         }
+                        landing = false;
+                        landing_units.clear();
+                        landing_planet = None;
+                    }
+                    Ok(false) => {
+                        notice = "Resolve custodians before landing".into();
                         landing = false;
                         landing_units.clear();
                         landing_planet = None;
@@ -2746,16 +2794,48 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if blood_ties_smoke {
+        if blood_ties_smoke || custodians_smoke {
             frames += 1;
             if frames == 1 {
-                let g = game.as_mut().expect("Blood Ties smoke test needs a game");
+                let g = game.as_mut().expect("Custodians smoke test needs a game");
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).unwrap();
                 }
-                g.players[0].faction = "winnu".into();
-                let system = board.tiles().next().unwrap().position;
-                g.custodians = Some((0, system, "mr".into()));
+                let owner = g.turns.active();
+                if blood_ties_smoke {
+                    g.players[owner].faction = "winnu".into();
+                }
+                let system = *tactical
+                    .planets
+                    .iter()
+                    .find(|(_, p)| p.contains("mr"))
+                    .unwrap()
+                    .0;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind.is_ship())
+                    .unwrap()
+                    .clone();
+                ship.id = 99999;
+                ship.owner = owner;
+                ship.location = Location::Space(system);
+                let mut infantry = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                infantry.id = 99998;
+                infantry.owner = owner;
+                infantry.location = Location::Cargo { carrier: ship.id };
+                tactical.units.insert(ship.id, ship);
+                tactical.units.insert(infantry.id, infantry);
+                tactical.production.trade_goods.insert(owner, 6);
+                let a = g.activate(&mut tactical, &board, system).unwrap();
+                assert!(!g.land(&mut tactical, &a, "mr", &[99998]).unwrap());
+                activation = Some(a);
+                activation_locked = true;
                 play = play_ui::PlayUi::default();
             }
             if frames == 12 {
@@ -2763,7 +2843,11 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data().export_png(
                     &directory
-                        .join("rust-blood-ties-smoke.png")
+                        .join(if blood_ties_smoke {
+                            "rust-blood-ties-smoke.png"
+                        } else {
+                            "rust-custodians-smoke.png"
+                        })
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

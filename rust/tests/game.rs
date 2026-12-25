@@ -794,6 +794,84 @@ fn transactions_convert_commodities_and_validate_before_transfer() {
 }
 
 #[test]
+fn custodians_are_paid_before_ground_forces_land() {
+    use ti4_core::{
+        game::Payment,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let system = *state
+        .planets
+        .iter()
+        .find(|(_, p)| p.contains("mr"))
+        .unwrap()
+        .0;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind.is_ship())
+        .unwrap()
+        .clone();
+    ship.id = 99999;
+    ship.owner = seat;
+    ship.location = Location::Space(system);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 99998;
+    infantry.owner = seat;
+    infantry.location = Location::Cargo { carrier: ship.id };
+    state.units.insert(ship.id, ship);
+    state.units.insert(infantry.id, infantry);
+    state.production.trade_goods.insert(seat, 6);
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(state.land(&activation, "mr", &[99998]).is_err());
+    assert!(!game.land(&mut state, &activation, "mr", &[99998]).unwrap());
+    assert_eq!(
+        state.units[&99998].location,
+        Location::Cargo { carrier: 99999 }
+    );
+    assert!(game
+        .resolve_custodians(&mut state, Some(&Payment::default()))
+        .is_err());
+    assert!(!game.custodians_removed);
+    game.resolve_custodians(
+        &mut state,
+        Some(&Payment {
+            goods: 6,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(game.custodians_removed);
+    assert_eq!(state.production.trade_goods[&seat], 0);
+    assert_eq!(
+        state.units[&99998].location,
+        Location::Planet {
+            system,
+            planet: "mr".into()
+        }
+    );
+    assert!(!state.planet_owners.contains_key(&(system, "mr".into())));
+    assert_eq!(
+        game.take_custodians_landing(),
+        Some((seat, system, "mr".into()))
+    );
+    assert!(game.take_custodians_landing().is_none());
+    state.claim(&activation, "mr").unwrap();
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert_eq!(state.planet_owners[&(system, "mr".into())], seat);
+    assert_eq!(game.players[seat].points, 1);
+}
+
+#[test]
 fn custodians_payment_is_atomic() {
     use ti4_core::game::Payment;
     let Some((_board, mut state, mut game)) = setup() else {

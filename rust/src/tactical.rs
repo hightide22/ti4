@@ -217,19 +217,33 @@ impl TacticalState {
         planet: &str,
         units: &[UnitId],
     ) -> Result<(), &'static str> {
-        if self.active != Some((activation.owner, activation.target)) {
+        self.land_at(activation.owner, activation.target, planet, units, false)
+    }
+
+    pub(crate) fn land_at(
+        &mut self,
+        owner: Seat,
+        target: Hex,
+        planet: &str,
+        units: &[UnitId],
+        custodians_removed: bool,
+    ) -> Result<(), &'static str> {
+        if self.active != Some((owner, target)) {
             return Err("Activation is not current");
+        }
+        if planet == "mr" && !custodians_removed {
+            return Err("Resolve custodians before landing");
         }
         if !self
             .planets
-            .get(&activation.target)
+            .get(&target)
             .is_some_and(|p| p.contains(planet))
         {
             return Err("Unknown planet");
         }
         if self
             .planet_info
-            .get(&(activation.target, planet.into()))
+            .get(&(target, planet.into()))
             .is_some_and(|p| p.blocked)
         {
             return Err("Planet is blocked");
@@ -238,7 +252,7 @@ impl TacticalState {
         for id in units {
             let unit = self.units.get(id).ok_or("Unknown unit")?;
             if !unique.insert(*id)
-                || unit.owner != activation.owner
+                || unit.owner != owner
                 || !matches!(unit.kind, Kind::Infantry | Kind::Mech)
             {
                 return Err("Invalid landing unit");
@@ -249,14 +263,14 @@ impl TacticalState {
             if !self
                 .units
                 .get(&carrier)
-                .is_some_and(|c| c.location == Location::Space(activation.target))
+                .is_some_and(|c| c.location == Location::Space(target))
             {
                 return Err("Carrier is not in the active system");
             }
         }
         for id in units {
             self.units.get_mut(id).unwrap().location = Location::Planet {
-                system: activation.target,
+                system: target,
                 planet: planet.into(),
             };
         }

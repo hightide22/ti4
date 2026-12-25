@@ -763,7 +763,27 @@ impl Bot {
                     .cloned()
                     .collect();
                 for (planet, unit) in planets.iter().zip(cargo.iter()) {
-                    if next.land(&activation, planet, &[*unit]).is_ok() {
+                    let landed = match next_game.land(&mut next, &activation, planet, &[*unit]) {
+                        Ok(true) => true,
+                        Ok(false) => {
+                            let pay = payment(
+                                &next,
+                                seat,
+                                next_game.custodians_cost(seat),
+                                true,
+                                &BTreeSet::new(),
+                            );
+                            if next_game.resolve_custodians(&mut next, Some(&pay)).is_ok() {
+                                next_game.take_custodians_landing();
+                                true
+                            } else {
+                                next_game.resolve_custodians(&mut next, None)?;
+                                false
+                            }
+                        }
+                        Err(_) => false,
+                    };
+                    if landed {
                         if let Some(window) = FireWindow::defense(&next, target, planet, seat) {
                             resolve_cannon(&mut next_game, &mut next, window)?;
                         }

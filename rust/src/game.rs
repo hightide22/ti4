@@ -428,6 +428,10 @@ pub struct Game {
     pub custodians: Option<(Seat, Hex, String)>,
     pub custodians_removed: bool,
     #[serde(default)]
+    custodians_units: Vec<UnitId>,
+    #[serde(default)]
+    custodians_landing: Option<(Seat, Hex, String)>,
+    #[serde(default)]
     pub agenda: agenda::State,
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
@@ -518,6 +522,8 @@ impl Game {
             exploration: decks.exploration,
             custodians: None,
             custodians_removed: false,
+            custodians_units: Vec::new(),
+            custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
@@ -1125,6 +1131,41 @@ impl Game {
         Ok(units)
     }
 
+    /// Commit ground forces, requesting the custodians payment before landing
+    /// when Mecatol Rex is still protected. False means payment is pending.
+    pub fn land(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &Activation,
+        planet: &str,
+        units: &[UnitId],
+    ) -> Result<bool, &'static str> {
+        let seat = self.turns.active();
+        if planet == "mr" && !self.custodians_removed {
+            if units.is_empty() || self.custodians.is_some() {
+                return Err("Choose ground forces for Mecatol Rex");
+            }
+            let mut trial = state.clone();
+            trial.land_at(seat, activation.target(), planet, units, true)?;
+            self.custodians = Some((seat, activation.target(), planet.into()));
+            self.custodians_units = units.to_vec();
+            return Ok(false);
+        }
+        state.land_at(
+            seat,
+            activation.target(),
+            planet,
+            units,
+            self.custodians_removed,
+        )?;
+        Ok(true)
+    }
+
+    /// The viewer resolves space cannon and ground combat after a paid landing.
+    pub fn take_custodians_landing(&mut self) -> Option<(Seat, Hex, String)> {
+        self.custodians_landing.take()
+    }
+
     pub fn finish_tactical(
         &mut self,
         state: &mut TacticalState,
@@ -1137,11 +1178,6 @@ impl Game {
         let seat = self.turns.active();
         activation.finish(state);
         for (system, planet) in new_planets {
-            if planet == "mr" && !self.custodians_removed {
-                state.planet_owners.remove(&(system, planet.clone()));
-                self.custodians = Some((seat, system, planet));
-                continue;
-            }
             if self.agenda.owned_by("minister_exploration", seat) {
                 *state.production.trade_goods.entry(seat).or_default() += 1;
             }
@@ -2938,18 +2974,25 @@ impl Game {
                 return Err("Blood Ties requires no payment");
             }
             self.pay(&mut next, seat, payment, cost, true)?;
-            next.planet_owners.insert((system, planet), seat);
+            if self.custodians_units.is_empty() {
+                // Pending choices in older saves were recorded after control changed.
+                next.planet_owners.insert((system, planet), seat);
+                if self.agenda.owned_by("minister_exploration", seat) {
+                    *next.production.trade_goods.entry(seat).or_default() += 1;
+                }
+            } else {
+                next.land_at(seat, system, &planet, &self.custodians_units, true)?;
+                self.custodians_landing = Some((seat, system, planet));
+            }
             *state = next;
             self.custodians_removed = true;
-            if self.agenda.owned_by("minister_exploration", seat) {
-                *state.production.trade_goods.entry(seat).or_default() += 1;
-            }
             self.players[seat].points = self.players[seat].points.saturating_add(1);
             if self.players[seat].points >= 10 {
                 self.winner = Some(seat);
             }
         }
         self.custodians = None;
+        self.custodians_units.clear();
         Ok(())
     }
 
