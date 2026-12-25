@@ -294,6 +294,12 @@ impl Bot {
                 if seat == human {
                     return Ok(false);
                 }
+                if game.can_use_hacan_agent(state, seat)
+                    && game.players[seat].commodities < game.players[seat].commodity_limit
+                {
+                    game.use_hacan_agent(state, seat, None)?;
+                    return Ok(true);
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

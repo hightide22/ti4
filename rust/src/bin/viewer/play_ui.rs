@@ -21,6 +21,7 @@ enum Mode {
     Winner,
     Explore,
     Custodians,
+    HacanAgent(Seat),
     Freelancers,
     Fragments,
     Components,
@@ -59,6 +60,7 @@ struct Form {
     fragments: Vec<usize>,
     units: Vec<u64>,
     trade: TradeOffer,
+    agent_target: Option<Seat>,
 }
 
 #[derive(Clone)]
@@ -81,6 +83,7 @@ enum Op {
     TradeAmount(u8, i8),
     TradeCard(bool, usize),
     AgendaOption(String),
+    AgentTarget(Seat),
     UnitId(u64),
     GroundAt(Hex, String),
     Forge(Kind),
@@ -180,6 +183,10 @@ impl PlayUi {
 
     pub fn show_fleet(&mut self) {
         self.mode(Mode::Fleet);
+    }
+
+    pub fn show_hacan_agent(&mut self, seat: Seat) {
+        self.mode(Mode::HacanAgent(seat));
     }
 
     pub fn is_idle(&self) -> bool {
@@ -414,6 +421,32 @@ impl PlayUi {
                 } else {
                     "Custodians".into()
                 }
+            }
+            Mode::HacanAgent(owner) => {
+                rows.push(row(
+                    format!(
+                        "{} Gain 2 commodities",
+                        mark(self.form.agent_target == Some(*owner))
+                    ),
+                    Op::AgentTarget(*owner),
+                ));
+                for (seat, player) in game
+                    .players
+                    .iter()
+                    .enumerate()
+                    .filter(|(seat, _)| *seat != *owner)
+                {
+                    rows.push(row(
+                        format!(
+                            "{} Replenish seat {} ({})",
+                            mark(self.form.agent_target == Some(seat)),
+                            seat + 1,
+                            player.faction
+                        ),
+                        Op::AgentTarget(seat),
+                    ));
+                }
+                "Carth of Golden Sands | Exhaust agent".into()
             }
             Mode::Freelancers => {
                 if let Some(offer) = game.exploration.pending.front() {
@@ -1617,6 +1650,13 @@ impl PlayUi {
             Mode::Trade => game.trade(state, board, self.form.trade.clone()),
             Mode::Explore => game.resolve_exploration(state, None),
             Mode::Custodians => game.resolve_custodians(state, Some(&self.form.payment)),
+            Mode::HacanAgent(owner) => self
+                .form
+                .agent_target
+                .ok_or("Choose an agent target")
+                .and_then(|target| {
+                    game.use_hacan_agent(state, owner, (target != owner).then_some(target))
+                }),
             Mode::Freelancers => self.form.unit.ok_or("Choose a unit").and_then(|kind| {
                 game.resolve_freelancers(
                     state,
@@ -1844,7 +1884,9 @@ impl PlayUi {
             Mode::Score(seat, _) => self.advance_status(game, state, seat),
             Mode::SecretScore(seat, _) => self.advance_status(game, state, seat),
             Mode::Allocate(_, _) => self.mode(Mode::Idle),
-            Mode::Explore | Mode::Custodians | Mode::Agenda => self.mode(Mode::Idle),
+            Mode::Explore | Mode::Custodians | Mode::HacanAgent(_) | Mode::Agenda => {
+                self.mode(Mode::Idle)
+            }
             Mode::Freelancers | Mode::Fragments | Mode::Component(_) | Mode::Trade => {
                 self.mode(Mode::Idle)
             }
@@ -2038,6 +2080,7 @@ impl PlayUi {
                 };
                 *n = adjust16(*n, d);
             }
+            Op::AgentTarget(seat) => self.form.agent_target = Some(seat),
             Op::Commands(tactical, d) => {
                 let n = if tactical {
                     &mut self.form.score.tactical
@@ -2174,6 +2217,11 @@ impl PlayUi {
             } else if !busy {
                 if is_key_pressed(KeyCode::S) && game.can_act(state) {
                     self.mode(Mode::Strategies);
+                } else if is_key_pressed(KeyCode::G) {
+                    let owner = self.human.unwrap_or(game.turns.active());
+                    if game.can_use_hacan_agent(state, owner) {
+                        self.mode(Mode::HacanAgent(owner));
+                    }
                 } else if is_key_pressed(KeyCode::R) && game.can_act(state) {
                     self.mode(Mode::Fragments);
                 } else if is_key_pressed(KeyCode::X) && game.can_act(state) {
@@ -2235,6 +2283,7 @@ impl PlayUi {
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::Freelancers => self.mode(Mode::Explore),
                 Mode::Fragments => self.mode(Mode::Idle),
+                Mode::HacanAgent(_) => self.mode(Mode::Idle),
                 Mode::Components => self.mode(Mode::Idle),
                 Mode::Component(_) => self.mode(Mode::Components),
                 Mode::TradePartners | Mode::Trade => self.mode(Mode::Idle),

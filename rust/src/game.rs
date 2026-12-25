@@ -430,6 +430,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) unlocked_commanders: BTreeSet<Seat>,
     #[serde(default)]
+    pub(crate) exhausted_agents: BTreeSet<Seat>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -525,6 +527,7 @@ impl Game {
             custodians: None,
             custodians_removed: false,
             unlocked_commanders: BTreeSet::new(),
+            exhausted_agents: BTreeSet::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -3416,15 +3419,13 @@ impl Game {
         }
         state.tokens.clear();
         self.refresh_commanders(state);
+        self.exhausted_agents.clear();
         state.production.exhausted.clear();
         state.technology.exhausted.clear();
         for unit in state.units.values_mut() {
             unit.damaged = false;
         }
         for seat in 0..self.players.len() {
-            let goods = u16::from(self.players[seat].commodities);
-            *state.production.trade_goods.entry(seat).or_default() += goods;
-            self.players[seat].commodities = 0;
             let count = if state.technology.has(seat, "nm") {
                 2
             } else {

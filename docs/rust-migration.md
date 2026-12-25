@@ -45,6 +45,9 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Fleet limits apply when movement ends and after command-pool changes. Choose which excess ships to return to reinforcements. Letnev Armada adds two to the fleet limit.
 - During space combat, press **U** to spend two trade goods on Letnev Munitions Reserves. Roll normally, then select any dice to reroll.
 - Winnu Blood Ties removes the custodians token without spending influence.
+- Press **G** during the action phase to exhaust Hacan's agent. Gain two commodities or replenish another player's commodities. The agent readies during the status phase.
+- Hacan's commander can spend trade goods for agenda votes after unlocking. Xxcha's commander adds one vote per exhausted planet and prevents effects from blocking its vote.
+- Untraded commodities remain on the command sheet across rounds.
 - Yin Indoctrination offers a participating enemy infantry at the start of ground combat. Choose an infantry for two influence or a mech for three, then select payment and press **Enter**. Press **D** to decline.
 - Focused Research spends four trade goods to research a technology. Select any specialty planets and AI Development Algorithm as needed. Impersonation spends three influence to draw a secret objective.
 - Scuttle returns one or two non-fighter ships for trade goods equal to their combined cost. Cargo is reassigned where capacity permits.

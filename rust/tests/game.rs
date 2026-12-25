@@ -2389,6 +2389,72 @@ fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
 }
 
 #[test]
+fn hacan_agent_exhausts_without_spending_an_action_and_readies_at_status() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    assert!(!game.can_use_hacan_agent(&state, 0));
+    draft(&mut game);
+    game.players[0].faction = "hacan".into();
+    game.players[0].commodities = 5;
+    assert!(game.use_hacan_agent(&state, 0, Some(0)).is_err());
+    assert!(game.can_use_hacan_agent(&state, 0));
+    let actions = game.turns.actions_taken();
+    game.use_hacan_agent(&state, 0, None).unwrap();
+    assert_eq!(game.players[0].commodities, game.players[0].commodity_limit);
+    assert_eq!(game.turns.actions_taken(), actions);
+    assert!(game.use_hacan_agent(&state, 0, None).is_err());
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (loaded, loaded_state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert!(!loaded.can_use_hacan_agent(&loaded_state, 0));
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.finish_status(&mut state).unwrap();
+    let saved = serde_json::to_value(&game).unwrap();
+    assert!(saved["exhausted_agents"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn hacan_agent_can_replenish_another_player() {
+    let Some((_, state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    game.players[0].faction = "hacan".into();
+    game.players[1].commodities = 0;
+    game.use_hacan_agent(&state, 0, Some(1)).unwrap();
+    assert_eq!(game.players[1].commodities, game.players[1].commodity_limit);
+    assert_eq!(game.players[0].commodities, 0);
+}
+
+#[test]
+fn status_phase_preserves_untraded_commodities() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].commodities = 3;
+    state.production.trade_goods.insert(0, 2);
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.players[0].commodities, 3);
+    assert_eq!(state.production.trade_goods[&0], 2);
+}
+
+#[test]
 fn commanders_unlock_and_modify_agenda_votes() {
     use std::collections::BTreeSet;
     for faction in ["hacan", "xxcha"] {
