@@ -179,6 +179,7 @@ enum Op {
     CancelSwap,
     NekroPlanet(Hex, String),
     NekroTech(String),
+    ShowAction(usize),
     Ground(String),
     Submit,
     Skip,
@@ -737,6 +738,32 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::YssarilShow { hero, .. } => {
+                            for (index, card) in game.players[seat].actions.iter().enumerate() {
+                                rows.push(row(
+                                    format!("Show {} to seat {}", card.name, hero + 1),
+                                    Op::ShowAction(index),
+                                ));
+                            }
+                            format!("Seat {} | Show one action card", seat + 1)
+                        }
+                        ResolutionChoice::YssarilChoice { player, card, .. } => {
+                            let name = game.players[*player]
+                                .actions
+                                .iter()
+                                .find(|c| &c.alias == card)
+                                .map_or(card.as_str(), |c| c.name.as_str());
+                            rows.push(row(format!("Take {name}"), Op::DirectivePlace(true)));
+                            rows.push(row(
+                                "Discard 3 random cards from that player",
+                                Op::DirectivePlace(false),
+                            ));
+                            format!(
+                                "Seat {} | Guild of Spies | Seat {} showed a card",
+                                seat + 1,
+                                player + 1
+                            )
+                        }
                         ResolutionChoice::SardakkAgent { target, .. } => {
                             rows.push(row(
                                 format!("Exhaust agent for seat {}", target + 1),
@@ -1324,6 +1351,9 @@ impl PlayUi {
                         Op::Component("nekro_hero".into()),
                     ));
                 }
+                if game.can_use_yssaril_hero(state, seat) {
+                    rows.push(row("Guild of Spies", Op::Component("yssaril_hero".into())));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1410,6 +1440,9 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "yssaril_hero" => {
+                        rows.push(row("Each other player shows one action card", Op::Submit))
+                    }
                     "nekro_hero" => {
                         for (h, p) in game.nekro_hero_planets(state, seat) {
                             rows.push(row(
@@ -2099,6 +2132,7 @@ impl PlayUi {
                         "saar_hero" => "Captain of the First Fleet",
                         "jolnar_hero" => "Genetic Memory",
                         "nekro_hero" => "Polymorphic Algorithm",
+                        "yssaril_hero" => "Guild of Spies",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2724,6 +2758,7 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "yssaril_hero" => Some(Component::YssarilHero),
                     "nekro_hero" => self
                         .form
                         .system
@@ -3584,6 +3619,19 @@ impl PlayUi {
                 self.form.tech = None;
             }
             Op::NekroTech(tech) => self.form.tech = Some(tech),
+            Op::ShowAction(index) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::ShowAction(index),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Ground(p) => self.form.production.planet = Some(p),
             Op::Submit => self.submit(game, state, board),
             Op::Skip => match self.mode.clone() {

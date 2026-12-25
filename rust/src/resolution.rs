@@ -114,6 +114,15 @@ pub enum ResolutionChoice {
         seat: Seat,
         system: Hex,
     },
+    YssarilShow {
+        seat: Seat,
+        hero: Seat,
+    },
+    YssarilChoice {
+        seat: Seat,
+        player: Seat,
+        card: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -149,6 +158,8 @@ impl ResolutionChoice {
             | Self::NaazAgent { seat, .. }
             | Self::SardakkAgent { seat, .. }
             | Self::SardakkInfantry { seat, .. }
+            | Self::YssarilShow { seat, .. }
+            | Self::YssarilChoice { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -157,6 +168,7 @@ impl ResolutionChoice {
 pub enum ResolutionDecision {
     Token(TokenPool),
     DiscardAction(usize),
+    ShowAction(usize),
     ReplaceShip(Kind),
     Planet(Hex, String),
     Unit(u64),
@@ -245,6 +257,46 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (ResolutionChoice::YssarilShow { hero, .. }, ResolutionDecision::ShowAction(index)) => {
+                let card = game.players[seat]
+                    .actions
+                    .get(index)
+                    .ok_or("Choose an action card to show")?
+                    .alias
+                    .clone();
+                game.resolutions.pop_front();
+                game.resolutions.push_back(ResolutionChoice::YssarilChoice {
+                    seat: hero,
+                    player: seat,
+                    card,
+                });
+            }
+            (
+                ResolutionChoice::YssarilChoice { player, card, .. },
+                ResolutionDecision::Place(take),
+            ) => {
+                let index = game.players[player]
+                    .actions
+                    .iter()
+                    .position(|c| c.alias == card)
+                    .ok_or("Shown card is no longer available")?;
+                if take {
+                    let action = game.players[player].actions.remove(index);
+                    game.players[seat].actions.push(action);
+                    game.queue_action_limit(seat);
+                } else {
+                    let mut cards: Vec<_> = game.players[player]
+                        .actions
+                        .iter()
+                        .map(|c| c.alias.clone())
+                        .collect();
+                    Game::shuffle(&mut game.rng, &mut cards);
+                    for alias in cards.into_iter().take(3) {
+                        game.discard_played_action(player, &alias)?;
+                    }
+                }
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::SardakkAgent { target, system, .. },
                 ResolutionDecision::Place(use_agent),

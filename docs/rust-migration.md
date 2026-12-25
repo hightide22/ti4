@@ -77,6 +77,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Saar's Captain of the First Fleet can target a system adjacent to a Saar space dock and destroy other players' infantry and fighters there.
 - The Nomad's Sole Survivor allows the flagship and its transported units to leave activated systems for the current round. The hero is purged during status.
 - Letnev's Void Revenant removes fleet limits for the current round. Normal limits resume when the hero is purged during status.
+- Yssaril's Guild of Spies lets each other player show a card. The hero then takes each shown card or makes that player discard up to three random cards.
 - Nekro's Polymorphic Algorithm destroys opposing units on a specialty planet in a system containing Nekro units, then grants trade goods and a matching technology.
 - Jol-Nar's Genetic Memory replaces any number of non-unit-upgrade technologies with unowned technologies of the same color. Select all replacements before confirming.
 - Empyrean's One with the Void places frontier tokens in empty systems and explores the tokens in systems containing Empyrean ships.

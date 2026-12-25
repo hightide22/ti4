@@ -3961,6 +3961,50 @@ fn nekro_hero_destroys_only_other_players_units_on_the_chosen_planet() {
 }
 
 #[test]
+fn yssaril_hero_reveals_one_card_per_player_then_takes_or_discards() {
+    use ti4_core::{
+        game::Component,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let hero = game.turns.active();
+    let others: Vec<_> = (0..game.players.len()).filter(|&s| s != hero).collect();
+    assert!(others.len() >= 2);
+    game.players[hero].faction = "yssaril".into();
+    game.players[hero]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    for (i, &seat) in others.iter().enumerate() {
+        game.players[seat].actions = (0..4)
+            .map(|n| rider_card(&format!("test_{i}_{n}")))
+            .collect();
+    }
+    game.component(&mut state, &board, Component::YssarilHero)
+        .unwrap();
+    for &seat in &others {
+        assert!(
+            matches!(game.pending_resolution(), Some(ResolutionChoice::YssarilShow { seat: s, .. }) if *s == seat)
+        );
+        game.resolve_choice(&mut state, &board, seat, ResolutionDecision::ShowAction(1))
+            .unwrap();
+    }
+    game.resolve_choice(&mut state, &board, hero, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(game.players[hero]
+        .actions
+        .iter()
+        .any(|c| c.alias == "test_0_1"));
+    game.resolve_choice(&mut state, &board, hero, ResolutionDecision::Place(false))
+        .unwrap();
+    assert_eq!(game.players[others[1]].actions.len(), 1);
+    assert!(game.pending_resolution().is_none());
+    assert!(!game.hero_unlocked(hero));
+}
+
+#[test]
 fn empyrean_hero_places_frontiers_and_explores_only_with_its_ships() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};

@@ -281,6 +281,7 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    YssarilHero,
     NekroHero {
         system: Hex,
         planet: String,
@@ -2350,6 +2351,22 @@ impl Game {
                 for h in systems {
                     Self::place_unit(&mut next, seat, Kind::Fighter, Location::Space(h))?;
                 }
+            }
+            Component::YssarilHero => {
+                if !game.can_use_yssaril_hero(&next, seat) {
+                    return Err("Guild of Spies unavailable");
+                }
+                for (other, player) in game.players.iter().enumerate() {
+                    if other != seat && !player.actions.is_empty() {
+                        game.resolutions.push_back(
+                            crate::resolution::ResolutionChoice::YssarilShow {
+                                seat: other,
+                                hero: seat,
+                            },
+                        );
+                    }
+                }
+                game.purged_heroes.insert(seat);
             }
             Component::NekroHero {
                 system,

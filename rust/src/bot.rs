@@ -182,6 +182,8 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::YssarilShow { .. } => ResolutionDecision::ShowAction(0),
+                ResolutionChoice::YssarilChoice { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::SardakkAgent { target, .. } => {
                     ResolutionDecision::Place(*target == seat)
                 }
@@ -794,6 +796,10 @@ impl Bot {
                         )?;
                         return Ok(true);
                     }
+                }
+                if game.turns.actions_taken() == 0 && game.can_use_yssaril_hero(state, seat) {
+                    game.component(state, board, Component::YssarilHero)?;
+                    return Ok(true);
                 }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;

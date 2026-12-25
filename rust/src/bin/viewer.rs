@@ -128,6 +128,7 @@ async fn main() {
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
     let sardakk_agent_smoke = args.iter().any(|a| a == "--sardakk-agent-smoke-test");
+    let yssaril_hero_smoke = args.iter().any(|a| a == "--yssaril-hero-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
@@ -287,6 +288,7 @@ async fn main() {
     if game_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
+        || yssaril_hero_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -5378,6 +5380,36 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if yssaril_hero_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().unwrap();
+                g.players[1].actions.push(ti4_core::game::Card {
+                    alias: "test_card".into(),
+                    name: "Flank Speed".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "base".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::YssarilChoice {
+                        seat: 0,
+                        player: 1,
+                        card: "test_card".into(),
+                    });
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-yssaril-hero-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }
