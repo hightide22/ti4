@@ -806,6 +806,31 @@ fn custodians_payment_is_atomic() {
 }
 
 #[test]
+fn winnu_blood_ties_removes_custodians_without_payment() {
+    use ti4_core::game::Payment;
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let system = state.planet_owners.keys().next().unwrap().0;
+    game.players[0].faction = "winnu".into();
+    game.custodians = Some((0, system, "mr".into()));
+    assert_eq!(game.custodians_cost(0), 0);
+    let before = state.production.exhausted.clone();
+    let invalid = Payment {
+        goods: 1,
+        ..Default::default()
+    };
+    assert!(game.resolve_custodians(&mut state, Some(&invalid)).is_err());
+    assert!(game.custodians.is_some());
+    game.resolve_custodians(&mut state, Some(&Payment::default()))
+        .unwrap();
+    assert!(game.custodians_removed);
+    assert_eq!(state.planet_owners[&(system, "mr".into())], 0);
+    assert_eq!(state.production.exhausted, before);
+    assert_eq!(game.players[0].points, 1);
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

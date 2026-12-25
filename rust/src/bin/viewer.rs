@@ -98,6 +98,7 @@ async fn main() {
     let mitosis_smoke = args.iter().any(|a| a == "--mitosis-smoke-test");
     let fleet_smoke = args.iter().any(|a| a == "--fleet-smoke-test");
     let munitions_smoke = args.iter().any(|a| a == "--munitions-smoke-test");
+    let blood_ties_smoke = args.iter().any(|a| a == "--blood-ties-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -160,6 +161,7 @@ async fn main() {
         || mitosis_smoke
         || fleet_smoke
         || munitions_smoke
+        || blood_ties_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2546,6 +2548,29 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data()
                     .export_png(&directory.join("rust-munitions-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if blood_ties_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Blood Ties smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "winnu".into();
+                let system = board.tiles().next().unwrap().position;
+                g.custodians = Some((0, system, "mr".into()));
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-blood-ties-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

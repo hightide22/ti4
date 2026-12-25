@@ -242,7 +242,13 @@ impl Bot {
             if seat == human {
                 return Ok(false);
             }
-            let pay = payment(state, seat, 6, true, &BTreeSet::new());
+            let pay = payment(
+                state,
+                seat,
+                game.custodians_cost(seat),
+                true,
+                &BTreeSet::new(),
+            );
             if game.resolve_custodians(state, Some(&pay)).is_err() {
                 game.resolve_custodians(state, None)?;
             }

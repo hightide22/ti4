@@ -397,8 +397,16 @@ impl PlayUi {
             }
             Mode::Custodians => {
                 if let Some((seat, _, _)) = game.custodians {
-                    self.payment_rows(&mut rows, state, seat, 5);
-                    format!("Seat {} | Custodians: spend 6 influence", seat + 1)
+                    if game.custodians_cost(seat) == 0 {
+                        rows.push(row(
+                            "Blood Ties: press Enter to claim Mecatol Rex",
+                            Op::Submit,
+                        ));
+                        format!("Seat {} | Custodians: Blood Ties", seat + 1)
+                    } else {
+                        self.payment_rows(&mut rows, state, seat, 5);
+                        format!("Seat {} | Custodians: spend 6 influence", seat + 1)
+                    }
                 } else {
                     "Custodians".into()
                 }

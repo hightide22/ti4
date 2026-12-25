@@ -2491,6 +2491,14 @@ impl Game {
         Ok(())
     }
 
+    pub fn custodians_cost(&self, seat: Seat) -> u16 {
+        if self.players[seat].faction == "winnu" {
+            0
+        } else {
+            6
+        }
+    }
+
     pub fn resolve_custodians(
         &mut self,
         state: &mut TacticalState,
@@ -2499,7 +2507,11 @@ impl Game {
         let (seat, system, planet) = self.custodians.clone().ok_or("No custodians token")?;
         if let Some(payment) = payment {
             let mut next = state.clone();
-            self.pay(&mut next, seat, payment, 6, true)?;
+            let cost = self.custodians_cost(seat);
+            if cost == 0 && (payment.goods != 0 || !payment.planets.is_empty()) {
+                return Err("Blood Ties requires no payment");
+            }
+            self.pay(&mut next, seat, payment, cost, true)?;
             next.planet_owners.insert((system, planet), seat);
             *state = next;
             self.custodians_removed = true;
