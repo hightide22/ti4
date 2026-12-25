@@ -157,6 +157,9 @@ const ACTION_DECK: &[&str] = &[
     "plague",
     "spy",
     "repeal",
+    "arch_expedition",
+    "probe",
+    "seize",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -371,6 +374,19 @@ pub enum Component {
     RepealLaw {
         card: String,
         law: String,
+    },
+    ArchaeologicalExpedition {
+        card: String,
+        trait_name: String,
+    },
+    ExplorationProbe {
+        card: String,
+        system: Hex,
+    },
+    SeizeArtifact {
+        card: String,
+        target: Seat,
+        fragment: usize,
     },
     OrbitalDrop {
         system: Hex,
@@ -1217,6 +1233,33 @@ impl Game {
         Ok(())
     }
 
+    pub fn expedition_traits(&self, state: &TacticalState, seat: Seat) -> BTreeSet<String> {
+        state
+            .planet_owners
+            .iter()
+            .filter(|(_, &owner)| owner == seat)
+            .filter_map(|(key, _)| state.planet_info.get(key)?.trait_name.as_deref())
+            .flat_map(|traits| traits.split(',').map(str::trim))
+            .filter(|t| matches!(*t, "CULTURAL" | "HAZARDOUS" | "INDUSTRIAL"))
+            .map(str::to_owned)
+            .collect()
+    }
+
+    pub fn probe_targets(&self, state: &TacticalState, board: &Board, seat: Seat) -> BTreeSet<Hex> {
+        let mut reachable = BTreeSet::new();
+        for unit in state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind.is_ship())
+        {
+            if let Location::Space(h) = unit.location {
+                reachable.insert(h);
+                reachable.extend(state.adjacent(board, h));
+            }
+        }
+        state.frontier.intersection(&reachable).copied().collect()
+    }
+
     pub fn plagiarize_targets(
         &self,
         state: &TacticalState,
@@ -1285,6 +1328,9 @@ impl Game {
             | Component::Plague { card, .. }
             | Component::Spy { card, .. }
             | Component::RepealLaw { card, .. }
+            | Component::ArchaeologicalExpedition { card, .. }
+            | Component::ExplorationProbe { card, .. }
+            | Component::SeizeArtifact { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -1315,6 +1361,9 @@ impl Game {
                 Component::Plague { .. } => "Plague",
                 Component::Spy { .. } => "Spy",
                 Component::RepealLaw { .. } => "Repeal Law",
+                Component::ArchaeologicalExpedition { .. } => "Archaeological Expedition",
+                Component::ExplorationProbe { .. } => "Exploration Probe",
+                Component::SeizeArtifact { .. } => "Seize Artifact",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -1705,6 +1754,74 @@ impl Game {
                 game.queue_action_limit(seat);
             }
             Component::RepealLaw { law, .. } => game.repeal_law(&mut next, &law)?,
+            Component::ArchaeologicalExpedition { trait_name, .. } => {
+                if !game.expedition_traits(&next, seat).contains(&trait_name) {
+                    return Err("Choose an exploration deck matching a planet you control");
+                }
+                let mut discarded = Vec::new();
+                for _ in 0..3 {
+                    let deck = game
+                        .exploration
+                        .decks
+                        .entry(trait_name.clone())
+                        .or_default();
+                    if deck.is_empty() {
+                        deck.append(
+                            game.exploration
+                                .discards
+                                .entry(trait_name.clone())
+                                .or_default(),
+                        );
+                        Self::shuffle(&mut game.rng, deck);
+                    }
+                    let Some(card) = deck.pop() else {
+                        break;
+                    };
+                    if card.resolution == "Fragment" {
+                        game.exploration
+                            .fragments
+                            .entry(seat)
+                            .or_default()
+                            .push(card);
+                    } else {
+                        discarded.push(card);
+                    }
+                }
+                game.exploration
+                    .discards
+                    .entry(trait_name)
+                    .or_default()
+                    .extend(discarded);
+            }
+            Component::ExplorationProbe { system, .. } => {
+                if !game.probe_targets(&next, board, seat).contains(&system) {
+                    return Err("Choose a reachable frontier token");
+                }
+                next.frontier.remove(&system);
+                game.exploration
+                    .draw(seat, system, None, "FRONTIER", &mut game.rng);
+            }
+            Component::SeizeArtifact {
+                target, fragment, ..
+            } => {
+                if !game.are_neighbors(&next, board, seat, target) {
+                    return Err("Choose a neighbor with a relic fragment");
+                }
+                let fragments = game
+                    .exploration
+                    .fragments
+                    .get_mut(&target)
+                    .ok_or("No relic fragments")?;
+                if fragment >= fragments.len() {
+                    return Err("Choose a relic fragment");
+                }
+                let card = fragments.remove(fragment);
+                game.exploration
+                    .fragments
+                    .entry(seat)
+                    .or_default()
+                    .push(card);
+            }
             Component::FighterConscription { .. } => {
                 let systems: BTreeSet<_> = next
                     .units

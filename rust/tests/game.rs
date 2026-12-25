@@ -1253,6 +1253,131 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
 }
 
 #[test]
+fn exploration_action_cards_validate_targets_and_move_fragments() {
+    use ti4_core::{
+        exploration::Card as Fragment,
+        game::{Card, Component},
+        tactical::Location,
+    };
+    for name in [
+        "Archaeological Expedition",
+        "Exploration Probe",
+        "Seize Artifact",
+    ] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        draft(&mut game);
+        let seat = game.turns.active();
+        let other = (seat + 1) % game.players.len();
+        game.players[seat].actions.push(Card {
+            alias: name.into(),
+            name: name.into(),
+            text: String::new(),
+            points: 0,
+            phase: String::new(),
+            source: "pok".into(),
+        });
+        let fragment = |id: &str, resolution: &str| Fragment {
+            id: id.into(),
+            name: id.into(),
+            trait_name: "CULTURAL".into(),
+            resolution: resolution.into(),
+            text: String::new(),
+        };
+        if name == "Archaeological Expedition" {
+            let key = state
+                .planet_owners
+                .iter()
+                .find(|(_, &owner)| owner == seat)
+                .unwrap()
+                .0
+                .clone();
+            state.planet_info.get_mut(&key).unwrap().trait_name = Some("CULTURAL".into());
+            let trait_name = game
+                .expedition_traits(&state, seat)
+                .into_iter()
+                .next()
+                .unwrap();
+            game.exploration.decks.insert(
+                trait_name.clone(),
+                vec![
+                    fragment("a", "Fragment"),
+                    fragment("b", "Other"),
+                    fragment("c", "Fragment"),
+                ],
+            );
+            let before = game.exploration.fragments.get(&seat).map_or(0, Vec::len);
+            game.component(
+                &mut state,
+                &board,
+                Component::ArchaeologicalExpedition {
+                    card: name.into(),
+                    trait_name: trait_name.clone(),
+                },
+            )
+            .unwrap();
+            assert_eq!(game.exploration.fragments[&seat].len(), before + 2);
+            assert!(game.exploration.discards[&trait_name]
+                .iter()
+                .any(|c| c.id == "b"));
+        } else {
+            let h = state
+                .planet_owners
+                .iter()
+                .find(|(_, &s)| s == seat)
+                .unwrap()
+                .0
+                 .0;
+            let mut ship = state
+                .units
+                .values()
+                .find(|u| u.kind == ti4_core::tactical::Kind::Fighter)
+                .unwrap()
+                .clone();
+            ship.id = 10000;
+            ship.owner = seat;
+            ship.location = Location::Space(h);
+            state.units.insert(ship.id, ship.clone());
+            if name == "Exploration Probe" {
+                state.frontier.insert(h);
+                game.component(
+                    &mut state,
+                    &board,
+                    Component::ExplorationProbe {
+                        card: name.into(),
+                        system: h,
+                    },
+                )
+                .unwrap();
+                assert!(!state.frontier.contains(&h));
+                assert_eq!(game.exploration.pending.front().unwrap().system, h);
+            } else {
+                ship.id = 10001;
+                ship.owner = other;
+                state.units.insert(ship.id, ship);
+                game.exploration
+                    .fragments
+                    .insert(other, vec![fragment("frag", "Fragment")]);
+                let before = game.exploration.fragments.get(&seat).map_or(0, Vec::len);
+                game.component(
+                    &mut state,
+                    &board,
+                    Component::SeizeArtifact {
+                        card: name.into(),
+                        target: other,
+                        fragment: 0,
+                    },
+                )
+                .unwrap();
+                assert_eq!(game.exploration.fragments[&seat].len(), before + 1);
+                assert!(game.exploration.fragments[&other].is_empty());
+            }
+        }
+    }
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

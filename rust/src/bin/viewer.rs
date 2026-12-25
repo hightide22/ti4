@@ -106,6 +106,7 @@ async fn main() {
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
     let plague_smoke = args.iter().any(|a| a == "--plague-smoke-test");
     let repeal_smoke = args.iter().any(|a| a == "--repeal-smoke-test");
+    let expedition_smoke = args.iter().any(|a| a == "--expedition-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -174,6 +175,7 @@ async fn main() {
         || scuttle_smoke
         || plague_smoke
         || repeal_smoke
+        || expedition_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2583,7 +2585,8 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if research_card_smoke || scuttle_smoke || plague_smoke || repeal_smoke {
+        if research_card_smoke || scuttle_smoke || plague_smoke || repeal_smoke || expedition_smoke
+        {
             frames += 1;
             if frames == 1 {
                 let g = game
@@ -2592,7 +2595,18 @@ async fn main() {
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).unwrap();
                 }
-                let (alias, name) = if repeal_smoke {
+                let (alias, name) = if expedition_smoke {
+                    let key = tactical
+                        .planet_owners
+                        .iter()
+                        .find(|(_, &owner)| owner == 0)
+                        .unwrap()
+                        .0
+                        .clone();
+                    tactical.planet_info.get_mut(&key).unwrap().trait_name =
+                        Some("CULTURAL".into());
+                    ("arch_expedition", "Archaeological Expedition")
+                } else if repeal_smoke {
                     let card = g
                         .agenda
                         .deck
@@ -2628,7 +2642,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if repeal_smoke {
+                let filename = if expedition_smoke {
+                    "rust-expedition-smoke.png"
+                } else if repeal_smoke {
                     "rust-repeal-smoke.png"
                 } else if plague_smoke {
                     "rust-plague-smoke.png"

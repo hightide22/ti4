@@ -545,6 +545,9 @@ impl PlayUi {
                             | "Plague"
                             | "Spy"
                             | "Repeal Law"
+                            | "Archaeological Expedition"
+                            | "Exploration Probe"
+                            | "Seize Artifact"
                             | "Refit Troops"
                             | "Fighter Conscription"
                             | "Plagiarize"
@@ -872,6 +875,63 @@ impl PlayUi {
                                     ),
                                     Op::System(h),
                                 ));
+                            }
+                        } else if name == Some("Archaeological Expedition") {
+                            for trait_name in game.expedition_traits(state, seat) {
+                                rows.push(row(
+                                    format!(
+                                        "{} {trait_name}",
+                                        mark(self.form.public.as_ref() == Some(&trait_name))
+                                    ),
+                                    Op::Public(trait_name),
+                                ));
+                            }
+                        } else if name == Some("Exploration Probe") {
+                            for h in game.probe_targets(state, board, seat) {
+                                rows.push(row(
+                                    format!(
+                                        "{} Frontier {},{}",
+                                        mark(self.form.system == Some(h)),
+                                        h.q,
+                                        h.r
+                                    ),
+                                    Op::System(h),
+                                ));
+                            }
+                        } else if name == Some("Seize Artifact") {
+                            for (other, player) in game.players.iter().enumerate() {
+                                if game.are_neighbors(state, board, seat, other)
+                                    && game
+                                        .exploration
+                                        .fragments
+                                        .get(&other)
+                                        .is_some_and(|f| !f.is_empty())
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "{} {}",
+                                            mark(self.form.speaker == Some(other)),
+                                            player.faction
+                                        ),
+                                        Op::Speaker(other),
+                                    ));
+                                }
+                            }
+                            if let Some(fragments) = self
+                                .form
+                                .speaker
+                                .and_then(|s| game.exploration.fragments.get(&s))
+                            {
+                                for (i, fragment) in fragments.iter().enumerate() {
+                                    rows.push(row(
+                                        format!(
+                                            "{} {}",
+                                            mark(self.form.fragments.contains(&i)),
+                                            fragment.name
+                                        ),
+                                        Op::Fragment(i),
+                                    ));
+                                }
                             }
                         } else if name == Some("Repeal Law") {
                             for law in &game.agenda.laws {
@@ -1718,6 +1778,25 @@ impl PlayUi {
                         .public
                         .clone()
                         .map(|law| Component::RepealLaw { card: id, law }),
+                    _ if card_name == Some("Archaeological Expedition") => {
+                        self.form.public.clone().map(|trait_name| {
+                            Component::ArchaeologicalExpedition {
+                                card: id,
+                                trait_name,
+                            }
+                        })
+                    }
+                    _ if card_name == Some("Exploration Probe") => self
+                        .form
+                        .system
+                        .map(|system| Component::ExplorationProbe { card: id, system }),
+                    _ if card_name == Some("Seize Artifact") && self.form.fragments.len() == 1 => {
+                        self.form.speaker.map(|target| Component::SeizeArtifact {
+                            card: id,
+                            target,
+                            fragment: self.form.fragments[0],
+                        })
+                    }
                     _ if card_name == Some("Fighter Conscription") => {
                         Some(Component::FighterConscription { card: id })
                     }
@@ -1875,7 +1954,12 @@ impl PlayUi {
                 };
             }
             Op::Ready(p) => toggle(&mut self.form.ready, p),
-            Op::Speaker(s) => self.form.speaker = Some(s),
+            Op::Speaker(s) => {
+                if self.form.speaker != Some(s) {
+                    self.form.fragments.clear();
+                }
+                self.form.speaker = Some(s);
+            }
             Op::Place(k, h, p) => toggle(&mut self.form.placements, (k, h, p)),
             Op::Free(s) => toggle(&mut self.form.free, s),
             Op::Allocate(i, d) => {
