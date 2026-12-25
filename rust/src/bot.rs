@@ -766,6 +766,35 @@ impl Bot {
                         return Ok(true);
                     }
                 }
+                if game.turns.actions_taken() == 0 && game.can_use_nekro_hero(state, seat) {
+                    if let Some((system, planet)) = game
+                        .nekro_hero_planets(state, seat)
+                        .into_iter()
+                        .max_by_key(|key| {
+                            (
+                                state.technologies_for_specialty(seat, key).len() > 0,
+                                state.production.resources.get(key).copied().unwrap_or(0) as u32
+                                    + state.production.influence.get(key).copied().unwrap_or(0)
+                                        as u32,
+                            )
+                        })
+                    {
+                        let technology = state
+                            .technologies_for_specialty(seat, &(system, planet.clone()))
+                            .into_iter()
+                            .next();
+                        game.component(
+                            state,
+                            board,
+                            Component::NekroHero {
+                                system,
+                                planet,
+                                technology,
+                            },
+                        )?;
+                        return Ok(true);
+                    }
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

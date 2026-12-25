@@ -281,6 +281,11 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    NekroHero {
+        system: Hex,
+        planet: String,
+        technology: Option<String>,
+    },
     JolNarHero {
         replacements: Vec<(String, String)>,
     },
@@ -2345,6 +2350,43 @@ impl Game {
                 for h in systems {
                     Self::place_unit(&mut next, seat, Kind::Fighter, Location::Space(h))?;
                 }
+            }
+            Component::NekroHero {
+                system,
+                planet,
+                technology,
+            } => {
+                if !game.can_use_nekro_hero(&next, seat)
+                    || !game
+                        .nekro_hero_planets(&next, seat)
+                        .contains(&(system, planet.clone()))
+                {
+                    return Err("Choose an eligible technology specialty planet");
+                }
+                let options = next.technologies_for_specialty(seat, &(system, planet.clone()));
+                if technology.as_ref().is_some_and(|t| !options.contains(t))
+                    || (technology.is_none() && !options.is_empty())
+                {
+                    return Err("Choose a matching technology");
+                }
+                let key = (system, planet.clone());
+                let value = next
+                    .production
+                    .resources
+                    .get(&key)
+                    .copied()
+                    .unwrap_or(0)
+                    .saturating_add(next.production.influence.get(&key).copied().unwrap_or(0));
+                next.units.retain(|_, unit| {
+                    !(unit.owner != seat
+                        && matches!(&unit.location,
+                    Location::Planet { system: h, planet: p } if *h == system && p == &planet))
+                });
+                next.production.gain_trade_goods(seat, value);
+                if let Some(alias) = technology {
+                    next.gain_technology(seat, &alias)?;
+                }
+                game.purged_heroes.insert(seat);
             }
             Component::JolNarHero { replacements } => {
                 if !game.can_use_jolnar_hero(&next, seat) {

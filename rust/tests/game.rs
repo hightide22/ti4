@@ -3886,6 +3886,81 @@ fn jolnar_hero_replaces_technologies_simultaneously_and_removes_old_effects() {
 }
 
 #[test]
+fn nekro_hero_destroys_only_other_players_units_on_the_chosen_planet() {
+    use ti4_core::{
+        game::Component,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "nekro".into();
+    state.technology.factions.insert(seat, "nekro".into());
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let key = state
+        .technology
+        .specialties
+        .keys()
+        .find(|key| !state.technologies_for_specialty(seat, key).is_empty())
+        .unwrap()
+        .clone();
+    let ship = state
+        .units
+        .values_mut()
+        .find(|u| u.owner == seat && u.kind.is_ship())
+        .unwrap();
+    ship.location = Location::Space(key.0);
+    let enemy = state
+        .units
+        .values_mut()
+        .find(|u| u.owner != seat && u.kind == Kind::Infantry)
+        .unwrap();
+    let enemy_id = enemy.id;
+    enemy.location = Location::Planet {
+        system: key.0,
+        planet: key.1.clone(),
+    };
+    let tech = state.technologies_for_specialty(seat, &key)[0].clone();
+    let before = state
+        .production
+        .trade_goods
+        .get(&seat)
+        .copied()
+        .unwrap_or(0);
+    let value = state.production.resources[&key] + state.production.influence[&key];
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::NekroHero {
+                system: key.0,
+                planet: key.1.clone(),
+                technology: Some("invalid".into())
+            }
+        )
+        .is_err());
+    assert!(state.units.contains_key(&enemy_id));
+    game.component(
+        &mut state,
+        &board,
+        Component::NekroHero {
+            system: key.0,
+            planet: key.1,
+            technology: Some(tech.clone()),
+        },
+    )
+    .unwrap();
+    assert!(!state.units.contains_key(&enemy_id));
+    assert!(state.technology.has(seat, &tech));
+    assert_eq!(state.production.trade_goods[&seat], before + value);
+    assert!(!game.hero_unlocked(seat));
+}
+
+#[test]
 fn empyrean_hero_places_frontiers_and_explores_only_with_its_ships() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};

@@ -177,6 +177,8 @@ enum Op {
     SwapTo(String),
     RemoveSwap(usize),
     CancelSwap,
+    NekroPlanet(Hex, String),
+    NekroTech(String),
     Ground(String),
     Submit,
     Skip,
@@ -1316,6 +1318,12 @@ impl PlayUi {
                 if game.can_use_jolnar_hero(state, seat) {
                     rows.push(row("Genetic Memory", Op::Component("jolnar_hero".into())));
                 }
+                if game.can_use_nekro_hero(state, seat) {
+                    rows.push(row(
+                        "Polymorphic Algorithm",
+                        Op::Component("nekro_hero".into()),
+                    ));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1402,6 +1410,37 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "nekro_hero" => {
+                        for (h, p) in game.nekro_hero_planets(state, seat) {
+                            rows.push(row(
+                                format!(
+                                    "{} Specialty planet {p}",
+                                    mark(
+                                        self.form.system == Some(h)
+                                            && self.form.production.planet.as_ref() == Some(&p)
+                                    )
+                                ),
+                                Op::NekroPlanet(h, p),
+                            ));
+                        }
+                        if let Some(key) = self.form.system.zip(self.form.production.planet.clone())
+                        {
+                            for tech in state.technologies_for_specialty(seat, &key) {
+                                rows.push(row(
+                                    format!(
+                                        "{} Gain {}",
+                                        mark(self.form.tech.as_ref() == Some(&tech)),
+                                        state.technology.catalog.cards[&tech].name
+                                    ),
+                                    Op::NekroTech(tech),
+                                ));
+                            }
+                            rows.push(row(
+                                "Destroy opposing units, gain goods and purge hero",
+                                Op::Submit,
+                            ));
+                        }
+                    }
                     "jolnar_hero" => {
                         for (i, (from, to)) in self.form.technology_swaps.iter().enumerate() {
                             rows.push(row(
@@ -2058,6 +2097,8 @@ impl PlayUi {
                         "letnev_hero" => "Void Revenant",
                         "empyrean_hero" => "One with the Void",
                         "saar_hero" => "Captain of the First Fleet",
+                        "jolnar_hero" => "Genetic Memory",
+                        "nekro_hero" => "Polymorphic Algorithm",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2683,6 +2724,15 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "nekro_hero" => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::NekroHero {
+                            system,
+                            planet,
+                            technology: self.form.tech.clone(),
+                        }),
                     "jolnar_hero" => Some(Component::JolNarHero {
                         replacements: self.form.technology_swaps.clone(),
                     }),
@@ -3528,6 +3578,12 @@ impl PlayUi {
                 }
             }
             Op::CancelSwap => self.form.swap_from = None,
+            Op::NekroPlanet(h, p) => {
+                self.form.system = Some(h);
+                self.form.production.planet = Some(p);
+                self.form.tech = None;
+            }
+            Op::NekroTech(tech) => self.form.tech = Some(tech),
             Op::Ground(p) => self.form.production.planet = Some(p),
             Op::Submit => self.submit(game, state, board),
             Op::Skip => match self.mode.clone() {

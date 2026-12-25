@@ -159,6 +159,28 @@ impl Research {
 }
 
 impl TacticalState {
+    pub fn technologies_for_specialty(&self, seat: Seat, planet: &(Hex, String)) -> Vec<String> {
+        let Some(specialties) = self.technology.specialties.get(planet) else {
+            return Vec::new();
+        };
+        let colors: BTreeSet<_> = specialties.iter().filter_map(|s| color(s)).collect();
+        self.technology
+            .catalog
+            .cards
+            .values()
+            .filter(|card| {
+                !card.is_upgrade()
+                    && card
+                        .types
+                        .iter()
+                        .filter_map(|t| color(t))
+                        .any(|c| colors.contains(&c))
+                    && self.technology.can_gain(seat, &card.alias)
+            })
+            .map(|card| card.alias.clone())
+            .collect()
+    }
+
     /// Technologies eligible for a single replacement by Genetic Memory.
     pub fn technology_swap_targets(&self, seat: Seat, from: &str) -> Vec<String> {
         let Some(old) = self.technology.catalog.cards.get(from) else {

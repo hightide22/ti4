@@ -9,6 +9,33 @@ use crate::{
 };
 
 impl Game {
+    pub fn can_use_nekro_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "nekro")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+            && !self.nekro_hero_planets(state, seat).is_empty()
+    }
+
+    pub fn nekro_hero_planets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> Vec<(crate::hex::Hex, String)> {
+        state
+            .technology
+            .specialties
+            .iter()
+            .filter_map(|(key, specialties)| {
+                (!specialties.is_empty()
+                    && state.has_units_in(seat, key.0)
+                    && state.planet_info.contains_key(key))
+                .then(|| key.clone())
+            })
+            .collect()
+    }
+
     pub fn can_use_jolnar_hero(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players
             .get(seat)

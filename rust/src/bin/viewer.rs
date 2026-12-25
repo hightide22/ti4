@@ -215,9 +215,11 @@ async fn main() {
     let letnev_hero_smoke = args.iter().any(|a| a == "--letnev-hero-smoke-test");
     let empyrean_hero_smoke = args.iter().any(|a| a == "--empyrean-hero-smoke-test");
     let jolnar_hero_smoke = args.iter().any(|a| a == "--jolnar-hero-smoke-test");
+    let nekro_hero_smoke = args.iter().any(|a| a == "--nekro-hero-smoke-test");
     let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
     let jamming_smoke = args.iter().any(|a| a == "--jamming-smoke-test");
-    let component_smoke = jolnar_hero_smoke
+    let component_smoke = nekro_hero_smoke
+        || jolnar_hero_smoke
         || empyrean_hero_smoke
         || letnev_hero_smoke
         || nomad_hero_smoke
@@ -3071,12 +3073,6 @@ async fn main() {
                 }
                 play = play_ui::PlayUi::default();
                 let owner = g.turns.active();
-                if jolnar_hero_smoke {
-                    g.players[owner].faction = "jolnar".into();
-                    g.players[owner]
-                        .scored_public
-                        .extend(["a".into(), "b".into(), "c".into()]);
-                }
                 if empyrean_hero_smoke {
                     g.players[owner].faction = "empyrean".into();
                     g.players[owner]
@@ -4204,6 +4200,39 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let owner = g.turns.active();
+                if nekro_hero_smoke {
+                    g.players[owner].faction = "nekro".into();
+                    g.players[owner]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                    tactical.technology.factions.insert(owner, "nekro".into());
+                    let system = tactical
+                        .technology
+                        .specialties
+                        .iter()
+                        .find(|(key, specialties)| {
+                            !specialties.is_empty() && tactical.planet_info.contains_key(*key)
+                        })
+                        .unwrap()
+                        .0
+                         .0;
+                    let ship = tactical
+                        .units
+                        .values_mut()
+                        .find(|u| u.owner == owner && u.kind.is_ship())
+                        .unwrap();
+                    ship.location = Location::Space(system);
+                    assert!(
+                        !g.nekro_hero_planets(&tactical, owner).is_empty(),
+                        "Nekro smoke needs an eligible planet"
+                    );
+                }
+                if jolnar_hero_smoke {
+                    g.players[owner].faction = "jolnar".into();
+                    g.players[owner]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                }
                 if saar_hero_smoke {
                     g.players[owner].faction = "saar".into();
                     g.players[owner]
@@ -4285,7 +4314,9 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(if jolnar_hero_smoke {
+                play.show_component(if nekro_hero_smoke {
+                    "nekro_hero".into()
+                } else if jolnar_hero_smoke {
                     "jolnar_hero".into()
                 } else if empyrean_hero_smoke {
                     "empyrean_hero".into()
@@ -4308,7 +4339,21 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if jolnar_hero_smoke {
+                if nekro_hero_smoke {
+                    let g = game.as_ref().unwrap();
+                    assert_eq!(
+                        Some(g.turns.active()),
+                        human,
+                        "Nekro smoke changed active seat"
+                    );
+                    assert!(
+                        !g.nekro_hero_planets(&tactical, g.turns.active()).is_empty(),
+                        "Nekro smoke lost its target"
+                    );
+                }
+                let filename = if nekro_hero_smoke {
+                    "rust-nekro-hero-smoke.png"
+                } else if jolnar_hero_smoke {
                     "rust-jolnar-hero-smoke.png"
                 } else if empyrean_hero_smoke {
                     "rust-empyrean-hero-smoke.png"
