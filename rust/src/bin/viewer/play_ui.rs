@@ -26,6 +26,7 @@ enum Mode {
     ExploreTrait,
     Custodians,
     HacanAgent(Seat),
+    XxchaAgent(Seat),
     TradeAgreement,
     ResearchAgreement,
     CyberneticEnhancements,
@@ -129,6 +130,7 @@ enum Op {
     TerraformTarget(Hex, String),
     AgendaOption(String),
     AgentTarget(Seat),
+    UseXxchaAgent(Seat, Hex, String, Option<u64>),
     UnitId(u64),
     GroundAt(Hex, String),
     Forge(Kind),
@@ -239,6 +241,10 @@ impl PlayUi {
 
     pub fn show_hacan_agent(&mut self, seat: Seat) {
         self.mode(Mode::HacanAgent(seat));
+    }
+
+    pub fn show_xxcha_agent(&mut self, seat: Seat) {
+        self.mode(Mode::XxchaAgent(seat));
     }
 
     pub fn show_trade(&mut self, partner: Seat) {
@@ -552,6 +558,32 @@ impl PlayUi {
                 } else {
                     "Custodians".into()
                 }
+            }
+            Mode::XxchaAgent(owner) => {
+                for planet in game.xxcha_agent_planets(state) {
+                    let owner_name = state
+                        .planet_owners
+                        .get(&planet)
+                        .map(|s| game.players[*s].faction.as_str())
+                        .unwrap_or("Unknown");
+                    rows.push(row(
+                        format!("Ready {} ({owner_name})", planet.1),
+                        Op::UseXxchaAgent(*owner, planet.0, planet.1.clone(), None),
+                    ));
+                    let mut shown = std::collections::BTreeSet::new();
+                    for id in game.xxcha_agent_infantry(state, board, *owner, &planet) {
+                        let infantry_owner = state.units[&id].owner;
+                        if !shown.insert(infantry_owner) {
+                            continue;
+                        }
+                        let faction = game.players[infantry_owner].faction.as_str();
+                        rows.push(row(
+                            format!("Ready {} and remove {faction} infantry", planet.1),
+                            Op::UseXxchaAgent(*owner, planet.0, planet.1.clone(), Some(id)),
+                        ));
+                    }
+                }
+                "Ggrocuto Rinn | Ready a planet".into()
             }
             Mode::HacanAgent(owner) => {
                 rows.push(row(
@@ -2865,6 +2897,12 @@ impl PlayUi {
                 *n = adjust16(*n, d);
             }
             Op::AgentTarget(seat) => self.form.agent_target = Some(seat),
+            Op::UseXxchaAgent(seat, system, planet, infantry) => {
+                match game.use_xxcha_agent(state, board, seat, (system, planet), infantry) {
+                    Ok(()) => self.mode(Mode::Idle),
+                    Err(e) => self.error = e.into(),
+                }
+            }
             Op::Commands(tactical, d) => {
                 let n = if tactical {
                     &mut self.form.score.tactical
@@ -3076,6 +3114,8 @@ impl PlayUi {
                     let owner = self.human.unwrap_or(game.turns.active());
                     if game.can_use_hacan_agent(state, owner) {
                         self.mode(Mode::HacanAgent(owner));
+                    } else if game.can_use_xxcha_agent(state, owner) {
+                        self.mode(Mode::XxchaAgent(owner));
                     }
                 } else if is_key_pressed(KeyCode::R) && game.can_act(state) {
                     self.mode(Mode::Fragments);
@@ -3154,6 +3194,7 @@ impl PlayUi {
                 Mode::Freelancers => self.mode(Mode::Explore),
                 Mode::Fragments => self.mode(Mode::Idle),
                 Mode::HacanAgent(_) => self.mode(Mode::Idle),
+                Mode::XxchaAgent(_) => self.mode(Mode::Idle),
                 Mode::Components => self.mode(Mode::Idle),
                 Mode::Terraform(_) => self.mode(Mode::Components),
                 Mode::Component(_) => self.mode(Mode::Components),

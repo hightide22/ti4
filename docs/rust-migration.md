@@ -47,6 +47,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - During space combat, press **U** to spend two trade goods on Letnev Munitions Reserves. Roll normally, then select any dice to reroll.
 - Winnu Blood Ties removes the custodians token without spending influence.
 - Press **G** during the action phase to exhaust Hacan's agent. Gain two commodities or replenish another player's commodities. The agent readies during the status phase.
+- On the Xxcha player's turn, press **G** to use Ggrocuto Rinn as a component action. Select an exhausted planet to ready it. If it is adjacent to a controlled planet, an infantry can also be returned to reinforcements.
 - Hacan's commander can spend trade goods for agenda votes after unlocking. Xxcha's commander adds one vote per exhausted planet and prevents effects from blocking its vote.
 - Untraded commodities remain on the command sheet across rounds.
 - Yin Indoctrination offers a participating enemy infantry at the start of ground combat. Choose an infantry for two influence or a mech for three, then select payment and press **Enter**. Press **D** to decline.

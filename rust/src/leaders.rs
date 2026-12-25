@@ -9,6 +9,91 @@ use crate::{
 };
 
 impl Game {
+    /// Ggrocuto Rinn can ready any exhausted planet as a component action.
+    pub fn can_use_xxcha_agent(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "xxcha")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && !self.exhausted_agents.contains(&seat)
+            && !self.xxcha_agent_planets(state).is_empty()
+    }
+
+    pub fn xxcha_agent_planets(&self, state: &TacticalState) -> Vec<(crate::hex::Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                state
+                    .production
+                    .exhausted
+                    .contains(&(owner, key.1.clone()))
+                    .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub fn xxcha_agent_infantry(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+        planet: &(crate::hex::Hex, String),
+    ) -> Vec<u64> {
+        let adjacent = state.adjacent(board, planet.0);
+        if !state
+            .planet_owners
+            .iter()
+            .any(|((h, _), &owner)| owner == seat && (*h == planet.0 || adjacent.contains(h)))
+        {
+            return Vec::new();
+        }
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.kind == crate::tactical::Kind::Infantry
+                    && u.location
+                        == Location::Planet {
+                            system: planet.0,
+                            planet: planet.1.clone(),
+                        }
+            })
+            .map(|u| u.id)
+            .collect()
+    }
+
+    pub fn use_xxcha_agent(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        planet: (crate::hex::Hex, String),
+        infantry: Option<u64>,
+    ) -> Result<(), &'static str> {
+        if !self.can_use_xxcha_agent(state, seat)
+            || !self.xxcha_agent_planets(state).contains(&planet)
+        {
+            return Err("Choose an exhausted planet for Ggrocuto Rinn");
+        }
+        if infantry.is_some_and(|id| {
+            !self
+                .xxcha_agent_infantry(state, board, seat, &planet)
+                .contains(&id)
+        }) {
+            return Err("Infantry cannot be removed from this planet");
+        }
+        self.turns
+            .complete_action(state.technology.has(seat, "fl"))?;
+        let owner = state.planet_owners[&planet];
+        state.production.exhausted.remove(&(owner, planet.1));
+        if let Some(id) = infantry {
+            state.units.remove(&id);
+        }
+        self.exhausted_agents.insert(seat);
+        Ok(())
+    }
+
     pub fn pending_foresight(&self) -> Option<(Seat, crate::hex::Hex)> {
         self.pending_foresight
     }

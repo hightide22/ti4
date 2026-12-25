@@ -148,7 +148,8 @@ async fn main() {
     let commander_action_smoke = args.iter().any(|a| a == "--commander-action-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
-    let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
+    let xxcha_agent_smoke = args.iter().any(|a| a == "--xxcha-agent-smoke-test");
+    let agent_smoke = xxcha_agent_smoke || args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
     let agreement_smoke = args.iter().any(|a| a == "--agreement-smoke-test");
@@ -3790,15 +3791,36 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let owner = g.turns.active();
-                g.players[owner].faction = "hacan".into();
                 play = play_ui::PlayUi::default();
-                play.show_hacan_agent(owner);
+                if xxcha_agent_smoke {
+                    g.players[owner].faction = "xxcha".into();
+                    let planet = tactical
+                        .planet_owners
+                        .iter()
+                        .find(|(_, &s)| s == owner)
+                        .unwrap()
+                        .0
+                         .1
+                        .clone();
+                    tactical.production.exhausted.insert((owner, planet));
+                    play.show_xxcha_agent(owner);
+                } else {
+                    g.players[owner].faction = "hacan".into();
+                    play.show_hacan_agent(owner);
+                }
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                get_screen_data()
-                    .export_png(&directory.join("rust-agent-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if xxcha_agent_smoke {
+                            "rust-xxcha-agent-smoke.png"
+                        } else {
+                            "rust-agent-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

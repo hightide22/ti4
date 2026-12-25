@@ -3737,6 +3737,43 @@ fn keleres_rider_prevents_voting_and_returns_after_resolution() {
 }
 
 #[test]
+fn xxcha_agent_readies_an_exhausted_planet_and_can_remove_infantry() {
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "xxcha".into();
+    let infantry = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let Location::Planet { system, planet } = infantry.location else {
+        panic!("Infantry must be on a planet")
+    };
+    let target = (system, planet.clone());
+    assert!(!game.can_use_xxcha_agent(&state, seat));
+    state.production.exhausted.insert((seat, planet.clone()));
+    assert!(game.can_use_xxcha_agent(&state, seat));
+    assert!(game
+        .xxcha_agent_infantry(&state, &board, seat, &target)
+        .contains(&infantry.id));
+    assert!(game
+        .use_xxcha_agent(&mut state, &board, seat, target.clone(), Some(u64::MAX))
+        .is_err());
+    assert!(state.production.exhausted.contains(&(seat, planet.clone())));
+    game.use_xxcha_agent(&mut state, &board, seat, target, Some(infantry.id))
+        .unwrap();
+    assert!(!state.production.exhausted.contains(&(seat, planet)));
+    assert!(!state.units.contains_key(&infantry.id));
+    assert_eq!(game.turns.actions_taken(), 1);
+    assert!(!game.can_use_xxcha_agent(&state, seat));
+}
+
+#[test]
 fn incentive_program_reveals_an_unused_objective_of_the_voted_stage() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

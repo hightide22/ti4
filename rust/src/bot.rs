@@ -560,6 +560,20 @@ impl Bot {
                 if self.expand(game, state, board, seat)? {
                     return Ok(true);
                 }
+                if game.can_use_xxcha_agent(state, seat) {
+                    let target = game
+                        .xxcha_agent_planets(state)
+                        .into_iter()
+                        .filter(|p| state.planet_owners.get(p) == Some(&seat))
+                        .max_by_key(|p| {
+                            state.production.resources.get(p).copied().unwrap_or(0)
+                                + state.production.influence.get(p).copied().unwrap_or(0)
+                        });
+                    if let Some(planet) = target {
+                        game.use_xxcha_agent(state, board, seat, planet, None)?;
+                        return Ok(true);
+                    }
+                }
                 let card = game
                     .turns
                     .cards(seat)
