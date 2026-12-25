@@ -1187,6 +1187,80 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
 }
 
 #[test]
+fn pillage_reacts_to_transactions_and_respects_promise_of_protection() {
+    use ti4_core::{
+        game::TradeOffer,
+        promissory::{Kind, Note},
+        tactical::Location,
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let victim = game.turns.active();
+    let mentak = (victim + 1) % game.players.len();
+    let partner = (victim + 2) % game.players.len();
+    game.players[victim].faction = "hacan".into();
+    game.players[mentak].faction = "mentak".into();
+    let system = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == victim)
+        .unwrap()
+        .0
+         .0;
+    let ship = state
+        .units
+        .values_mut()
+        .find(|u| u.owner == mentak && u.kind.is_ship() && matches!(u.location, Location::Space(_)))
+        .unwrap();
+    ship.location = Location::Space(system);
+    state.production.trade_goods.insert(victim, 3);
+    state.production.trade_goods.insert(partner, 3);
+    game.players[victim].commodities = 1;
+    let offer = TradeOffer {
+        partner,
+        give_goods: 1,
+        take_goods: 1,
+        ..Default::default()
+    };
+    let mut protected_game = game.clone();
+    let mut protected_state = state.clone();
+    let index = protected_game.notes.len();
+    protected_game.notes.push(Note {
+        kind: Kind::PromiseOfProtection,
+        owner: mentak,
+        holder: victim,
+        in_play: false,
+        attached_planet: None,
+    });
+    protected_game
+        .play_promise_of_protection(&protected_state, index)
+        .unwrap();
+    protected_game
+        .trade(&mut protected_state, &board, offer.clone())
+        .unwrap();
+    assert_ne!(protected_game.pending_pillage(), Some((mentak, victim)));
+    game.trade(&mut state, &board, offer).unwrap();
+    assert_eq!(game.pending_pillage(), Some((mentak, victim)));
+    assert!(!game.can_act(&state));
+    assert!(game
+        .resolve_pillage(&mut state, victim, victim, Some(true))
+        .is_err());
+    let before = state
+        .production
+        .trade_goods
+        .get(&mentak)
+        .copied()
+        .unwrap_or(0);
+    game.resolve_pillage(&mut state, mentak, victim, Some(true))
+        .unwrap();
+    assert_eq!(game.players[victim].commodities, 0);
+    assert_eq!(state.production.trade_goods[&mentak], before + 1);
+    assert_eq!(state.production.trade_goods[&victim], 3);
+}
+
+#[test]
 fn start_turn_notes_resolve_before_actions_and_return_to_their_owners() {
     use ti4_core::{
         game::Card,

@@ -447,7 +447,7 @@ pub fn apply(
     }
     let converted = convert.min(player.commodities);
     player.commodities -= converted;
-    add_goods += u16::from(converted);
-    *state.production.trade_goods.entry(seat).or_default() += add_goods;
+    state.production.gain_trade_goods(seat, add_goods);
+    *state.production.trade_goods.entry(seat).or_default() += u16::from(converted);
     Ok((draw, command))
 }

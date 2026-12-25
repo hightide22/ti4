@@ -140,6 +140,7 @@ async fn main() {
     let research_note_smoke = args.iter().any(|a| a == "--research-agreement-smoke-test");
     let cybernetic_smoke = args.iter().any(|a| a == "--cybernetic-smoke-test");
     let turn_note_smoke = args.iter().any(|a| a == "--turn-note-smoke-test");
+    let pillage_smoke = args.iter().any(|a| a == "--pillage-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -226,6 +227,7 @@ async fn main() {
         || research_note_smoke
         || cybernetic_smoke
         || turn_note_smoke
+        || pillage_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2893,6 +2895,60 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if pillage_smoke {
+            frames += 1;
+            if frames == 1 {
+                use ti4_core::{game::TradeOffer, tactical::Location};
+                let g = game.as_mut().expect("Pillage smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let victim = g.turns.active();
+                let mentak = (victim + 1) % g.players.len();
+                let partner = (victim + 2) % g.players.len();
+                g.players[victim].faction = "hacan".into();
+                g.players[mentak].faction = "mentak".into();
+                let system = tactical
+                    .planet_owners
+                    .iter()
+                    .find(|(_, &s)| s == victim)
+                    .unwrap()
+                    .0
+                     .0;
+                let ship = tactical
+                    .units
+                    .values_mut()
+                    .find(|u| {
+                        u.owner == mentak
+                            && u.kind.is_ship()
+                            && matches!(u.location, Location::Space(_))
+                    })
+                    .unwrap();
+                ship.location = Location::Space(system);
+                tactical.production.trade_goods.insert(victim, 3);
+                tactical.production.trade_goods.insert(partner, 3);
+                g.players[victim].commodities = 1;
+                g.trade(
+                    &mut tactical,
+                    &board,
+                    TradeOffer {
+                        partner,
+                        give_goods: 1,
+                        take_goods: 1,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-pillage-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

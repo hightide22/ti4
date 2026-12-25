@@ -448,6 +448,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_turn_notes: Vec<usize>,
     #[serde(default)]
+    pub(crate) pending_pillage: Vec<(Seat, Seat)>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -554,6 +556,7 @@ impl Game {
             pending_research_agreements: Vec::new(),
             pending_cybernetic: Vec::new(),
             pending_turn_notes: Vec::new(),
+            pending_pillage: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -826,6 +829,7 @@ impl Game {
             && self.pending_trade_agreement().is_none()
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
+            && self.pending_pillage().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
             && self.action_secret_windows.is_empty()
@@ -1220,7 +1224,10 @@ impl Game {
         state: &mut TacticalState,
         activation: Activation,
     ) -> Result<(), &'static str> {
-        if self.pending_trade_agreement().is_some() || self.pending_research_agreement().is_some() {
+        if self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
+            || self.pending_pillage().is_some()
+        {
             return Err("Resolve pending promissory notes first");
         }
         self.turns
@@ -1233,7 +1240,7 @@ impl Game {
         activation.finish(state);
         for (system, planet) in new_planets {
             if self.agenda.owned_by("minister_exploration", seat) {
-                *state.production.trade_goods.entry(seat).or_default() += 1;
+                state.production.gain_trade_goods(seat, 1);
             }
             let Some(info) = state.planet_info.get(&(system, planet.clone())) else {
                 continue;
@@ -1257,6 +1264,7 @@ impl Game {
                 .draw(seat, target, None, "FRONTIER", &mut self.rng);
         }
         self.refresh_commanders(state);
+        self.collect_pillage(state);
         Ok(())
     }
 
@@ -1526,7 +1534,7 @@ impl Game {
                     .get(&key)
                     .ok_or("Missing resources")?;
                 next.production.exhausted.insert((owner, planet));
-                *next.production.trade_goods.entry(seat).or_default() += resources;
+                next.production.gain_trade_goods(seat, resources);
             }
             Component::UnstablePlanet {
                 system,
@@ -1651,7 +1659,7 @@ impl Game {
                     .map(|(k, _)| k.1.clone())
                     .collect();
                 if industrial {
-                    *next.production.trade_goods.entry(seat).or_default() += planets.len() as u16;
+                    next.production.gain_trade_goods(seat, planets.len() as u16);
                 } else {
                     for planet in planets {
                         next.production.exhausted.remove(&(seat, planet));
@@ -1668,14 +1676,14 @@ impl Game {
                     .resources
                     .get(&key)
                     .ok_or("Missing resources")?;
-                *next.production.trade_goods.entry(seat).or_default() += value;
+                next.production.gain_trade_goods(seat, value);
             }
             Component::ForwardSupplyBase { recipient, .. } => {
                 if recipient == seat || recipient >= game.players.len() {
                     return Err("Choose another player");
                 }
-                *next.production.trade_goods.entry(seat).or_default() += 3;
-                *next.production.trade_goods.entry(recipient).or_default() += 1;
+                next.production.gain_trade_goods(seat, 3);
+                next.production.gain_trade_goods(recipient, 1);
             }
             Component::UnexpectedAction { system, .. } => {
                 if !next.tokens.get(&system).is_some_and(|s| s.contains(&seat)) {
@@ -1797,7 +1805,8 @@ impl Game {
                     );
                 }
                 next.return_ships(seat, &ships)?;
-                *next.production.trade_goods.entry(seat).or_default() += cost.div_ceil(2) as u16;
+                next.production
+                    .gain_trade_goods(seat, cost.div_ceil(2) as u16);
             }
             Component::LuckyShot { ship, .. } => {
                 let unit = next.units.get(&ship).ok_or("Unknown ship")?;
@@ -2075,6 +2084,7 @@ impl Game {
         game.turns
             .complete_action(next.technology.has(seat, "fl"))?;
         game.refresh_commanders(&next);
+        game.collect_pillage(&mut next);
         *self = game;
         *state = next;
         Ok(())
@@ -2323,13 +2333,14 @@ impl Game {
         if name == "Salvage" {
             let opponent = battle.mark_salvage(side)?;
             let amount = self.players[opponent].commodities;
-            *state.production.trade_goods.entry(seat).or_default() += u16::from(amount);
+            state.production.gain_trade_goods(seat, u16::from(amount));
             self.players[opponent].commodities = 0;
         } else {
             battle.card_effect(side, &name)?;
         }
         let card = self.players[seat].actions.remove(index);
         self.action_discard.push(card);
+        self.collect_pillage(state);
         Ok(())
     }
 
@@ -2351,6 +2362,7 @@ impl Game {
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
         if self.has_pending_discards()
+            || self.pending_pillage().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
         {
@@ -2484,6 +2496,7 @@ impl Game {
         if self.has_pending_discards()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
+            || self.pending_pillage().is_some()
         {
             return Err("Resolve card discards first");
         }
@@ -2492,6 +2505,7 @@ impl Game {
         next_game.refresh_commanders(&next_state);
         next_game.resolve_inner(&mut next_state, choice, board)?;
         next_game.refresh_commanders(&next_state);
+        next_game.collect_pillage(&mut next_state);
         *self = next_game;
         *state = next_state;
         Ok(())
@@ -2676,7 +2690,7 @@ impl Game {
                         return Err("Invalid trade recipient");
                     }
                     self.strategy.as_mut().unwrap().free_trade = selected.into_iter().collect();
-                    *state.production.trade_goods.entry(seat).or_default() += 3;
+                    state.production.gain_trade_goods(seat, 3);
                 } else if !selected.is_empty() {
                     return Err("Only primary selects trade recipients");
                 }
@@ -2686,7 +2700,7 @@ impl Game {
                     let neighbors = (0..self.players.len())
                         .filter(|&other| self.are_neighbors(state, board, seat, other))
                         .count();
-                    *state.production.trade_goods.entry(seat).or_default() += neighbors as u16;
+                    state.production.gain_trade_goods(seat, neighbors as u16);
                 }
             }
             (6, Choice::Warfare { remove, allocation }) if s.primary => {
@@ -2989,6 +3003,7 @@ impl Game {
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
+            || self.pending_pillage().is_some()
             || self.pending_turn_note().is_some()
             || !self.exploration.trait_choices.is_empty()
             || self.pending_trade_agreement().is_some()
@@ -3048,7 +3063,7 @@ impl Game {
                 // Pending choices in older saves were recorded after control changed.
                 next.planet_owners.insert((system, planet), seat);
                 if self.agenda.owned_by("minister_exploration", seat) {
-                    *next.production.trade_goods.entry(seat).or_default() += 1;
+                    next.production.gain_trade_goods(seat, 1);
                 }
             } else {
                 next.land_at(seat, system, &planet, &self.custodians_units, true)?;
@@ -3056,6 +3071,7 @@ impl Game {
             }
             self.refresh_commanders(state);
             *state = next;
+            self.collect_pillage(state);
             self.custodians_removed = true;
             self.players[seat].points = self.players[seat].points.saturating_add(1);
             if self.players[seat].points >= 10 {
@@ -3073,6 +3089,7 @@ impl Game {
         choice: Option<&str>,
     ) -> Result<(), &'static str> {
         if self.has_pending_discards()
+            || self.pending_pillage().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || !self.exploration.trait_choices.is_empty()
@@ -3115,6 +3132,7 @@ impl Game {
         }
         game.exploration.finish(offer);
         game.refresh_commanders(&next);
+        game.collect_pillage(&mut next);
         *self = game;
         *state = next;
         Ok(())

@@ -334,7 +334,10 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards() || self.pending_political_secret().is_some() {
+        if self.has_pending_discards()
+            || self.pending_political_secret().is_some()
+            || self.pending_pillage().is_some()
+        {
             return Err("Resolve card discards first");
         }
         let mut game = self.clone();
@@ -342,6 +345,7 @@ impl Game {
         game.refresh_commanders(&next);
         game.cast_vote_inner(&mut next, board, seat, outcome, planets, goods)?;
         game.refresh_commanders(&next);
+        game.collect_pillage(&mut next);
         *self = game;
         *state = next;
         Ok(())
@@ -471,6 +475,7 @@ impl Game {
     ) -> Result<(), &'static str> {
         if self.has_pending_discards()
             || self.pending_political_secret().is_some()
+            || self.pending_pillage().is_some()
             || seat != self.speaker
             || !self
                 .agenda
@@ -497,6 +502,7 @@ impl Game {
             game.resolve_agenda(&mut next, board, outcome, None)?;
         }
         game.refresh_commanders(&next);
+        game.collect_pillage(&mut next);
         *self = game;
         *state = next;
         Ok(())
@@ -606,7 +612,7 @@ impl Game {
                         state.units.remove(&id);
                     }
                     if let Some(&owner) = state.planet_owners.get(&key) {
-                        *state.production.trade_goods.entry(owner).or_default() += count;
+                        state.production.gain_trade_goods(owner, count);
                     }
                 } else {
                     let info = state.planet_info.entry(key.clone()).or_default();
@@ -716,10 +722,10 @@ impl Game {
             }
             "economic_equality" => {
                 for seat in 0..self.players.len() {
-                    state
-                        .production
-                        .trade_goods
-                        .insert(seat, if outcome == "for" { 5 } else { 0 });
+                    state.production.trade_goods.insert(seat, 0);
+                    if outcome == "for" {
+                        state.production.gain_trade_goods(seat, 5);
+                    }
                 }
             }
             "mutiny" => {
@@ -798,7 +804,7 @@ impl Game {
                         for id in units.into_iter().take(n) {
                             state.units.remove(&id);
                         }
-                        *state.production.trade_goods.entry(seat).or_default() += n as u16;
+                        state.production.gain_trade_goods(seat, n as u16);
                     }
                 } else {
                     let planets: Vec<_> = state

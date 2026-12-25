@@ -21,6 +21,7 @@ pub enum Kind {
     CyberneticEnhancements,
     MilitarySupport,
     SpyNet,
+    PromiseOfProtection,
     Unavailable,
 }
 
@@ -38,6 +39,7 @@ impl Kind {
             Self::CyberneticEnhancements => "Cybernetic Enhancements",
             Self::MilitarySupport => "Military Support",
             Self::SpyNet => "Spy Net",
+            Self::PromiseOfProtection => "Promise of Protection",
             Self::Unavailable => "Unavailable",
         }
     }
@@ -50,6 +52,7 @@ impl Kind {
             Self::CyberneticEnhancements => Some("l1z1x"),
             Self::MilitarySupport => Some("sol"),
             Self::SpyNet => Some("yssaril"),
+            Self::PromiseOfProtection => Some("mentak"),
             _ => None,
         }
     }
@@ -102,6 +105,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
         Kind::CyberneticEnhancements,
         Kind::MilitarySupport,
         Kind::SpyNet,
+        Kind::PromiseOfProtection,
     ] {
         for (owner, faction) in factions.iter().enumerate() {
             if kind.faction().is_some_and(|f| f != faction) {
@@ -121,6 +125,40 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
 }
 
 impl Game {
+    pub fn can_play_promise_of_protection(&self, state: &TacticalState, index: usize) -> bool {
+        self.can_act(state)
+            && state.active.is_none()
+            && self.notes.get(index).is_some_and(|n| {
+                n.kind == Kind::PromiseOfProtection
+                    && !n.in_play
+                    && n.holder == self.turns.active()
+                    && n.owner != n.holder
+            })
+    }
+
+    pub fn play_promise_of_protection(
+        &mut self,
+        state: &TacticalState,
+        index: usize,
+    ) -> Result<(), &'static str> {
+        if !self.can_play_promise_of_protection(state, index) {
+            return Err("Promise of Protection unavailable");
+        }
+        self.turns
+            .complete_action(state.technology.has(self.turns.active(), "fl"))?;
+        self.notes[index].in_play = true;
+        Ok(())
+    }
+
+    pub fn pillage_protected(&self, mentak: Seat, victim: Seat) -> bool {
+        self.notes.iter().any(|n| {
+            n.kind == Kind::PromiseOfProtection
+                && n.in_play
+                && n.owner == mentak
+                && n.holder == victim
+        })
+    }
+
     /// Capture start-of-turn triggers before the active player takes an action.
     pub(crate) fn queue_start_turn_notes(&mut self) {
         let active = self.turns.active();
@@ -469,10 +507,14 @@ impl Game {
                 .checked_add(amount)
                 .ok_or("Trade goods overflow")?;
             state.production.trade_goods.insert(holder, total);
+            if amount > 0 {
+                state.production.trade_good_events.push(holder);
+            }
             self.players[owner].commodities = 0;
             self.notes[index].holder = owner;
         }
         self.pending_trade_agreements.remove(0);
+        self.collect_pillage(state);
         Ok(())
     }
 
@@ -570,7 +612,10 @@ impl Game {
             if note.in_play
                 && matches!(
                     note.kind,
-                    Kind::SupportForTheThrone | Kind::Alliance | Kind::TradeConvoys
+                    Kind::SupportForTheThrone
+                        | Kind::Alliance
+                        | Kind::TradeConvoys
+                        | Kind::PromiseOfProtection
                 )
                 && note.holder == active
                 && activation.had_units(note.owner)

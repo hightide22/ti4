@@ -153,6 +153,18 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some((mentak, victim)) = game.pending_pillage() {
+            if mentak == human {
+                return Ok(false);
+            }
+            game.resolve_pillage(
+                state,
+                mentak,
+                victim,
+                Some(game.players[victim].commodities > 0),
+            )?;
+            return Ok(true);
+        }
         if let Some((_, holder, _)) = game.pending_trade_agreement() {
             if holder == human {
                 return Ok(false);

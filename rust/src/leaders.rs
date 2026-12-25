@@ -18,6 +18,7 @@ impl Game {
             && self.pending_trade_agreement().is_none()
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
+            && self.pending_pillage().is_none()
             && self.strategy.is_none()
             && self.custodians.is_none()
             && self.exploration.pending.is_empty()

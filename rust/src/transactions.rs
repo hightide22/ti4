@@ -42,6 +42,7 @@ impl Game {
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || self.pending_turn_note().is_some()
+            || self.pending_pillage().is_some()
             || self.has_pending_discards()
             || self.winner.is_some()
             || self.strategy.is_some()
@@ -67,7 +68,11 @@ impl Game {
         self.are_neighbors(state, board, active, partner)
     }
 
-    pub fn are_neighbors(&self, state: &TacticalState, board: &Board, a: Seat, b: Seat) -> bool {
+    pub fn are_neighbors(&self, state: &TacticalState, _board: &Board, a: Seat, b: Seat) -> bool {
+        self.neighbors_at(state, a, b)
+    }
+
+    pub(crate) fn neighbors_at(&self, state: &TacticalState, a: Seat, b: Seat) -> bool {
         if a == b || a >= self.players.len() || b >= self.players.len() {
             return false;
         }
@@ -78,7 +83,7 @@ impl Game {
         let ghost = a == "ghost" || b == "ghost";
         first.iter().any(|h| {
             second.iter().any(|other| {
-                if h == other || state.adjacent(board, *h).contains(other) {
+                if h == other || h.neighbors().contains(other) {
                     return true;
                 }
                 let holes = state.terrain.get(h).map(|t| &t.wormholes);
@@ -86,6 +91,9 @@ impl Game {
                 match (holes, others) {
                     (Some(x), Some(y)) => {
                         !x.is_disjoint(y)
+                            || (state.wormhole_reconstruction
+                                && (x.contains("ALPHA") || x.contains("BETA"))
+                                && (y.contains("ALPHA") || y.contains("BETA")))
                             || (ghost
                                 && (x.contains("ALPHA") || x.contains("BETA"))
                                 && (y.contains("ALPHA") || y.contains("BETA")))
@@ -94,6 +102,74 @@ impl Game {
                 }
             })
         })
+    }
+
+    /// Consume gain events after a rules operation has completed.
+    pub(crate) fn collect_pillage(&mut self, state: &mut TacticalState) {
+        let events = std::mem::take(&mut state.production.trade_good_events);
+        for victim in events {
+            if state
+                .production
+                .trade_goods
+                .get(&victim)
+                .copied()
+                .unwrap_or(0)
+                < 3
+            {
+                continue;
+            }
+            for mentak in 0..self.players.len() {
+                if self.players[mentak].faction == "mentak"
+                    && self.neighbors_at(state, mentak, victim)
+                    && !self.pillage_protected(mentak, victim)
+                {
+                    self.pending_pillage.push((mentak, victim));
+                }
+            }
+        }
+    }
+
+    pub fn pending_pillage(&self) -> Option<(Seat, Seat)> {
+        self.pending_pillage.first().copied()
+    }
+
+    /// Choose a trade good, a commodity, or decline the Pillage window.
+    pub fn resolve_pillage(
+        &mut self,
+        state: &mut TacticalState,
+        mentak: Seat,
+        victim: Seat,
+        choice: Option<bool>,
+    ) -> Result<(), &'static str> {
+        if self.pending_pillage() != Some((mentak, victim)) {
+            return Err("No matching Pillage window");
+        }
+        if let Some(commodity) = choice {
+            if state
+                .production
+                .trade_goods
+                .get(&victim)
+                .copied()
+                .unwrap_or(0)
+                < 3
+                || self.pillage_protected(mentak, victim)
+            {
+                return Err("Pillage unavailable");
+            }
+            if commodity {
+                if self.players[victim].commodities == 0 {
+                    return Err("No commodity to take");
+                }
+                self.players[victim].commodities -= 1;
+            } else {
+                *state.production.trade_goods.get_mut(&victim).unwrap() -= 1;
+            }
+            *state.production.trade_goods.entry(mentak).or_default() += 1;
+        }
+        self.pending_pillage.remove(0);
+        self.pending_pillage
+            .retain(|&(_, v)| state.production.trade_goods.get(&v).copied().unwrap_or(0) >= 3);
+        Ok(())
     }
 
     pub fn trade(
@@ -195,6 +271,8 @@ impl Game {
         self.players[b].commodities -= offer.take_commodities;
         state.production.trade_goods.insert(a, new_a);
         state.production.trade_goods.insert(b, new_b);
+        state.production.trade_good_events.extend([a, b]);
+        self.collect_pillage(state);
         self.refresh_commanders(state);
         self.traded_with.insert(b);
         Ok(())

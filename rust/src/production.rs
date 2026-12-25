@@ -55,9 +55,21 @@ pub struct Economy {
     pub influence: BTreeMap<(Hex, String), u16>,
     pub exhausted: BTreeSet<(Seat, String)>,
     pub trade_goods: BTreeMap<Seat, u16>,
+    #[serde(default)]
+    pub trade_good_events: Vec<Seat>,
     pub fleet_supply: BTreeMap<Seat, u16>,
     pub war_sun: BTreeSet<Seat>,
     pub sarween: BTreeSet<Seat>,
+}
+
+impl Economy {
+    /// Record each gain separately for abilities that react to trade goods.
+    pub fn gain_trade_goods(&mut self, seat: Seat, amount: u16) {
+        if amount > 0 {
+            *self.trade_goods.entry(seat).or_default() += amount;
+            self.trade_good_events.push(seat);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

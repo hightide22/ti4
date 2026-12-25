@@ -27,6 +27,7 @@ enum Mode {
     ResearchAgreement,
     CyberneticEnhancements,
     TurnNote,
+    Pillage,
     PoliticalSecret,
     Terraform(usize),
     Freelancers,
@@ -95,6 +96,8 @@ enum Op {
     ResearchAgreement(bool),
     CyberneticEnhancements(bool),
     TurnNote(bool, Option<(Hex, String)>, Option<usize>),
+    Pillage(Option<bool>),
+    PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
     PlayTradeConvoys(usize),
     OpenTerraform(usize),
@@ -521,6 +524,18 @@ impl PlayUi {
                     "Cybernetic Enhancements".into()
                 }
             }
+            Mode::Pillage => {
+                if let Some((mentak, victim)) = game.pending_pillage() {
+                    rows.push(row("Take 1 trade good", Op::Pillage(Some(false))));
+                    if game.players[victim].commodities > 0 {
+                        rows.push(row("Take 1 commodity", Op::Pillage(Some(true))));
+                    }
+                    rows.push(row("Decline Pillage", Op::Pillage(None)));
+                    format!("Seat {} | Pillage seat {}", mentak + 1, victim + 1)
+                } else {
+                    "Pillage".into()
+                }
+            }
             Mode::TurnNote => {
                 if let Some((kind, holder, owner)) = game.pending_turn_note() {
                     match kind {
@@ -688,6 +703,15 @@ impl PlayUi {
             Mode::Components => {
                 let seat = game.turns.active();
                 for (index, note) in game.notes.iter().enumerate() {
+                    if game.can_play_promise_of_protection(state, index) {
+                        rows.push(row(
+                            format!(
+                                "Promise of Protection ({})",
+                                game.players[note.owner].faction
+                            ),
+                            Op::PlayPromiseOfProtection(index),
+                        ));
+                    }
                     if game.can_play_trade_convoys(state, index) {
                         rows.push(row(
                             format!("Trade Convoys ({})", game.players[note.owner].faction),
@@ -2202,6 +2226,20 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Pillage(choice) => {
+                if let Some((mentak, victim)) = game.pending_pillage() {
+                    match game.resolve_pillage(state, mentak, victim, choice) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::PlayPromiseOfProtection(index) => {
+                match game.play_promise_of_protection(state, index) {
+                    Ok(()) => self.mode(Mode::Idle),
+                    Err(e) => self.error = e.into(),
+                }
+            }
             Op::PoliticalSecret(play) => {
                 if let Some((_, holder, _)) = game.pending_political_secret() {
                     match game.resolve_political_secret(holder, play) {
@@ -2429,6 +2467,9 @@ impl PlayUi {
         if game.pending_turn_note().is_some() && !matches!(self.mode, Mode::TurnNote) {
             self.mode(Mode::TurnNote);
         }
+        if game.pending_pillage().is_some() && !matches!(self.mode, Mode::Pillage) {
+            self.mode(Mode::Pillage);
+        }
         if game.pending_political_secret().is_some() && !matches!(self.mode, Mode::PoliticalSecret)
         {
             self.mode(Mode::PoliticalSecret);
@@ -2561,6 +2602,7 @@ impl PlayUi {
                 | Mode::ResearchAgreement
                 | Mode::CyberneticEnhancements
                 | Mode::TurnNote
+                | Mode::Pillage
                 | Mode::PoliticalSecret
                 | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
@@ -2590,6 +2632,7 @@ impl PlayUi {
                         | Mode::ResearchAgreement
                         | Mode::CyberneticEnhancements
                         | Mode::TurnNote
+                        | Mode::Pillage
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait
                         | Mode::Status(_)
