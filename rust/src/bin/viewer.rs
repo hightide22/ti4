@@ -128,8 +128,11 @@ async fn main() {
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
-    let agenda_smoke =
-        rider_smoke || xxcha_hero_smoke || args.iter().any(|a| a == "--agenda-smoke-test");
+    let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
+    let agenda_smoke = rider_smoke
+        || xxcha_hero_smoke
+        || committee_smoke
+        || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
     let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
@@ -4436,7 +4439,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if defense_smoke {
+                            == if committee_smoke {
+                                "minister_policy"
+                            } else if defense_smoke {
                                 "defense_act"
                             } else if arms_smoke {
                                 "arms_reduction"
@@ -4466,6 +4471,19 @@ async fn main() {
                         holder: 1,
                         in_play: false,
                         attached_planet: None,
+                    });
+                }
+                if committee_smoke {
+                    let card = g
+                        .agenda
+                        .deck
+                        .iter()
+                        .find(|c| c.alias == "committee")
+                        .unwrap()
+                        .clone();
+                    g.agenda.laws.push(ti4_core::agenda::Law {
+                        card,
+                        target: "player:1".into(),
                     });
                 }
                 g.next_round(&board).unwrap();
@@ -4540,7 +4558,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if xxcha_hero_smoke {
+                        .join(if committee_smoke {
+                            "rust-committee-smoke.png"
+                        } else if xxcha_hero_smoke {
                             "rust-xxcha-hero-smoke.png"
                         } else if rider_smoke {
                             "rust-keleres-rider-smoke.png"
@@ -4728,6 +4748,7 @@ async fn main() {
                     quash_decided: !quash_smoke,
                     keleres_rider_decided: false,
                     keleres_rider: None,
+                    committee_decided: false,
                 });
                 human = Some(0);
                 play = play_ui::PlayUi::default();

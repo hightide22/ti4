@@ -35,6 +35,7 @@ enum Mode {
     Directive,
     GalacticThreat,
     KeleresRider,
+    Committee,
     Quash,
     Foresight,
     Pillage,
@@ -119,6 +120,7 @@ enum Op {
     DirectivePlace(bool),
     Predict(Option<String>),
     PredictKeleres(Option<String>),
+    Committee(Option<Seat>),
     Quash(bool),
     Foresight(Option<Hex>),
     Pillage(Option<bool>),
@@ -1741,6 +1743,17 @@ impl PlayUi {
                 rows.push(row("Keep Keleres Rider", Op::PredictKeleres(None)));
                 format!("Seat {} | Keleres Rider", seat + 1)
             }
+            Mode::Committee => {
+                let owner = game.pending_committee().unwrap_or(0);
+                for (seat, player) in game.players.iter().enumerate() {
+                    rows.push(row(
+                        format!("Elect {} ({})", seat + 1, player.faction),
+                        Op::Committee(Some(seat)),
+                    ));
+                }
+                rows.push(row("Keep Committee Formation", Op::Committee(None)));
+                format!("Seat {} | Committee Formation", owner + 1)
+            }
             Mode::Agenda => {
                 let Some(session) = game.agenda.session.as_ref() else {
                     return ("Agenda".into(), rows);
@@ -2747,6 +2760,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Committee(elected) => {
+                if let Some(owner) = game.pending_committee() {
+                    match game.resolve_committee(state, board, owner, elected) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PeaceAccords(target) => {
                 if let Some(seat) = game.pending_peace_accords() {
                     match game.resolve_peace_accords(state, board, seat, target) {
@@ -3043,6 +3064,9 @@ impl PlayUi {
         if game.pending_keleres_rider().is_some() && !matches!(self.mode, Mode::KeleresRider) {
             self.mode(Mode::KeleresRider);
         }
+        if game.pending_committee().is_some() && !matches!(self.mode, Mode::Committee) {
+            self.mode(Mode::Committee);
+        }
         if game.pending_political_secret().is_none() && game.turns.phase() == &Phase::Agenda {
             if let Some(seat) = game.agenda.current(game.speaker) {
                 if game.political_secret_blocks(seat)
@@ -3180,6 +3204,7 @@ impl PlayUi {
                 | Mode::Directive
                 | Mode::GalacticThreat
                 | Mode::KeleresRider
+                | Mode::Committee
                 | Mode::Quash
                 | Mode::Foresight
                 | Mode::Pillage
@@ -3221,6 +3246,7 @@ impl PlayUi {
                         | Mode::Directive
                         | Mode::GalacticThreat
                         | Mode::KeleresRider
+                        | Mode::Committee
                         | Mode::Quash
                         | Mode::Foresight
                         | Mode::Pillage

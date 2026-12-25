@@ -69,6 +69,7 @@ const SUPPORTED: &[&str] = &[
     "revolution",
     "warrant",
     "grant_reallocation",
+    "committee",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -228,6 +229,8 @@ pub struct Session {
     pub keleres_rider_decided: bool,
     #[serde(default)]
     pub keleres_rider: Option<(usize, String)>,
+    #[serde(default)]
+    pub committee_decided: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -305,6 +308,7 @@ impl State {
             quash_decided: false,
             keleres_rider_decided: false,
             keleres_rider: None,
+            committee_decided: false,
         });
         Ok(())
     }
@@ -334,6 +338,58 @@ impl State {
 }
 
 impl Game {
+    /// Committee Formation is resolved after reveal effects and before voting.
+    pub fn pending_committee(&self) -> Option<Seat> {
+        let session = self.agenda.session.as_ref()?;
+        if session.committee_decided
+            || session.card.target != "Elect Player"
+            || !session.votes.is_empty()
+            || !session.tied.is_empty()
+            || self.pending_quash().is_some()
+            || self.pending_political_secret().is_some()
+            || self.pending_galactic_threat().is_some()
+            || self.pending_keleres_rider().is_some()
+        {
+            return None;
+        }
+        self.agenda
+            .laws
+            .iter()
+            .find(|law| law.card.alias == "committee")?
+            .target
+            .strip_prefix("player:")?
+            .parse()
+            .ok()
+    }
+
+    pub fn resolve_committee(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        owner: Seat,
+        elected: Option<Seat>,
+    ) -> Result<(), &'static str> {
+        if self.pending_committee() != Some(owner) {
+            return Err("Committee Formation unavailable");
+        }
+        if elected.is_some_and(|seat| seat >= self.players.len()) {
+            return Err("Choose an eligible player");
+        }
+        if let Some(seat) = elected {
+            let mut game = self.clone();
+            let mut next = state.clone();
+            game.repeal_law(&mut next, "committee")?;
+            game.resolve_agenda(&mut next, board, &format!("player:{seat}"), None)?;
+            game.refresh_commanders(&next);
+            game.collect_pillage(&mut next);
+            *self = game;
+            *state = next;
+        } else {
+            self.agenda.session.as_mut().unwrap().committee_decided = true;
+        }
+        Ok(())
+    }
+
     /// The holder may predict an outcome after reveal and before voting.
     pub fn pending_keleres_rider(&self) -> Option<(usize, Seat)> {
         if self.pending_quash().is_some()
@@ -1105,6 +1161,9 @@ impl Game {
         if self.pending_keleres_rider().is_some() {
             return Err("Resolve Keleres Rider first");
         }
+        if self.pending_committee().is_some() {
+            return Err("Resolve Committee Formation first");
+        }
         if self.players.get(seat).is_some_and(|p| p.faction == "nekro")
             && !self.nekro_can_vote(seat)
         {
@@ -1722,7 +1781,8 @@ impl Game {
             "minister_policy"
             | "minister_sciences"
             | "minister_exploration"
-            | "minister_commerce" => {
+            | "minister_commerce"
+            | "committee" => {
                 elected.ok_or("Missing elected player")?;
             }
             "senate_sanctuary" | "terraforming_initiative" => {

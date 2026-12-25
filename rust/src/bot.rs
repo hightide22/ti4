@@ -658,6 +658,13 @@ impl Bot {
                     game.predict_keleres_rider(state, seat, outcome.as_deref())?;
                     return Ok(true);
                 }
+                if let Some(seat) = game.pending_committee() {
+                    if seat == human {
+                        return Ok(false);
+                    }
+                    game.resolve_committee(state, board, seat, Some(seat))?;
+                    return Ok(true);
+                }
                 let seat = game.agenda.current(game.speaker).ok_or("No agenda vote")?;
                 if seat == human {
                     return Ok(false);

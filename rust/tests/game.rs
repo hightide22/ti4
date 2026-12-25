@@ -3814,6 +3814,54 @@ fn xxcha_hero_combines_spending_after_status_scoring() {
 }
 
 #[test]
+fn committee_formation_can_elect_a_player_without_voting() {
+    use ti4_core::agenda::Law;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let committee = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "committee")
+        .unwrap()
+        .clone();
+    let minister = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "minister_policy")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card: committee,
+        target: "player:1".into(),
+    });
+    game.agenda.deck = vec![minister.clone(), minister];
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.pending_committee(), Some(1));
+    let current = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote(&mut state, &board, current, None, &Default::default())
+        .is_err());
+    let mut declined = game.clone();
+    let mut declined_state = state.clone();
+    declined
+        .resolve_committee(&mut declined_state, &board, 1, None)
+        .unwrap();
+    assert!(declined.pending_committee().is_none());
+    assert!(declined.agenda.has_law("committee"));
+    assert!(game
+        .resolve_committee(&mut state, &board, 0, Some(2))
+        .is_err());
+    game.resolve_committee(&mut state, &board, 1, Some(2))
+        .unwrap();
+    assert!(!game.agenda.has_law("committee"));
+    assert!(game.agenda.owned_by("minister_policy", 2));
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+}
+
+#[test]
 fn incentive_program_reveals_an_unused_objective_of_the_voted_stage() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {
