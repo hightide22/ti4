@@ -15,6 +15,7 @@ impl Game {
             && self.turns.phase() == &Phase::Action
             && !self.exhausted_agents.contains(&seat)
             && self.winner.is_none()
+            && self.pending_trade_agreement().is_none()
             && self.strategy.is_none()
             && self.custodians.is_none()
             && self.exploration.pending.is_empty()
@@ -39,6 +40,7 @@ impl Game {
         self.exhausted_agents.insert(seat);
         if let Some(other) = target {
             self.players[other].commodities = self.players[other].commodity_limit;
+            self.queue_trade_agreement(other);
         } else {
             let player = &mut self.players[seat];
             player.commodities = player

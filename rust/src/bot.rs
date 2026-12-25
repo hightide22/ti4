@@ -153,6 +153,13 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some((_, holder, _)) = game.pending_trade_agreement() {
+            if holder == human {
+                return Ok(false);
+            }
+            game.resolve_trade_agreement(state, holder, true)?;
+            return Ok(true);
+        }
         if let Some((seat, cards)) = game.starting_secret_choice() {
             if seat == human {
                 return Ok(false);

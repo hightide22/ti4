@@ -22,6 +22,7 @@ enum Mode {
     Explore,
     Custodians,
     HacanAgent(Seat),
+    TradeAgreement,
     Freelancers,
     Fragments,
     Components,
@@ -83,6 +84,7 @@ enum Op {
     TradeAmount(u8, i8),
     TradeCard(bool, usize),
     TradeNote(bool, usize),
+    TradeAgreement(bool),
     AgendaOption(String),
     AgentTarget(Seat),
     UnitId(u64),
@@ -453,6 +455,19 @@ impl PlayUi {
                     ));
                 }
                 "Carth of Golden Sands | Exhaust agent".into()
+            }
+            Mode::TradeAgreement => {
+                if let Some((_, holder, owner)) = game.pending_trade_agreement() {
+                    rows.push(row("Play Trade Agreement", Op::TradeAgreement(true)));
+                    rows.push(row("Keep the note", Op::TradeAgreement(false)));
+                    format!(
+                        "Seat {} | {} replenished commodities",
+                        holder + 1,
+                        game.players[owner].faction
+                    )
+                } else {
+                    "Trade Agreement".into()
+                }
             }
             Mode::Freelancers => {
                 if let Some(offer) = game.exploration.pending.front() {
@@ -2013,6 +2028,14 @@ impl PlayUi {
                     notes.insert(index);
                 }
             }
+            Op::TradeAgreement(play) => {
+                if let Some((_, holder, _)) = game.pending_trade_agreement() {
+                    match game.resolve_trade_agreement(state, holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::AgendaOption(id) => self.form.public = Some(id),
             Op::Influence => {
                 self.form.influence = !self.form.influence;
@@ -2204,6 +2227,9 @@ impl PlayUi {
         board: &Board,
         busy: bool,
     ) -> bool {
+        if game.pending_trade_agreement().is_some() && !matches!(self.mode, Mode::TradeAgreement) {
+            self.mode(Mode::TradeAgreement);
+        }
         if !busy && state.fleet_violation().is_some() && !matches!(self.mode, Mode::Fleet) {
             self.mode(Mode::Fleet);
         }
@@ -2311,6 +2337,7 @@ impl PlayUi {
         }
         if is_key_pressed(KeyCode::Escape) {
             match self.mode.clone() {
+                Mode::TradeAgreement => {}
                 Mode::Strategies => self.mode(Mode::Idle),
                 Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
@@ -2333,6 +2360,7 @@ impl PlayUi {
                         | Mode::DiscardAction
                         | Mode::Draft
                         | Mode::Strategies
+                        | Mode::TradeAgreement
                         | Mode::Status(_)
                 ))
         {

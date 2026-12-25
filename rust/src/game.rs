@@ -438,6 +438,8 @@ pub struct Game {
     #[serde(default)]
     pub notes: Vec<crate::promissory::Note>,
     #[serde(default)]
+    pub(crate) pending_trade_agreements: Vec<usize>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -537,6 +539,7 @@ impl Game {
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
             notes,
+            pending_trade_agreements: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -805,6 +808,7 @@ impl Game {
 
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
+            && self.pending_trade_agreement().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
             && self.action_secret_windows.is_empty()
@@ -947,7 +951,10 @@ impl Game {
                 let count = self.reinforcements(state, seat).min(2).min(cap);
                 *state.production.fleet_supply.entry(seat).or_default() += count;
             }
-            "harness energy" => self.players[seat].commodities = self.players[seat].commodity_limit,
+            "harness energy" => {
+                self.players[seat].commodities = self.players[seat].commodity_limit;
+                self.queue_trade_agreement(seat);
+            }
             _ => return Err("Unsupported activation card"),
         }
         state.effects.played.insert(name);
@@ -1188,6 +1195,9 @@ impl Game {
         state: &mut TacticalState,
         activation: Activation,
     ) -> Result<(), &'static str> {
+        if self.pending_trade_agreement().is_some() {
+            return Err("Resolve Trade Agreement first");
+        }
         self.turns
             .complete_action(state.technology.has(self.turns.active(), "fl"))?;
         let activation_target = activation.target();
@@ -2317,7 +2327,7 @@ impl Game {
     }
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
-        if self.has_pending_discards() {
+        if self.has_pending_discards() || self.pending_trade_agreement().is_some() {
             return Err("Resolve card discards first");
         }
         if self.strategy.as_ref().is_none_or(|s| s.primary) {
@@ -2445,7 +2455,7 @@ impl Game {
         if state.fleet_violation().is_some() {
             return Err("Return excess fleet ships first");
         }
-        if self.has_pending_discards() {
+        if self.has_pending_discards() || self.pending_trade_agreement().is_some() {
             return Err("Resolve card discards first");
         }
         let mut next_game = self.clone();
@@ -2642,6 +2652,7 @@ impl Game {
                     return Err("Only primary selects trade recipients");
                 }
                 self.players[seat].commodities = self.players[seat].commodity_limit;
+                self.queue_trade_agreement(seat);
                 if self.agenda.owned_by("minister_commerce", seat) {
                     let neighbors = (0..self.players.len())
                         .filter(|&other| self.are_neighbors(state, board, seat, other))
@@ -2949,6 +2960,7 @@ impl Game {
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
+            || self.pending_trade_agreement().is_some()
             || self.has_pending_discards()
             || self.strategy.is_some()
             || !self.action_secret_windows.is_empty()
@@ -3025,7 +3037,7 @@ impl Game {
         state: &mut TacticalState,
         choice: Option<&str>,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards() {
+        if self.has_pending_discards() || self.pending_trade_agreement().is_some() {
             return Err("Resolve card discards first");
         }
         let mut game = self.clone();
@@ -3041,6 +3053,9 @@ impl Game {
         }
         let (draw_action, command) =
             exploration::apply(&offer, choice, &mut next, &mut game.players[seat])?;
+        if choice == Some("replenish_commodities") {
+            game.queue_trade_agreement(seat);
+        }
         if draw_action > 0 {
             game.draw_actions(seat, usize::from(draw_action));
         }

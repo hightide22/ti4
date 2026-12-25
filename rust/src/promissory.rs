@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub enum Kind {
     SupportForTheThrone,
     Alliance,
+    TradeAgreement,
 }
 
 impl Kind {
@@ -17,6 +18,7 @@ impl Kind {
         match self {
             Self::SupportForTheThrone => "Support for the Throne",
             Self::Alliance => "Alliance",
+            Self::TradeAgreement => "Trade Agreement",
         }
     }
 }
@@ -37,7 +39,11 @@ pub(crate) fn starting_notes(seats: usize) -> Vec<Note> {
 
 pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
     // Append new kinds so existing note indices remain stable in saves.
-    for kind in [Kind::SupportForTheThrone, Kind::Alliance] {
+    for kind in [
+        Kind::SupportForTheThrone,
+        Kind::Alliance,
+        Kind::TradeAgreement,
+    ] {
         for owner in 0..seats {
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
                 notes.push(Note {
@@ -56,7 +62,9 @@ impl Game {
     pub(crate) fn receive_note(&mut self, index: usize, recipient: Seat) {
         let note = &mut self.notes[index];
         note.holder = recipient;
-        if recipient != note.owner {
+        if recipient != note.owner
+            && matches!(note.kind, Kind::SupportForTheThrone | Kind::Alliance)
+        {
             note.in_play = true;
             if note.kind == Kind::SupportForTheThrone {
                 let player = &mut self.players[recipient];
@@ -66,6 +74,57 @@ impl Game {
                 }
             }
         }
+    }
+
+    /// Replenishment opens a window even at the commodity limit.
+    pub(crate) fn queue_trade_agreement(&mut self, owner: Seat) {
+        for (index, note) in self.notes.iter().enumerate() {
+            if note.kind == Kind::TradeAgreement
+                && note.owner == owner
+                && note.holder != owner
+                && !note.in_play
+                && !self.pending_trade_agreements.contains(&index)
+            {
+                self.pending_trade_agreements.push(index);
+            }
+        }
+    }
+
+    pub fn pending_trade_agreement(&self) -> Option<(usize, Seat, Seat)> {
+        let &index = self.pending_trade_agreements.first()?;
+        let note = self.notes.get(index)?;
+        Some((index, note.holder, note.owner))
+    }
+
+    /// The holder may play the note to receive the owner's commodities.
+    pub fn resolve_trade_agreement(
+        &mut self,
+        state: &mut crate::tactical::TacticalState,
+        holder: Seat,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        let (index, recipient, owner) = self
+            .pending_trade_agreement()
+            .ok_or("No Trade Agreement window")?;
+        if holder != recipient {
+            return Err("This Trade Agreement belongs to another player");
+        }
+        if play {
+            let amount = u16::from(self.players[owner].commodities);
+            let total = state
+                .production
+                .trade_goods
+                .get(&holder)
+                .copied()
+                .unwrap_or(0)
+                .checked_add(amount)
+                .ok_or("Trade goods overflow")?;
+            state.production.trade_goods.insert(holder, total);
+            self.players[owner].commodities = 0;
+            self.notes[index].holder = owner;
+        }
+        self.pending_trade_agreements.remove(0);
+        Ok(())
     }
 
     /// Use the activation's initial position even if the units later move or die.
