@@ -293,6 +293,10 @@ pub struct Game {
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
     public_deck: Vec<Card>,
+    #[serde(default)]
+    public_reserve: Vec<Card>,
+    #[serde(default)]
+    public_reserve_initialized: bool,
     action_deck: Vec<Card>,
     action_discard: Vec<Card>,
     relic_deck: Vec<Card>,
@@ -306,6 +310,24 @@ pub struct Game {
 impl Game {
     /// Populate the agenda deck when loading a save from before agendas existed.
     pub fn migrate_agendas(&mut self, resources: &Path) -> Result<(), String> {
+        if !self.public_reserve_initialized {
+            let path = resources.join("data/public_objectives/public_objectives.json");
+            let data = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let cards: Vec<Card> = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+            self.public_reserve = cards
+                .into_iter()
+                .filter(|c| {
+                    matches!(c.source.as_str(), "base" | "pok")
+                        && !self
+                            .public
+                            .iter()
+                            .chain(&self.public_deck)
+                            .any(|used| used.alias == c.alias)
+                })
+                .collect();
+            Self::shuffle(&mut self.rng, &mut self.public_reserve);
+            self.public_reserve_initialized = true;
+        }
         if self.agenda.deck.is_empty()
             && self.agenda.discard.is_empty()
             && self.agenda.laws.is_empty()
@@ -352,6 +374,8 @@ impl Game {
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
             public_deck: decks.public,
+            public_reserve: Vec::new(),
+            public_reserve_initialized: true,
             action_deck: decks.actions,
             action_discard: Vec::new(),
             relic_deck: decks.relics,
@@ -373,8 +397,9 @@ impl Game {
             game.public_deck.drain(..).partition(|c| c.points == 1);
         Self::shuffle(&mut game.rng, &mut first);
         Self::shuffle(&mut game.rng, &mut second);
-        first.truncate(5);
-        second.truncate(5);
+        let mut unused = first.split_off(first.len().min(5));
+        unused.extend(second.split_off(second.len().min(5)));
+        game.public_reserve = unused;
         game.public_deck = first;
         game.public_deck.extend(second);
         for _ in 0..2 {
@@ -386,6 +411,12 @@ impl Game {
             game.draw_secret(seat);
         }
         Ok(game)
+    }
+
+    pub(crate) fn reveal_bonus_public(&mut self, stage: u8) {
+        if let Some(index) = self.public_reserve.iter().position(|c| c.points == stage) {
+            self.public.push(self.public_reserve.remove(index));
+        }
     }
 
     pub(crate) fn shuffle<T>(rng: &mut u64, deck: &mut [T]) {

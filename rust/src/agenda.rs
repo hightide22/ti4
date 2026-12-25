@@ -29,6 +29,7 @@ pub struct Card {
 const SUPPORTED: &[&str] = &[
     "secret",
     "economic_equality",
+    "incentive",
     "mutiny",
     "unconventional",
     "plowshares",
@@ -359,6 +360,7 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "incentive" => self.reveal_bonus_public(if outcome == "for" { 1 } else { 2 }),
             "economic_equality" => {
                 for seat in 0..self.players.len() {
                     state

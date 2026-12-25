@@ -410,6 +410,63 @@ fn enter_agenda(board: &Board, state: &mut ti4_core::tactical::TacticalState, ga
 }
 
 #[test]
+fn incentive_program_reveals_an_unused_objective_of_the_voted_stage() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let incentive = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "incentive")
+        .unwrap()
+        .clone();
+    let next = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![next, incentive];
+    enter_agenda(&board, &mut state, &mut game);
+    for (outcome, stage) in [("for", 1), ("against", 2)] {
+        let mut game = game.clone();
+        let mut state = state.clone();
+        let before = game.public.len();
+        for i in 0..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            if i == 0 {
+                let planet = state
+                    .planet_owners
+                    .iter()
+                    .find(|(k, &s)| {
+                        s == seat && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+                    })
+                    .unwrap()
+                    .0
+                     .1
+                    .clone();
+                game.cast_vote(
+                    &mut state,
+                    &board,
+                    seat,
+                    Some(outcome),
+                    &BTreeSet::from([planet]),
+                )
+                .unwrap();
+            } else {
+                game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                    .unwrap();
+            }
+        }
+        assert_eq!(game.public.len(), before + 1);
+        assert_eq!(game.public.last().unwrap().points, stage);
+    }
+}
+
+#[test]
 fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {
