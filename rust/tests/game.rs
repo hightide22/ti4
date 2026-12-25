@@ -938,6 +938,54 @@ fn revolution_requires_a_ship_after_research_and_exhausts_planets_against() {
 }
 
 #[test]
+fn agenda_migration_adds_missing_cards_once_and_preserves_existing_laws() {
+    use ti4_core::agenda::Law;
+    let Some((_, _, mut game)) = setup() else {
+        return;
+    };
+    let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/source/asyncti4/src/main/resources");
+    let index = game
+        .agenda
+        .deck
+        .iter()
+        .position(|c| c.alias == "revolution")
+        .unwrap();
+    game.agenda.deck.remove(index);
+    let index = game
+        .agenda
+        .deck
+        .iter()
+        .position(|c| c.alias == "schematics")
+        .unwrap();
+    let card = game.agenda.deck.remove(index);
+    game.agenda.laws.push(Law {
+        card,
+        target: "for".into(),
+    });
+    game.migrate_agendas(&resources).unwrap();
+    assert_eq!(
+        game.agenda
+            .deck
+            .iter()
+            .filter(|c| c.alias == "revolution")
+            .count(),
+        1
+    );
+    assert!(!game.agenda.deck.iter().any(|c| c.alias == "schematics"));
+    let order: Vec<_> = game.agenda.deck.iter().map(|c| c.alias.clone()).collect();
+    game.migrate_agendas(&resources).unwrap();
+    assert_eq!(
+        order,
+        game.agenda
+            .deck
+            .iter()
+            .map(|c| c.alias.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
         agenda::{DirectiveChoice, DirectiveDecision, Law},

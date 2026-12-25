@@ -506,12 +506,21 @@ impl Game {
             Self::shuffle(&mut self.rng, &mut self.public_reserve);
             self.public_reserve_initialized = true;
         }
-        if self.agenda.deck.is_empty()
-            && self.agenda.discard.is_empty()
-            && self.agenda.laws.is_empty()
-            && self.agenda.session.is_none()
-        {
-            self.agenda.deck = agenda::load(resources)?;
+        let known: BTreeSet<_> = self
+            .agenda
+            .deck
+            .iter()
+            .chain(&self.agenda.discard)
+            .map(|c| c.alias.clone())
+            .chain(self.agenda.laws.iter().map(|l| l.card.alias.clone()))
+            .chain(self.agenda.session.iter().map(|s| s.card.alias.clone()))
+            .collect();
+        let missing: Vec<_> = agenda::load(resources)?
+            .into_iter()
+            .filter(|c| !known.contains(&c.alias))
+            .collect();
+        if !missing.is_empty() {
+            self.agenda.deck.extend(missing);
             Self::shuffle(&mut self.rng, &mut self.agenda.deck);
         }
         Ok(())
