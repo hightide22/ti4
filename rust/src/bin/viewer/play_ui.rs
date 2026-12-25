@@ -91,6 +91,7 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    Sabotage(Option<String>),
     LawPayment(Option<bool>),
     DirectiveNote(usize),
     WinnuCard(u8),
@@ -742,6 +743,35 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::Sabotage {
+                            actor, component, ..
+                        } => {
+                            let name = component
+                                .action_card()
+                                .and_then(|alias| {
+                                    game.players[*actor]
+                                        .actions
+                                        .iter()
+                                        .find(|c| c.alias == alias)
+                                })
+                                .map_or("action card", |c| c.name.as_str());
+                            for card in game.players[seat]
+                                .actions
+                                .iter()
+                                .filter(|c| c.name == "Sabotage")
+                            {
+                                rows.push(row(
+                                    format!("Play Sabotage ({})", card.alias),
+                                    Op::Sabotage(Some(card.alias.clone())),
+                                ));
+                            }
+                            rows.push(row("Allow the card", Op::Sabotage(None)));
+                            format!(
+                                "Seat {} | Cancel {name} played by seat {}",
+                                seat + 1,
+                                actor + 1
+                            )
+                        }
                         ResolutionChoice::KeleresLawOrder { .. } => {
                             if state
                                 .production
@@ -3091,6 +3121,19 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::Sabotage(card) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::Sabotage(card),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::LawPayment(payment) => {
                 if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
                     match game.resolve_choice(

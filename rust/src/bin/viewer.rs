@@ -129,6 +129,7 @@ async fn main() {
     let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
     let sardakk_agent_smoke = args.iter().any(|a| a == "--sardakk-agent-smoke-test");
     let yssaril_hero_smoke = args.iter().any(|a| a == "--yssaril-hero-smoke-test");
+    let sabotage_smoke = args.iter().any(|a| a == "--sabotage-smoke-test");
     let law_order_smoke = args.iter().any(|a| a == "--law-order-smoke-test");
     let keleres_commander_smoke = args.iter().any(|a| a == "--keleres-commander-smoke-test");
     let naalu_hero_smoke = args.iter().any(|a| a == "--naalu-hero-smoke-test");
@@ -299,6 +300,7 @@ async fn main() {
         || naalu_hero_smoke
         || keleres_commander_smoke
         || law_order_smoke
+        || sabotage_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -5412,6 +5414,55 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if sabotage_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Sabotage smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let actor = g.turns.active();
+                let other = (actor + 1) % g.players.len();
+                for (seat, alias, name) in [
+                    (actor, "economic_smoke", "Economic Initiative"),
+                    (other, "sabo_smoke", "Sabotage"),
+                ] {
+                    g.players[seat].actions.push(ti4_core::game::Card {
+                        alias: alias.into(),
+                        name: name.into(),
+                        text: String::new(),
+                        points: 0,
+                        phase: "Action".into(),
+                        source: "base".into(),
+                    });
+                }
+                g.component(
+                    &mut tactical,
+                    &board,
+                    ti4_core::game::Component::EconomicInitiative {
+                        card: "economic_smoke".into(),
+                    },
+                )
+                .unwrap();
+                assert!(matches!(
+                    g.pending_resolution(),
+                    Some(ti4_core::resolution::ResolutionChoice::Sabotage { .. })
+                ));
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-sabotage-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

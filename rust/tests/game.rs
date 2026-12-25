@@ -316,6 +316,96 @@ fn keleres_law_order_suppresses_effects_until_turn_end_and_respects_repeals() {
 }
 
 #[test]
+fn sabotage_cancels_component_cards_without_spending_the_action() {
+    use ti4_core::{
+        game::Component,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let others: Vec<_> = (0..game.players.len()).filter(|&s| s != actor).collect();
+    let mut economic = rider_card("economic_test");
+    economic.name = "Economic Initiative".into();
+    game.players[actor].actions.push(economic);
+    for &other in &others {
+        let mut sabotage = rider_card(&format!("sabotage_{other}"));
+        sabotage.name = "Sabotage".into();
+        game.players[other].actions.push(sabotage);
+    }
+    game.component(
+        &mut state,
+        &board,
+        Component::EconomicInitiative {
+            card: "economic_test".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(game.turns.actions_taken(), 0);
+    let first = game.pending_resolution().unwrap().seat();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::Sabotage { .. })
+    ));
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (mut game, mut state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            first,
+            ResolutionDecision::Sabotage(Some("missing".into()))
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        first,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    let second = game.pending_resolution().unwrap().seat();
+    assert_ne!(first, second);
+    game.resolve_choice(
+        &mut state,
+        &board,
+        second,
+        ResolutionDecision::Sabotage(Some(format!("sabotage_{second}"))),
+    )
+    .unwrap();
+    assert_eq!(game.turns.actions_taken(), 0);
+    assert!(!game.players[actor]
+        .actions
+        .iter()
+        .any(|c| c.alias == "economic_test"));
+    assert!(!game.players[second]
+        .actions
+        .iter()
+        .any(|c| c.alias == format!("sabotage_{second}")));
+    assert!(game.can_act(&state));
+    assert!(game.pending_resolution().is_none());
+    let mut replay = rider_card("economic_replay");
+    replay.name = "Economic Initiative".into();
+    game.players[actor].actions.push(replay);
+    game.component(
+        &mut state,
+        &board,
+        Component::EconomicInitiative {
+            card: "economic_replay".into(),
+        },
+    )
+    .unwrap();
+    while let Some(ResolutionChoice::Sabotage { seat, .. }) = game.pending_resolution() {
+        let seat = *seat;
+        game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Sabotage(None))
+            .unwrap();
+    }
+    assert_eq!(game.turns.actions_taken(), 1);
+}
+
+#[test]
 fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() {
     use ti4_core::tactical::Location;
     let Some((board, mut state, mut game)) = setup() else {

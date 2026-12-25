@@ -182,6 +182,13 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::Sabotage { .. } => ResolutionDecision::Sabotage(
+                    game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Sabotage")
+                        .map(|c| c.alias.clone()),
+                ),
                 ResolutionChoice::KeleresLawOrder { .. } => {
                     let goods = state
                         .production

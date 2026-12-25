@@ -59,6 +59,14 @@ impl TurnOrder {
         self.actions
     }
 
+    pub(crate) fn response_order(&self) -> Vec<usize> {
+        let mut order = self.initiative.clone();
+        if let Some(index) = order.iter().position(|&seat| seat == self.active) {
+            order.rotate_left(index);
+        }
+        order
+    }
+
     pub fn can_act(&self, fleet_logistics: bool) -> bool {
         self.phase == Phase::Action
             && !self.passed[self.active]

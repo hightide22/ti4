@@ -209,6 +209,10 @@ const ACTION_DECK: &[&str] = &[
     "trade_rider",
     "war_rider",
     "sanction",
+    "sabo1",
+    "sabo2",
+    "sabo3",
+    "sabo4",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -318,7 +322,7 @@ pub enum Choice {
     },
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Component {
     KeleresHarkaHero,
     NaaluHero,
@@ -486,6 +490,44 @@ pub enum Component {
         fragments: Vec<usize>,
         allocation: Allocation,
     },
+}
+
+impl Component {
+    pub fn action_card(&self) -> Option<&str> {
+        match self {
+            Component::AncientBurialSites { card, .. }
+            | Component::Insubordination { card, .. }
+            | Component::Uprising { card, .. }
+            | Component::UnstablePlanet { card, .. }
+            | Component::TacticalBombardment { card, .. }
+            | Component::ReactorMeltdown { card, .. }
+            | Component::FrontlineDeployment { card, .. }
+            | Component::RiseOfAMessiah { card }
+            | Component::IndustrialInitiative { card }
+            | Component::MiningInitiative { card, .. }
+            | Component::EconomicInitiative { card }
+            | Component::ForwardSupplyBase { card, .. }
+            | Component::UnexpectedAction { card, .. }
+            | Component::GhostShip { card, .. }
+            | Component::CrippleDefenses { card, .. }
+            | Component::WarEffort { card, .. }
+            | Component::Refit { card, .. }
+            | Component::Plagiarize { card, .. }
+            | Component::FocusedResearch { card, .. }
+            | Component::Impersonation { card, .. }
+            | Component::Scuttle { card, .. }
+            | Component::LuckyShot { card, .. }
+            | Component::Plague { card, .. }
+            | Component::Spy { card, .. }
+            | Component::RepealLaw { card, .. }
+            | Component::ArchaeologicalExpedition { card, .. }
+            | Component::ExplorationProbe { card, .. }
+            | Component::SeizeArtifact { card, .. }
+            | Component::SignalJamming { card, .. }
+            | Component::FighterConscription { card } => Some(card.as_str()),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1821,6 +1863,45 @@ impl Game {
         board: &Board,
         choice: Component,
     ) -> Result<(), &'static str> {
+        let actor = self.turns.active();
+        if choice.action_card().is_some() {
+            let responders: Vec<_> = self
+                .turns
+                .response_order()
+                .into_iter()
+                .filter(|&seat| {
+                    seat != actor
+                        && self.can_play_actions(seat)
+                        && self.players[seat]
+                            .actions
+                            .iter()
+                            .any(|c| c.name == "Sabotage")
+                })
+                .collect();
+            if let Some((&first, rest)) = responders.split_first() {
+                // Validate targets and costs before opening the cancellation window.
+                let mut preview = self.clone();
+                let mut preview_state = state.clone();
+                preview.component_inner(&mut preview_state, board, choice.clone())?;
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::Sabotage {
+                        seat: first,
+                        actor,
+                        remaining: rest.to_vec(),
+                        component: Box::new(choice),
+                    });
+                return Ok(());
+            }
+        }
+        self.component_inner(state, board, choice)
+    }
+
+    pub(crate) fn component_inner(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        choice: Component,
+    ) -> Result<(), &'static str> {
         if !self.can_act(state) || state.active.is_some() {
             return Err("Component action unavailable");
         }
@@ -1828,39 +1909,7 @@ impl Game {
         let mut next = state.clone();
         game.refresh_commanders(&next);
         let seat = game.turns.active();
-        let card = match &choice {
-            Component::AncientBurialSites { card, .. }
-            | Component::Insubordination { card, .. }
-            | Component::Uprising { card, .. }
-            | Component::UnstablePlanet { card, .. }
-            | Component::TacticalBombardment { card, .. }
-            | Component::ReactorMeltdown { card, .. }
-            | Component::FrontlineDeployment { card, .. }
-            | Component::RiseOfAMessiah { card }
-            | Component::IndustrialInitiative { card }
-            | Component::MiningInitiative { card, .. }
-            | Component::EconomicInitiative { card }
-            | Component::ForwardSupplyBase { card, .. }
-            | Component::UnexpectedAction { card, .. }
-            | Component::GhostShip { card, .. }
-            | Component::CrippleDefenses { card, .. }
-            | Component::WarEffort { card, .. }
-            | Component::Refit { card, .. }
-            | Component::Plagiarize { card, .. }
-            | Component::FocusedResearch { card, .. }
-            | Component::Impersonation { card, .. }
-            | Component::Scuttle { card, .. }
-            | Component::LuckyShot { card, .. }
-            | Component::Plague { card, .. }
-            | Component::Spy { card, .. }
-            | Component::RepealLaw { card, .. }
-            | Component::ArchaeologicalExpedition { card, .. }
-            | Component::ExplorationProbe { card, .. }
-            | Component::SeizeArtifact { card, .. }
-            | Component::SignalJamming { card, .. }
-            | Component::FighterConscription { card } => Some(card.clone()),
-            _ => None,
-        };
+        let card = choice.action_card().map(str::to_owned);
         if let Some(alias) = &card {
             if !game.can_play_actions(seat) {
                 return Err("Political Censure prevents playing action cards");

@@ -123,6 +123,12 @@ pub enum ResolutionChoice {
         player: Seat,
         card: String,
     },
+    Sabotage {
+        seat: Seat,
+        actor: Seat,
+        remaining: Vec<Seat>,
+        component: Box<crate::game::Component>,
+    },
     KeleresLawOrder {
         seat: Seat,
     },
@@ -173,6 +179,7 @@ impl ResolutionChoice {
             | Self::SardakkInfantry { seat, .. }
             | Self::YssarilShow { seat, .. }
             | Self::YssarilChoice { seat, .. }
+            | Self::Sabotage { seat, .. }
             | Self::KeleresLawOrder { seat }
             | Self::KeleresUnlock { seat }
             | Self::KeleresAdditionalAction { seat }
@@ -188,6 +195,7 @@ pub enum ResolutionDecision {
     ShowAction(usize),
     Note(usize),
     LawPayment(Option<bool>),
+    Sabotage(Option<String>),
     ReplaceShip(Kind),
     Planet(Hex, String),
     Unit(u64),
@@ -277,6 +285,46 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::Sabotage {
+                    actor,
+                    mut remaining,
+                    component,
+                    ..
+                },
+                ResolutionDecision::Sabotage(card),
+            ) => {
+                if let Some(alias) = card {
+                    if !game.can_play_actions(seat)
+                        || !game.players[seat]
+                            .actions
+                            .iter()
+                            .any(|c| c.alias == alias && c.name == "Sabotage")
+                    {
+                        return Err("Sabotage unavailable");
+                    }
+                    let original = component
+                        .action_card()
+                        .ok_or("No action card to cancel")?
+                        .to_owned();
+                    game.discard_played_action(seat, &alias)?;
+                    game.discard_played_action(actor, &original)?;
+                    game.resolutions.pop_front();
+                } else {
+                    game.resolutions.pop_front();
+                    if remaining.is_empty() {
+                        game.component_inner(&mut next, board, *component)?;
+                    } else {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions.push_front(ResolutionChoice::Sabotage {
+                            seat: next_seat,
+                            actor,
+                            remaining,
+                            component,
+                        });
+                    }
+                }
+            }
             (ResolutionChoice::KeleresLawOrder { .. }, ResolutionDecision::LawPayment(payment)) => {
                 if let Some(trade_good) = payment {
                     if game.agenda.laws.is_empty() || game.agenda.blanked_laws.is_some() {
