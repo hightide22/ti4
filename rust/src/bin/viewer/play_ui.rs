@@ -81,6 +81,7 @@ enum Op {
     GroundAt(Hex, String),
     Forge(Kind),
     Discard(String),
+    NoDeployment,
     System(Hex),
     Ready(String),
     Speaker(Seat),
@@ -449,6 +450,10 @@ impl PlayUi {
                 if game.players[seat].faction == "muaat" {
                     rows.push(row("Star Forge", Op::Component("forge".into())));
                 }
+                if game.players[seat].faction == "yssaril" && !game.players[seat].actions.is_empty()
+                {
+                    rows.push(row("Stall Tactics", Op::Component("stall".into())));
+                }
                 for card in &game.players[seat].actions {
                     if matches!(
                         card.name.as_str(),
@@ -480,6 +485,41 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "stall" => {
+                        for card in &game.players[seat].actions {
+                            rows.push(row(
+                                format!(
+                                    "{} Discard {}",
+                                    mark(self.form.discard.contains(&card.alias)),
+                                    card.name
+                                ),
+                                Op::Discard(card.alias.clone()),
+                            ));
+                        }
+                        rows.push(row(
+                            format!("{} No mech deployment", mark(self.form.system.is_none())),
+                            Op::NoDeployment,
+                        ));
+                        for ((h, p), &owner) in &state.planet_owners {
+                            if owner == seat
+                                && !state
+                                    .planet_info
+                                    .get(&(*h, p.clone()))
+                                    .is_some_and(|i| i.blocked)
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} Deploy mech on {p}",
+                                        mark(
+                                            self.form.system == Some(*h)
+                                                && self.form.production.planet.as_ref() == Some(p)
+                                        )
+                                    ),
+                                    Op::GroundAt(*h, p.clone()),
+                                ));
+                            }
+                        }
+                    }
                     "orbital" => {
                         for ((h, p), &owner) in &state.planet_owners {
                             if owner == seat {
@@ -773,7 +813,12 @@ impl PlayUi {
                     .iter()
                     .find(|c| &c.alias == id)
                     .map(|c| c.name.as_str())
-                    .unwrap_or(id);
+                    .unwrap_or(match id.as_str() {
+                        "stall" => "Stall Tactics",
+                        "orbital" => "Orbital Drop",
+                        "forge" => "Star Forge",
+                        _ => id,
+                    });
                 format!("Component action | {title}")
             }
             Mode::Strategies => {
@@ -1258,6 +1303,10 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "stall" if self.form.discard.len() == 1 => Some(Component::StallTactics {
+                        card: self.form.discard[0].clone(),
+                        deploy: self.form.system.zip(self.form.production.planet.clone()),
+                    }),
                     "orbital" => self
                         .form
                         .system
@@ -1492,6 +1541,10 @@ impl PlayUi {
             }
             Op::Forge(kind) => self.form.unit = Some(kind),
             Op::Discard(alias) => toggle(&mut self.form.discard, alias),
+            Op::NoDeployment => {
+                self.form.system = None;
+                self.form.production.planet = None;
+            }
             Op::System(h) => {
                 self.form.system = if self.form.system == Some(h) {
                     None

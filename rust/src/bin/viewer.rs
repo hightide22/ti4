@@ -97,7 +97,9 @@ async fn main() {
     let action_discard_smoke = args.iter().any(|a| a == "--action-discard-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
-    let component_smoke = targeted_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
+    let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
+    let component_smoke =
+        targeted_smoke || stall_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
@@ -2531,6 +2533,9 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let owner = g.turns.active();
+                if stall_smoke {
+                    g.players[owner].faction = "yssaril".into();
+                }
                 let (alias, name) = if targeted_smoke {
                     ("uprising", "Uprising")
                 } else {
@@ -2561,12 +2566,18 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(alias.into());
+                play.show_component(if stall_smoke {
+                    "stall".into()
+                } else {
+                    alias.into()
+                });
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if targeted_smoke {
+                let filename = if stall_smoke {
+                    "rust-stall-smoke.png"
+                } else if targeted_smoke {
                     "rust-targeted-card-smoke.png"
                 } else {
                     "rust-component-card-smoke.png"

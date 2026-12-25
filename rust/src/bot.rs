@@ -3,7 +3,7 @@
 use crate::{
     board::Board,
     fire::FireWindow,
-    game::{Allocation, Choice, Game, Payment, ResearchOrder, ScorePayment},
+    game::{Allocation, Choice, Component, Game, Payment, ResearchOrder, ScorePayment},
     hex::Hex,
     objectives,
     tactical::{Kind, Location, Seat, TacticalState},
@@ -215,7 +215,19 @@ impl Bot {
                 if let Some(card) = card {
                     game.start_strategy(state, card)?;
                 } else if !self.produce(game, state, board, seat)? {
-                    game.end_turn(state)?;
+                    let stall = game.players[seat].faction == "yssaril"
+                        && game.players[seat].actions.len() > 2
+                        && (0..game.players.len()).any(|s| s != seat && !game.turns.passed(s));
+                    if stall {
+                        let card = game.players[seat].actions[0].alias.clone();
+                        game.component(
+                            state,
+                            board,
+                            Component::StallTactics { card, deploy: None },
+                        )?;
+                    } else {
+                        game.end_turn(state)?;
+                    }
                 }
                 Ok(true)
             }

@@ -261,6 +261,75 @@ fn yssaril_schemes_on_draw_and_ignores_sanctions_hand_limit() {
 }
 
 #[test]
+fn stall_tactics_discards_a_card_and_can_deploy_a_mech() {
+    use ti4_core::{
+        game::{Card, Component},
+        tactical::Kind,
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].actions.push(Card {
+        alias: "test".into(),
+        name: "Test".into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "base".into(),
+    });
+    game.players[seat].faction = "sol".into();
+    let stall = || Component::StallTactics {
+        card: "test".into(),
+        deploy: None,
+    };
+    assert!(game.component(&mut state, &board, stall()).is_err());
+    game.players[seat].faction = "yssaril".into();
+    let ((system, planet), _) = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == seat)
+        .unwrap();
+    let target = (*system, planet.clone());
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::StallTactics {
+                card: "test".into(),
+                deploy: Some((target.0, "invalid".into())),
+            }
+        )
+        .is_err());
+    assert_eq!(game.players[seat].actions.len(), 1);
+    let before = state
+        .units
+        .values()
+        .filter(|u| u.owner == seat && u.kind == Kind::Mech)
+        .count();
+    game.component(
+        &mut state,
+        &board,
+        Component::StallTactics {
+            card: "test".into(),
+            deploy: Some(target),
+        },
+    )
+    .unwrap();
+    assert!(game.players[seat].actions.is_empty());
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind == Kind::Mech)
+            .count(),
+        before + 1
+    );
+    assert_eq!(game.turns.actions_taken(), 1);
+}
+
+#[test]
 fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
     use std::collections::BTreeSet;
     use ti4_core::game::Card;

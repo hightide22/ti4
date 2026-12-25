@@ -342,6 +342,10 @@ pub enum Component {
         system: Hex,
         kind: Kind,
     },
+    StallTactics {
+        card: String,
+        deploy: Option<(Hex, String)>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1565,6 +1569,29 @@ impl Game {
                 *next.production.fleet_supply.get_mut(&seat).unwrap() -= 1;
                 for _ in 0..if kind == Kind::Fighter { 2 } else { 1 } {
                     Self::place_unit(&mut next, seat, kind, Location::Space(system))?;
+                }
+            }
+            Component::StallTactics { card, deploy } => {
+                if game.players[seat].faction != "yssaril" {
+                    return Err("Stall Tactics unavailable");
+                }
+                let index = game.players[seat]
+                    .actions
+                    .iter()
+                    .position(|c| c.alias == card)
+                    .ok_or("Choose an action card to discard")?;
+                game.action_discard
+                    .push(game.players[seat].actions.remove(index));
+                if let Some((system, planet)) = deploy {
+                    if next.planet_owners.get(&(system, planet.clone())) != Some(&seat) {
+                        return Err("Choose a controlled planet for the mech");
+                    }
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        Kind::Mech,
+                        Location::Planet { system, planet },
+                    )?;
                 }
             }
         }
