@@ -31,6 +31,7 @@ struct System {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Planet {
     id: String,
     name: String,
@@ -225,6 +226,31 @@ fn kind_from_name(name: &str) -> Option<Kind> {
     ]
     .into_iter()
     .find(|&k| base_name(k) == name)
+}
+
+/// Restore static planet metadata omitted by older versions of the catalog reader.
+pub fn migrate_planet_metadata(
+    state: &mut TacticalState,
+    board: &Board,
+    resources: &Path,
+) -> Result<(), String> {
+    let fresh = load_tactical(board, resources)?;
+    for (key, info) in &mut state.planet_info {
+        if let Some(original) = fresh.planet_info.get(key) {
+            if info.trait_name.is_none() {
+                info.trait_name = original.trait_name.clone();
+            }
+            info.legendary |= original.legendary;
+        }
+    }
+    for (key, specialties) in fresh.technology.specialties {
+        state
+            .technology
+            .specialties
+            .entry(key)
+            .or_insert(specialties);
+    }
+    Ok(())
 }
 
 /// Populate combat abilities in saves created before these fields were stored.

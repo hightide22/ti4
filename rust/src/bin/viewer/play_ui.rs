@@ -27,6 +27,7 @@ enum Mode {
     ResearchAgreement,
     CyberneticEnhancements,
     TurnNote,
+    PeaceAccords,
     Pillage,
     PoliticalSecret,
     Terraform(usize),
@@ -96,6 +97,7 @@ enum Op {
     ResearchAgreement(bool),
     CyberneticEnhancements(bool),
     TurnNote(bool, Option<(Hex, String)>, Option<usize>),
+    PeaceAccords(Option<(Hex, String)>),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
@@ -534,6 +536,20 @@ impl PlayUi {
                     format!("Seat {} | Pillage seat {}", mentak + 1, victim + 1)
                 } else {
                     "Pillage".into()
+                }
+            }
+            Mode::PeaceAccords => {
+                if let Some(seat) = game.pending_peace_accords() {
+                    for (system, planet) in game.peace_accords_targets(state, board, seat) {
+                        rows.push(row(
+                            format!("Gain control of {planet}"),
+                            Op::PeaceAccords(Some((system, planet))),
+                        ));
+                    }
+                    rows.push(row("Decline Peace Accords", Op::PeaceAccords(None)));
+                    format!("Seat {} | Peace Accords", seat + 1)
+                } else {
+                    "Peace Accords".into()
                 }
             }
             Mode::TurnNote => {
@@ -2218,6 +2234,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::PeaceAccords(target) => {
+                if let Some(seat) = game.pending_peace_accords() {
+                    match game.resolve_peace_accords(state, board, seat, target) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::TurnNote(play, planet, card) => {
                 if let Some((_, holder, _)) = game.pending_turn_note() {
                     match game.resolve_turn_note(state, holder, play, planet, card) {
@@ -2467,6 +2491,9 @@ impl PlayUi {
         if game.pending_turn_note().is_some() && !matches!(self.mode, Mode::TurnNote) {
             self.mode(Mode::TurnNote);
         }
+        if game.pending_peace_accords().is_some() && !matches!(self.mode, Mode::PeaceAccords) {
+            self.mode(Mode::PeaceAccords);
+        }
         if game.pending_pillage().is_some() && !matches!(self.mode, Mode::Pillage) {
             self.mode(Mode::Pillage);
         }
@@ -2602,6 +2629,7 @@ impl PlayUi {
                 | Mode::ResearchAgreement
                 | Mode::CyberneticEnhancements
                 | Mode::TurnNote
+                | Mode::PeaceAccords
                 | Mode::Pillage
                 | Mode::PoliticalSecret
                 | Mode::ExploreTrait => {}
@@ -2632,6 +2660,7 @@ impl PlayUi {
                         | Mode::ResearchAgreement
                         | Mode::CyberneticEnhancements
                         | Mode::TurnNote
+                        | Mode::PeaceAccords
                         | Mode::Pillage
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait

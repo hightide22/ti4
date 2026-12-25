@@ -39,6 +39,7 @@ impl Game {
     pub fn can_trade(&self, state: &TacticalState, board: &Board, partner: Seat) -> bool {
         let active = self.turns.active();
         if self.turns.phase() != &Phase::Action
+            || self.pending_peace_accords().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || self.pending_turn_note().is_some()

@@ -448,6 +448,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_turn_notes: Vec<usize>,
     #[serde(default)]
+    pending_peace_accords: Option<Seat>,
+    #[serde(default)]
     pub(crate) pending_pillage: Vec<(Seat, Seat)>,
     #[serde(default)]
     custodians_units: Vec<UnitId>,
@@ -556,6 +558,7 @@ impl Game {
             pending_research_agreements: Vec::new(),
             pending_cybernetic: Vec::new(),
             pending_turn_notes: Vec::new(),
+            pending_peace_accords: None,
             pending_pillage: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
@@ -829,6 +832,7 @@ impl Game {
             && self.pending_trade_agreement().is_none()
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
+            && self.pending_peace_accords.is_none()
             && self.pending_pillage().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
@@ -841,6 +845,78 @@ impl Game {
             && self
                 .turns
                 .can_act(state.technology.has(self.turns.active(), "fl"))
+    }
+
+    pub fn pending_peace_accords(&self) -> Option<Seat> {
+        self.pending_peace_accords
+    }
+
+    /// A planet is adjacent to its own system as well as adjacent systems.
+    pub fn peace_accords_targets(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Vec<(Hex, String)> {
+        let mut reachable = BTreeSet::new();
+        for (&(system, _), &owner) in &state.planet_owners {
+            if owner == seat {
+                reachable.insert(system);
+                reachable.extend(state.adjacent(board, system));
+            }
+        }
+        state
+            .planet_info
+            .keys()
+            .filter(|(system, planet)| {
+                reachable.contains(system)
+                    && board.get(*system).is_some_and(|tile| tile.id != "18")
+                    && state.planet_owners.get(&(*system, planet.clone())) != Some(&seat)
+                    && !state.units.values().any(|unit| {
+                        matches!(&unit.location, Location::Planet { system: h, planet: p }
+                            if h == system && p == planet)
+                    })
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn resolve_peace_accords(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        target: Option<(Hex, String)>,
+    ) -> Result<(), &'static str> {
+        if self.pending_peace_accords != Some(seat) {
+            return Err("Peace Accords is not pending for this player");
+        }
+        if let Some((system, planet)) = target {
+            if !self
+                .peace_accords_targets(state, board, seat)
+                .contains(&(system, planet.clone()))
+            {
+                return Err("Invalid Peace Accords planet");
+            }
+            let previous = state.planet_owners.insert((system, planet.clone()), seat);
+            if self.agenda.owned_by("minister_exploration", seat) {
+                state.production.gain_trade_goods(seat, 1);
+            }
+            if previous.is_none() {
+                if let Some(traits) = state
+                    .planet_info
+                    .get(&(system, planet.clone()))
+                    .and_then(|info| info.trait_name.as_deref())
+                {
+                    self.exploration
+                        .explore_planet(seat, system, planet, traits, &mut self.rng);
+                }
+            }
+            self.refresh_commanders(state);
+            self.collect_pillage(state);
+        }
+        self.pending_peace_accords = None;
+        Ok(())
     }
 
     pub fn can_play_actions(&self, seat: Seat) -> bool {
@@ -2368,6 +2444,7 @@ impl Game {
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
         if self.has_pending_discards()
+            || self.pending_peace_accords.is_some()
             || self.pending_pillage().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
@@ -2500,6 +2577,7 @@ impl Game {
             return Err("Return excess fleet ships first");
         }
         if self.has_pending_discards()
+            || self.pending_peace_accords.is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || self.pending_pillage().is_some()
@@ -2591,6 +2669,12 @@ impl Game {
                         return Err("Planet not controlled");
                     }
                     state.production.exhausted.remove(&(seat, planet));
+                }
+                if self.players[seat].faction == "xxcha"
+                    && self.can_use_faction_ability(seat)
+                    && !self.peace_accords_targets(state, board, seat).is_empty()
+                {
+                    self.pending_peace_accords = Some(seat);
                 }
             }
             (3, Choice::Politics { speaker }) => {
@@ -3009,6 +3093,7 @@ impl Game {
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
+            || self.pending_peace_accords.is_some()
             || self.pending_pillage().is_some()
             || self.pending_turn_note().is_some()
             || !self.exploration.trait_choices.is_empty()
@@ -3228,7 +3313,7 @@ impl Game {
             &mut next,
             seat,
             payment,
-            ((profile.cost_halves + 1) / 2).saturating_sub(1),
+            (profile.cost_halves + 1) / 2,
             influence,
         )?;
         let id = next

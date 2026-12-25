@@ -153,6 +153,17 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some(seat) = game.pending_peace_accords() {
+            if seat == human {
+                return Ok(false);
+            }
+            let target = game
+                .peace_accords_targets(state, board, seat)
+                .into_iter()
+                .next();
+            game.resolve_peace_accords(state, board, seat, target)?;
+            return Ok(true);
+        }
         if let Some((mentak, victim)) = game.pending_pillage() {
             if mentak == human {
                 return Ok(false);
@@ -326,6 +337,40 @@ impl Bot {
         if let Some(offer) = game.exploration.pending.front() {
             if offer.seat == human {
                 return Ok(false);
+            }
+            if offer.card.id.starts_with("frln") {
+                let seat = offer.seat;
+                let planet = state
+                    .planet_owners
+                    .iter()
+                    .find(|((h, p), &owner)| {
+                        *h == offer.system
+                            && owner == seat
+                            && !state
+                                .planet_info
+                                .get(&(*h, p.clone()))
+                                .is_some_and(|i| i.blocked)
+                    })
+                    .map(|((_, p), _)| p.clone());
+                if let Some(planet) = planet {
+                    for influence in [false, true] {
+                        let pay = payment(state, seat, 1, influence, &BTreeSet::new());
+                        if game
+                            .resolve_freelancers(
+                                state,
+                                Kind::Infantry,
+                                Some(planet.clone()),
+                                &pay,
+                                influence,
+                            )
+                            .is_ok()
+                        {
+                            return Ok(true);
+                        }
+                    }
+                }
+                game.resolve_exploration(state, Some("decline"))?;
+                return Ok(true);
             }
             let choices = crate::exploration::choices(offer, state, &game.players[offer.seat]);
             let choice = choices

@@ -140,6 +140,7 @@ async fn main() {
     let research_note_smoke = args.iter().any(|a| a == "--research-agreement-smoke-test");
     let cybernetic_smoke = args.iter().any(|a| a == "--cybernetic-smoke-test");
     let turn_note_smoke = args.iter().any(|a| a == "--turn-note-smoke-test");
+    let peace_accords_smoke = args.iter().any(|a| a == "--peace-accords-smoke-test");
     let pillage_smoke = args.iter().any(|a| a == "--pillage-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
@@ -227,6 +228,7 @@ async fn main() {
         || research_note_smoke
         || cybernetic_smoke
         || turn_note_smoke
+        || peace_accords_smoke
         || pillage_smoke
         || secret_smoke
         || card_smoke
@@ -431,6 +433,15 @@ async fn main() {
                     Ok((mut loaded_game, mut loaded_state)) => {
                         if let Err(e) = loaded_game.migrate_agendas(&resources) {
                             save_feedback = format!("Agenda migration failed: {e}");
+                            feedback_frames = 240;
+                            continue;
+                        }
+                        if let Err(e) = ti4_core::catalog::migrate_planet_metadata(
+                            &mut loaded_state,
+                            &board,
+                            &resources,
+                        ) {
+                            save_feedback = format!("Planet migration failed: {e}");
                             feedback_frames = 240;
                             continue;
                         }
@@ -2949,6 +2960,63 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data()
                     .export_png(&directory.join("rust-pillage-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if peace_accords_smoke {
+            frames += 1;
+            if frames == 1 {
+                use ti4_core::game::Choice;
+                let g = game
+                    .as_mut()
+                    .expect("Peace Accords smoke test needs a game");
+                for card in [2, 1, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.turns.use_strategy(1, false).unwrap();
+                g.end_turn(&tactical).unwrap();
+                let seat = g.turns.active();
+                g.players[seat].faction = "xxcha".into();
+                let target = tactical
+                    .planet_info
+                    .keys()
+                    .find(|(h, _)| {
+                        board.get(*h).is_some_and(|t| t.id != "18")
+                            && tactical
+                                .planet_info
+                                .keys()
+                                .any(|(other, _)| h.neighbors().contains(other))
+                    })
+                    .unwrap()
+                    .clone();
+                let origin = tactical
+                    .planet_info
+                    .keys()
+                    .find(|(h, _)| target.0.neighbors().contains(h))
+                    .unwrap()
+                    .clone();
+                tactical.planet_owners.insert(origin, seat);
+                g.start_strategy(&tactical, 2).unwrap();
+                g.resolve(
+                    &mut tactical,
+                    Choice::Diplomacy {
+                        system: None,
+                        ready: vec![],
+                    },
+                    &board,
+                )
+                .unwrap();
+                assert_eq!(g.pending_peace_accords(), Some(seat));
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-peace-accords-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

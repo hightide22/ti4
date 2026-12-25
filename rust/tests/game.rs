@@ -39,6 +39,115 @@ fn draft(game: &mut Game) {
     assert_eq!(game.turns.phase(), &Phase::Action);
 }
 
+#[test]
+fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() {
+    use ti4_core::tactical::Location;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    common::finish_starting_secrets(&mut game);
+    for card in [2, 1, 3, 4, 5, 6] {
+        game.pick(card).unwrap();
+    }
+    let first = game.turns.active();
+    game.turns.use_strategy(1, false).unwrap();
+    game.end_turn(&state).unwrap();
+    let seat = game.turns.active();
+    assert_ne!(first, seat);
+    game.players[seat].faction = "xxcha".into();
+    let target = state
+        .planet_info
+        .iter()
+        .find(|((h, _), info)| {
+            board.get(*h).is_some_and(|t| t.id != "18")
+                && info.trait_name.as_ref().is_some_and(|t| !t.is_empty())
+                && state
+                    .planet_info
+                    .keys()
+                    .any(|(other, _)| h.neighbors().contains(other))
+        })
+        .unwrap()
+        .0
+        .clone();
+    let origin = state
+        .planet_info
+        .keys()
+        .find(|(h, _)| target.0.neighbors().contains(h))
+        .unwrap()
+        .clone();
+    state.planet_owners.insert(origin, seat);
+    state.units.retain(|_, u| {
+        !matches!(&u.location,
+        Location::Planet { system, planet } if *system == target.0 && *planet == target.1)
+    });
+    state.planet_owners.remove(&target);
+    game.start_strategy(&state, 2).unwrap();
+    game.resolve(
+        &mut state,
+        Choice::Diplomacy {
+            system: None,
+            ready: vec![],
+        },
+        &board,
+    )
+    .unwrap();
+    assert_eq!(game.pending_peace_accords(), Some(seat));
+    assert!(game
+        .peace_accords_targets(&state, &board, seat)
+        .contains(&target));
+    assert!(game
+        .resolve_peace_accords(&mut state, &board, first, Some(target.clone()))
+        .is_err());
+    assert!(game.decline().is_err());
+    let mut enemy_game = game.clone();
+    let mut enemy_state = state.clone();
+    enemy_state.planet_owners.insert(target.clone(), first);
+    let count = enemy_game.exploration.pending.len();
+    enemy_game
+        .resolve_peace_accords(&mut enemy_state, &board, seat, Some(target.clone()))
+        .unwrap();
+    assert_eq!(enemy_game.exploration.pending.len(), count);
+    let count = game.exploration.pending.len();
+    game.resolve_peace_accords(&mut state, &board, seat, Some(target.clone()))
+        .unwrap();
+    assert_eq!(state.planet_owners.get(&target), Some(&seat));
+    assert_eq!(game.exploration.pending.len(), count + 1);
+    assert!(game
+        .resolve_peace_accords(&mut state, &board, seat, None)
+        .is_err());
+}
+
+#[test]
+fn planet_catalog_and_legacy_saves_restore_traits_specialties_and_legendaries() {
+    let Some((board, mut state, _)) = setup() else {
+        return;
+    };
+    assert!(state.planet_info.values().any(|p| p.trait_name.is_some()));
+    assert!(state.planet_info.values().any(|p| p.legendary));
+    assert!(!state.technology.specialties.is_empty());
+    let original = state.clone();
+    for planet in state.planet_info.values_mut() {
+        planet.trait_name = None;
+        planet.legendary = false;
+        planet.attachments = 2;
+    }
+    state.technology.specialties.clear();
+    let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("assets/source/asyncti4/src/main/resources");
+    ti4_core::catalog::migrate_planet_metadata(&mut state, &board, &resources).unwrap();
+    for (key, planet) in &state.planet_info {
+        assert_eq!(planet.trait_name, original.planet_info[key].trait_name);
+        assert_eq!(planet.legendary, original.planet_info[key].legendary);
+        assert_eq!(planet.attachments, 2);
+    }
+    assert_eq!(
+        state.technology.specialties,
+        original.technology.specialties
+    );
+}
+
 fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
