@@ -4,11 +4,99 @@ use crate::{
     combat::Battle,
     game::Game,
     promissory::Kind as NoteKind,
-    tactical::{Seat, TacticalState},
+    tactical::{Activation, Location, Seat, TacticalState},
     turns::Phase,
 };
 
 impl Game {
+    pub fn pending_foresight(&self) -> Option<(Seat, crate::hex::Hex)> {
+        self.pending_foresight
+    }
+
+    pub fn foresight_destinations(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+        origin: crate::hex::Hex,
+    ) -> Vec<crate::hex::Hex> {
+        let abilities = state.technology.movement(seat);
+        state
+            .adjacent(board, origin)
+            .into_iter()
+            .filter(|h| {
+                let terrain = state.terrain.get(h);
+                !terrain.is_some_and(|t| {
+                    (t.supernova && !abilities.enter_supernova && !abilities.pass_supernova)
+                        || (t.asteroid && !abilities.antimass)
+                }) && !state.units.values().any(|u| {
+                    u.owner != seat && u.kind.is_ship() && u.location == Location::Space(*h)
+                })
+            })
+            .collect()
+    }
+
+    /// Open Foresight after ships enter the active system, before space cannon and combat.
+    pub fn open_foresight(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        activation: &mut Activation,
+    ) -> bool {
+        if !activation.check_foresight() {
+            return false;
+        }
+        let origin = activation.target();
+        let active = self.turns.active();
+        let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") else {
+            return false;
+        };
+        if seat == active
+            || !self.can_use_faction_ability(seat)
+            || self.players[seat].strategic == 0
+            || !state.units.values().any(|u| {
+                u.owner == seat && u.kind.is_ship() && u.location == Location::Space(origin)
+            })
+            || self
+                .foresight_destinations(state, board, seat, origin)
+                .is_empty()
+        {
+            return false;
+        }
+        self.pending_foresight = Some((seat, origin));
+        true
+    }
+
+    pub fn resolve_foresight(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        destination: Option<crate::hex::Hex>,
+    ) -> Result<(), &'static str> {
+        let (owner, origin) = self.pending_foresight.ok_or("No Foresight window")?;
+        if owner != seat {
+            return Err("This Foresight belongs to another player");
+        }
+        if let Some(destination) = destination {
+            if self.players[seat].strategic == 0
+                || !self
+                    .foresight_destinations(state, board, seat, origin)
+                    .contains(&destination)
+            {
+                return Err("Invalid Foresight destination");
+            }
+            self.players[seat].strategic -= 1;
+            state.tokens.entry(destination).or_default().insert(seat);
+            for unit in state.units.values_mut().filter(|u| {
+                u.owner == seat && u.kind.is_ship() && u.location == Location::Space(origin)
+            }) {
+                unit.location = Location::Space(destination);
+            }
+        }
+        self.pending_foresight = None;
+        Ok(())
+    }
     pub(crate) fn queue_reclamation(&mut self, state: &TacticalState, seat: Seat) {
         if self.players[seat].faction != "winnu" || !self.can_use_faction_ability(seat) {
             return;

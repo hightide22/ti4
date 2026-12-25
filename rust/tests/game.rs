@@ -5121,3 +5121,77 @@ fn quash_replaces_the_revealed_agenda_before_predictions_and_votes() {
     }
     assert_eq!(game.pending_galactic_threat(), Some(1));
 }
+
+#[test]
+fn naalu_foresight_moves_ships_and_cargo_before_combat() {
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let naalu = (active + 1) % game.players.len();
+    game.players[naalu].faction = "naalu".into();
+    state.technology.factions.insert(naalu, "naalu".into());
+    game.players[naalu].strategic = 2;
+    let target = *state
+        .planets
+        .iter()
+        .find(|(_, p)| p.contains("mr"))
+        .unwrap()
+        .0;
+    let source = board
+        .neighbors(target)
+        .find(|t| !board.is_home_system(t.position))
+        .unwrap()
+        .position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    state
+        .units
+        .retain(|_, u| !matches!(u.location, Location::Space(h) if h == target || h == source));
+    ship.id = 90000;
+    ship.owner = active;
+    ship.move_value = 3;
+    ship.location = Location::Space(source);
+    state.units.insert(ship.id, ship.clone());
+    ship.id = 90001;
+    ship.owner = naalu;
+    ship.location = Location::Space(target);
+    state.units.insert(ship.id, ship);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 90002;
+    infantry.owner = naalu;
+    infantry.location = Location::Cargo { carrier: 90001 };
+    state.units.insert(infantry.id, infantry);
+    let mut activation = game.activate(&mut state, &board, target).unwrap();
+    let abilities = state.technology.movement(active);
+    state
+        .move_ship(&board, &mut activation, 90000, &[], &abilities, false)
+        .unwrap();
+    assert!(game.open_foresight(&state, &board, &mut activation));
+    assert_eq!(game.pending_foresight(), Some((naalu, target)));
+    assert!(game
+        .resolve_foresight(&mut state, &board, naalu, Some(target))
+        .is_err());
+    let dest = game.foresight_destinations(&state, &board, naalu, target)[0];
+    game.resolve_foresight(&mut state, &board, naalu, Some(dest))
+        .unwrap();
+    assert_eq!(state.units[&90001].location, Location::Space(dest));
+    assert_eq!(
+        state.units[&90002].location,
+        Location::Cargo { carrier: 90001 }
+    );
+    assert!(state.tokens[&dest].contains(&naalu));
+    assert_eq!(game.players[naalu].strategic, 1);
+    assert!(!game.open_foresight(&state, &board, &mut activation));
+}

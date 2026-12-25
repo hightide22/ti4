@@ -138,6 +138,7 @@ async fn main() {
     let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
     let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
     let quash_smoke = args.iter().any(|a| a == "--quash-smoke-test");
+    let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -232,6 +233,7 @@ async fn main() {
         || harrow_smoke
         || nekro_smoke
         || quash_smoke
+        || foresight_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -887,6 +889,12 @@ async fn main() {
                 if tactical.fleet_violation().is_some() {
                     play.show_fleet();
                     notice = "Return excess ships to reinforcements".into();
+                } else if game
+                    .as_mut()
+                    .is_some_and(|g| g.open_foresight(&tactical, &board, a))
+                {
+                    activation_locked = true;
+                    notice = "Resolve Foresight before space cannon".into();
                 } else {
                     activation_locked = true;
                     a.begin_resolution();
@@ -4307,6 +4315,71 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if foresight_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Foresight smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let active = g.turns.active();
+                let naalu = (active + 1) % g.players.len();
+                g.players[naalu].faction = "naalu".into();
+                g.players[naalu].strategic = 2;
+                tactical.technology.factions.insert(naalu, "naalu".into());
+                let target = *tactical
+                    .planets
+                    .iter()
+                    .find(|(_, p)| p.contains("mr"))
+                    .unwrap()
+                    .0;
+                let source = board
+                    .neighbors(target)
+                    .find(|t| !board.is_home_system(t.position))
+                    .unwrap()
+                    .position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Carrier)
+                    .unwrap()
+                    .clone();
+                tactical.units.retain(
+                    |_, u| !matches!(u.location, Location::Space(h) if h == target || h == source),
+                );
+                ship.id = 90000;
+                ship.owner = active;
+                ship.move_value = 3;
+                ship.location = Location::Space(source);
+                tactical.units.insert(ship.id, ship.clone());
+                ship.id = 90001;
+                ship.owner = naalu;
+                ship.location = Location::Space(target);
+                tactical.units.insert(ship.id, ship);
+                let mut a = g.activate(&mut tactical, &board, target).unwrap();
+                let abilities = tactical.technology.movement(active);
+                tactical
+                    .move_ship(&board, &mut a, 90000, &[], &abilities, false)
+                    .unwrap();
+                assert!(g.open_foresight(&tactical, &board, &mut a));
+                activation = Some(a);
+                activation_locked = true;
+                human = Some(naalu);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-foresight-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

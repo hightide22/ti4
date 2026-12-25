@@ -440,6 +440,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_antivirus: Option<usize>,
     #[serde(default)]
+    pub(crate) pending_foresight: Option<(Seat, Hex)>,
+    #[serde(default)]
     pub notes: Vec<crate::promissory::Note>,
     #[serde(default)]
     pub(crate) pending_trade_agreements: Vec<usize>,
@@ -567,6 +569,7 @@ impl Game {
             exhausted_agents: BTreeSet::new(),
             nekro_singularity_used: BTreeSet::new(),
             pending_antivirus: None,
+            pending_foresight: None,
             notes,
             pending_trade_agreements: Vec::new(),
             pending_political_secrets: Vec::new(),
@@ -887,6 +890,7 @@ impl Game {
             && self.pending_turn_note().is_none()
             && self.pending_peace_accords.is_none()
             && self.pending_directive().is_none()
+            && self.pending_foresight.is_none()
             && self.pending_pillage().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
@@ -1355,7 +1359,8 @@ impl Game {
         state: &mut TacticalState,
         activation: Activation,
     ) -> Result<(), &'static str> {
-        if self.pending_trade_agreement().is_some()
+        if self.pending_foresight.is_some()
+            || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || self.pending_pillage().is_some()
         {

@@ -32,6 +32,7 @@ enum Mode {
     Directive,
     GalacticThreat,
     Quash,
+    Foresight,
     Pillage,
     PoliticalSecret,
     Antivirus,
@@ -111,6 +112,7 @@ enum Op {
     DirectivePlace(bool),
     Predict(Option<String>),
     Quash(bool),
+    Foresight(Option<Hex>),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
@@ -1551,6 +1553,21 @@ impl PlayUi {
                 }
                 format!("Seat {} | Play strategy", seat + 1)
             }
+            Mode::Foresight => {
+                if let Some((seat, origin)) = game.pending_foresight() {
+                    for h in game.foresight_destinations(state, board, seat, origin) {
+                        let name = board.get(h).map_or("", |t| t.id.as_str());
+                        rows.push(row(
+                            format!("Move ships to system {name} ({}, {})", h.q, h.r),
+                            Op::Foresight(Some(h)),
+                        ));
+                    }
+                    rows.push(row("Decline Foresight", Op::Foresight(None)));
+                    format!("Seat {} | Foresight", seat + 1)
+                } else {
+                    "Foresight".into()
+                }
+            }
             Mode::Quash => {
                 let seat = game.pending_quash().unwrap_or(0);
                 let name = game
@@ -2517,6 +2534,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Foresight(destination) => {
+                if let Some((seat, _)) = game.pending_foresight() {
+                    match game.resolve_foresight(state, board, seat, destination) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Quash(play) => {
                 if let Some(seat) = game.pending_quash() {
                     match game.resolve_quash(board, seat, play) {
@@ -2799,6 +2824,9 @@ impl PlayUi {
         if game.pending_antivirus().is_some() && !matches!(self.mode, Mode::Antivirus) {
             self.mode(Mode::Antivirus);
         }
+        if game.pending_foresight().is_some() && !matches!(self.mode, Mode::Foresight) {
+            self.mode(Mode::Foresight);
+        }
         if game.pending_directive().is_none()
             && game.pending_galactic_threat().is_some()
             && !matches!(self.mode, Mode::GalacticThreat)
@@ -2949,6 +2977,7 @@ impl PlayUi {
                 | Mode::Directive
                 | Mode::GalacticThreat
                 | Mode::Quash
+                | Mode::Foresight
                 | Mode::Pillage
                 | Mode::PoliticalSecret
                 | Mode::Antivirus
@@ -2985,6 +3014,7 @@ impl PlayUi {
                         | Mode::Directive
                         | Mode::GalacticThreat
                         | Mode::Quash
+                        | Mode::Foresight
                         | Mode::Pillage
                         | Mode::PoliticalSecret
                         | Mode::Antivirus

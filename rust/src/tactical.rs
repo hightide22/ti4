@@ -155,6 +155,7 @@ pub struct Activation {
     resolving: bool,
     invasion_cards_open: bool,
     ceasefire: Option<usize>,
+    foresight_checked: bool,
 }
 
 impl TacticalState {
@@ -237,6 +238,7 @@ impl TacticalState {
             resolving: false,
             invasion_cards_open: false,
             ceasefire: None,
+            foresight_checked: false,
         })
     }
 
@@ -622,6 +624,19 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub(crate) fn check_foresight(&mut self) -> bool {
+        if self.foresight_checked {
+            return false;
+        }
+        self.foresight_checked = true;
+        self.moved.iter().any(|id| {
+            self.before.units.get(id).is_some_and(|u| {
+                u.owner == self.owner
+                    && u.kind.is_ship()
+                    && matches!(u.location, Location::Space(h) if h != self.target)
+            })
+        })
+    }
     pub fn movement_blocked(&self) -> bool {
         self.ceasefire.is_some()
     }

@@ -153,6 +153,17 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some((seat, origin)) = game.pending_foresight() {
+            if seat == human {
+                return Ok(false);
+            }
+            let destination = game
+                .foresight_destinations(state, board, seat, origin)
+                .into_iter()
+                .next();
+            game.resolve_foresight(state, board, seat, destination)?;
+            return Ok(true);
+        }
         if let Some((holder, _)) = game.pending_antivirus() {
             if holder == human {
                 return Ok(false);
