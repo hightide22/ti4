@@ -1117,6 +1117,70 @@ fn trade_convoys_is_a_component_action_and_allows_non_neighbor_transactions() {
 }
 
 #[test]
+fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
+    use ti4_core::promissory::Kind;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let holder = game.turns.active();
+    let owner = (holder + 1) % game.players.len();
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.owner == owner && n.kind == Kind::Terraform)
+        .unwrap();
+    game.notes[index].holder = holder;
+    let target = state
+        .planets
+        .iter()
+        .find_map(|(&h, planets)| {
+            if board.get(h).is_none_or(|t| t.faction.is_some()) {
+                return None;
+            }
+            planets
+                .iter()
+                .find(|p| p.as_str() != "mr")
+                .map(|p| (h, p.clone()))
+        })
+        .unwrap();
+    state.planet_owners.insert(target.clone(), holder);
+    let resources = state.production.resources[&target];
+    let influence = state.production.influence[&target];
+    assert!(game
+        .terraform_targets(&state, &board, index)
+        .contains(&target));
+    let home = state
+        .planet_owners
+        .iter()
+        .find(|(key, &seat)| {
+            seat == holder && board.get(key.0).is_some_and(|t| t.faction.is_some())
+        })
+        .unwrap()
+        .0
+        .clone();
+    assert!(game
+        .play_terraform(&mut state, &board, index, home)
+        .is_err());
+    game.play_terraform(&mut state, &board, index, target.clone())
+        .unwrap();
+    assert_eq!(state.production.resources[&target], resources + 1);
+    assert_eq!(state.production.influence[&target], influence + 1);
+    assert_eq!(
+        state.planet_info[&target].trait_name.as_deref(),
+        Some("CULTURAL, HAZARDOUS, INDUSTRIAL")
+    );
+    assert_eq!(game.notes[index].attached_planet, Some(target));
+    assert!(game.notes[index].in_play);
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (loaded, _) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert_eq!(
+        loaded.notes[index].attached_planet,
+        game.notes[index].attached_planet
+    );
+}
+
+#[test]
 fn custodians_are_paid_before_ground_forces_land() {
     use ti4_core::{
         game::Payment,

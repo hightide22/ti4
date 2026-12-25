@@ -1,8 +1,10 @@
 //! Promissory notes retain their original owner when transferred. Notes in a
 //! play area cannot be traded until they return to their owner.
 use crate::{
+    board::Board,
     game::Game,
-    tactical::{Activation, Seat},
+    hex::Hex,
+    tactical::{Activation, Seat, TacticalState},
 };
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +16,7 @@ pub enum Kind {
     Ceasefire,
     PoliticalSecret,
     TradeConvoys,
+    Terraform,
 }
 
 impl Kind {
@@ -25,6 +28,7 @@ impl Kind {
             Self::Ceasefire => "Ceasefire",
             Self::PoliticalSecret => "Political Secret",
             Self::TradeConvoys => "Trade Convoys",
+            Self::Terraform => "Terraform",
         }
     }
 }
@@ -35,6 +39,8 @@ pub struct Note {
     pub owner: Seat,
     pub holder: Seat,
     pub in_play: bool,
+    #[serde(default)]
+    pub attached_planet: Option<(Hex, String)>,
 }
 
 pub(crate) fn starting_notes(seats: usize) -> Vec<Note> {
@@ -52,6 +58,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
         Kind::Ceasefire,
         Kind::PoliticalSecret,
         Kind::TradeConvoys,
+        Kind::Terraform,
     ] {
         for owner in 0..seats {
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
@@ -60,6 +67,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
                     owner,
                     holder: owner,
                     in_play: false,
+                    attached_planet: None,
                 });
             }
         }
@@ -67,6 +75,67 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
 }
 
 impl Game {
+    /// Terraform attaches permanently to an eligible controlled planet.
+    pub fn terraform_targets(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        index: usize,
+    ) -> Vec<(Hex, String)> {
+        if !self.can_act(state)
+            || state.active.is_some()
+            || !self.notes.get(index).is_some_and(|n| {
+                n.kind == Kind::Terraform
+                    && !n.in_play
+                    && n.holder == self.turns.active()
+                    && n.owner != n.holder
+            })
+        {
+            return Vec::new();
+        }
+        let seat = self.turns.active();
+        state
+            .planet_owners
+            .iter()
+            .filter(|(key, &owner)| {
+                owner == seat
+                    && key.1 != "mr"
+                    && board.get(key.0).is_some_and(|t| t.faction.is_none())
+                    && state.production.resources.contains_key(*key)
+                    && state.production.influence.contains_key(*key)
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+
+    pub fn play_terraform(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        index: usize,
+        target: (Hex, String),
+    ) -> Result<(), &'static str> {
+        if !self
+            .terraform_targets(state, board, index)
+            .contains(&target)
+        {
+            return Err("Choose an eligible Terraform planet");
+        }
+        let seat = self.turns.active();
+        self.turns
+            .complete_action(state.technology.has(seat, "fl"))?;
+        let resources = state.production.resources.get_mut(&target).unwrap();
+        *resources = resources.saturating_add(1);
+        let influence = state.production.influence.get_mut(&target).unwrap();
+        *influence = influence.saturating_add(1);
+        let info = state.planet_info.entry(target.clone()).or_default();
+        info.trait_name = Some("CULTURAL, HAZARDOUS, INDUSTRIAL".into());
+        info.attachments = info.attachments.saturating_add(1);
+        self.notes[index].in_play = true;
+        self.notes[index].attached_planet = Some(target);
+        Ok(())
+    }
+
     pub fn has_trade_convoys(&self, seat: Seat) -> bool {
         self.notes
             .iter()
@@ -263,7 +332,14 @@ impl Game {
     /// Use the activation's initial position even if the units later move or die.
     pub(crate) fn return_play_area_notes(&mut self, active: Seat, activation: &Activation) {
         for note in &mut self.notes {
-            if note.in_play && note.holder == active && activation.had_units(note.owner) {
+            if note.in_play
+                && matches!(
+                    note.kind,
+                    Kind::SupportForTheThrone | Kind::Alliance | Kind::TradeConvoys
+                )
+                && note.holder == active
+                && activation.had_units(note.owner)
+            {
                 if note.kind == Kind::SupportForTheThrone {
                     self.players[active].points = self.players[active].points.saturating_sub(1);
                 }

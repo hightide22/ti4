@@ -135,6 +135,7 @@ async fn main() {
     let ceasefire_smoke = args.iter().any(|a| a == "--ceasefire-smoke-test");
     let political_smoke = args.iter().any(|a| a == "--political-secret-smoke-test");
     let convoys_smoke = args.iter().any(|a| a == "--convoys-smoke-test");
+    let terraform_smoke = args.iter().any(|a| a == "--terraform-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -216,6 +217,7 @@ async fn main() {
         || ceasefire_smoke
         || political_smoke
         || convoys_smoke
+        || terraform_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2883,6 +2885,47 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if terraform_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Terraform smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let holder = g.turns.active();
+                let index = g
+                    .notes
+                    .iter()
+                    .position(|n| {
+                        n.owner != holder && n.kind == ti4_core::promissory::Kind::Terraform
+                    })
+                    .unwrap();
+                g.notes[index].holder = holder;
+                let target = tactical
+                    .planets
+                    .iter()
+                    .find_map(|(&h, planets)| {
+                        if board.get(h).is_none_or(|t| t.faction.is_some()) {
+                            return None;
+                        }
+                        planets
+                            .iter()
+                            .find(|p| p.as_str() != "mr")
+                            .map(|p| (h, p.clone()))
+                    })
+                    .unwrap();
+                tactical.planet_owners.insert(target, holder);
+                play = play_ui::PlayUi::default();
+                play.show_terraform(index);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-terraform-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

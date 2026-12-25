@@ -24,6 +24,7 @@ enum Mode {
     HacanAgent(Seat),
     TradeAgreement,
     PoliticalSecret,
+    Terraform(usize),
     Freelancers,
     Fragments,
     Components,
@@ -88,6 +89,8 @@ enum Op {
     TradeAgreement(bool),
     PoliticalSecret(bool),
     PlayTradeConvoys(usize),
+    OpenTerraform(usize),
+    TerraformTarget(Hex, String),
     AgendaOption(String),
     AgentTarget(Seat),
     UnitId(u64),
@@ -198,6 +201,10 @@ impl PlayUi {
     pub fn show_trade(&mut self, partner: Seat) {
         self.mode(Mode::Trade);
         self.form.trade.partner = partner;
+    }
+
+    pub fn show_terraform(&mut self, index: usize) {
+        self.mode(Mode::Terraform(index));
     }
 
     pub fn is_idle(&self) -> bool {
@@ -614,6 +621,12 @@ impl PlayUi {
                             Op::PlayTradeConvoys(index),
                         ));
                     }
+                    if !game.terraform_targets(state, board, index).is_empty() {
+                        rows.push(row(
+                            format!("Terraform ({})", game.players[note.owner].faction),
+                            Op::OpenTerraform(index),
+                        ));
+                    }
                 }
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
@@ -675,6 +688,21 @@ impl PlayUi {
                     }
                 }
                 format!("Seat {} | Component actions", seat + 1)
+            }
+            Mode::Terraform(index) => {
+                for (system, planet) in game.terraform_targets(state, board, *index) {
+                    rows.push(row(
+                        format!(
+                            "{} {planet}",
+                            mark(
+                                self.form.system == Some(system)
+                                    && self.form.production.planet.as_ref() == Some(&planet)
+                            )
+                        ),
+                        Op::TerraformTarget(system, planet),
+                    ));
+                }
+                "Terraform | Choose a controlled non-home planet".into()
             }
             Mode::Component(id) => {
                 let seat = game.turns.active();
@@ -1708,6 +1736,12 @@ impl PlayUi {
                 }
             })(),
             Mode::Trade => game.trade(state, board, self.form.trade.clone()),
+            Mode::Terraform(index) => self
+                .form
+                .system
+                .zip(self.form.production.planet.clone())
+                .ok_or("Choose a planet")
+                .and_then(|target| game.play_terraform(state, board, index, target)),
             Mode::Explore => game.resolve_exploration(state, None),
             Mode::Custodians => game.resolve_custodians(state, Some(&self.form.payment)),
             Mode::HacanAgent(owner) => self
@@ -1947,9 +1981,11 @@ impl PlayUi {
             Mode::Explore | Mode::Custodians | Mode::HacanAgent(_) | Mode::Agenda => {
                 self.mode(Mode::Idle)
             }
-            Mode::Freelancers | Mode::Fragments | Mode::Component(_) | Mode::Trade => {
-                self.mode(Mode::Idle)
-            }
+            Mode::Freelancers
+            | Mode::Fragments
+            | Mode::Component(_)
+            | Mode::Trade
+            | Mode::Terraform(_) => self.mode(Mode::Idle),
             _ => {}
         }
     }
@@ -2072,6 +2108,11 @@ impl PlayUi {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
             },
+            Op::OpenTerraform(index) => self.mode(Mode::Terraform(index)),
+            Op::TerraformTarget(system, planet) => {
+                self.form.system = Some(system);
+                self.form.production.planet = Some(planet);
+            }
             Op::AgendaOption(id) => self.form.public = Some(id),
             Op::Influence => {
                 self.form.influence = !self.form.influence;
@@ -2402,6 +2443,7 @@ impl PlayUi {
                 Mode::Fragments => self.mode(Mode::Idle),
                 Mode::HacanAgent(_) => self.mode(Mode::Idle),
                 Mode::Components => self.mode(Mode::Idle),
+                Mode::Terraform(_) => self.mode(Mode::Components),
                 Mode::Component(_) => self.mode(Mode::Components),
                 Mode::TradePartners | Mode::Trade => self.mode(Mode::Idle),
                 _ => {}
