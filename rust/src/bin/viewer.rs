@@ -209,9 +209,11 @@ async fn main() {
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
     let saar_hero_smoke = args.iter().any(|a| a == "--saar-hero-smoke-test");
+    let nomad_hero_smoke = args.iter().any(|a| a == "--nomad-hero-smoke-test");
     let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
     let jamming_smoke = args.iter().any(|a| a == "--jamming-smoke-test");
-    let component_smoke = saar_hero_smoke
+    let component_smoke = nomad_hero_smoke
+        || saar_hero_smoke
         || sol_hero_smoke
         || targeted_smoke
         || stall_smoke
@@ -3042,6 +3044,12 @@ async fn main() {
                 }
                 play = play_ui::PlayUi::default();
                 let owner = g.turns.active();
+                if nomad_hero_smoke {
+                    g.players[owner].faction = "nomad".into();
+                    g.players[owner]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                }
                 let target = tactical
                     .units
                     .values()
@@ -4232,7 +4240,9 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(if saar_hero_smoke {
+                play.show_component(if nomad_hero_smoke {
+                    "nomad_hero".into()
+                } else if saar_hero_smoke {
                     "saar_hero".into()
                 } else if sol_hero_smoke {
                     "sol_hero".into()
@@ -4247,7 +4257,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if saar_hero_smoke {
+                let filename = if nomad_hero_smoke {
+                    "rust-nomad-hero-smoke.png"
+                } else if saar_hero_smoke {
                     "rust-saar-hero-smoke.png"
                 } else if sol_hero_smoke {
                     "rust-sol-hero-smoke.png"

@@ -1276,6 +1276,9 @@ impl PlayUi {
                 if game.can_use_sol_hero(state, seat) {
                     rows.push(row("Federation Hero", Op::Component("sol_hero".into())));
                 }
+                if game.can_use_nomad_hero(state, seat) {
+                    rows.push(row("Sole Survivor", Op::Component("nomad_hero".into())));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1362,6 +1365,12 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "nomad_hero" => {
+                        rows.push(row(
+                            "Allow the flagship to leave activated systems this round",
+                            Op::Submit,
+                        ));
+                    }
                     "saar_hero" => {
                         for h in game.saar_hero_targets(state, board, seat) {
                             let count = game.saar_hero_units(state, seat, h).len();
@@ -1955,6 +1964,7 @@ impl PlayUi {
                         "forge" => "Star Forge",
                         "fabrication" => "Fabrication",
                         "sol_hero" => "Federation Hero",
+                        "nomad_hero" => "Sole Survivor",
                         "saar_hero" => "Captain of the First Fleet",
                         _ => id,
                     });
@@ -2573,6 +2583,7 @@ impl PlayUi {
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
                     "sol_hero" => Some(Component::SolHero),
+                    "nomad_hero" => Some(Component::NomadHero),
                     "saar_hero" => self
                         .form
                         .system

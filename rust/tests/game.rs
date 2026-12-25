@@ -3690,6 +3690,98 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn nomad_hero_allows_only_flagship_to_leave_activated_systems_until_status() {
+    use ti4_core::game::Component;
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "nomad".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let carrier = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    let Location::Space(origin) = carrier.location else {
+        panic!()
+    };
+    let target = board.neighbors(origin).next().unwrap().position;
+    let mut flagship = carrier.clone();
+    flagship.id = 90000;
+    flagship.kind = Kind::Flagship;
+    state.units.insert(flagship.id, flagship);
+    state.production.fleet_supply.insert(seat, 6);
+    state.tokens.entry(origin).or_default().insert(seat);
+    let abilities = state.technology.movement(seat);
+    assert!(state
+        .route(&board, 90000, target, &abilities, false)
+        .is_none());
+    game.component(&mut state, &board, Component::NomadHero)
+        .unwrap();
+    assert!(state
+        .route(&board, 90000, target, &abilities, false)
+        .is_some());
+    assert!(state
+        .route(&board, carrier.id, target, &abilities, false)
+        .is_none());
+    let infantry = state
+        .units
+        .values()
+        .find(|u| {
+            u.owner == seat
+                && u.kind == Kind::Infantry
+                && matches!(u.location, Location::Planet { system, .. } if system == origin)
+        })
+        .unwrap()
+        .id;
+    let mut activation = state.activate(&board, seat, target).unwrap();
+    state
+        .move_ship(
+            &board,
+            &mut activation,
+            90000,
+            &[infantry],
+            &abilities,
+            false,
+        )
+        .unwrap();
+    assert_eq!(
+        state.units[&infantry].location,
+        Location::Cargo { carrier: 90000 }
+    );
+    activation.cancel(&mut state);
+    assert!(!game.can_use_nomad_hero(&state, seat));
+    loop {
+        let active = game.turns.active();
+        if game.turns.actions_taken() == 0 {
+            if let Some(card) = game
+                .turns
+                .cards(active)
+                .unwrap()
+                .iter()
+                .copied()
+                .find(|&c| !game.turns.used(active, c))
+            {
+                game.turns.use_strategy(card, false).unwrap();
+            }
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.finish_status(&mut state).unwrap();
+    assert!(state.nomad_hero_active.is_empty());
+    assert!(!game.hero_unlocked(seat));
+}
+
+#[test]
 fn saar_hero_destroys_only_enemy_infantry_and_fighters_adjacent_to_a_dock() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};

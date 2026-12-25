@@ -140,6 +140,8 @@ pub struct TacticalState {
     pub publicized_schematics: bool,
     #[serde(default)]
     pub prophecy_owner: Option<Seat>,
+    #[serde(default)]
+    pub nomad_hero_active: BTreeSet<Seat>,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -199,6 +201,7 @@ impl TacticalState {
             unlimited_pds: false,
             publicized_schematics: false,
             prophecy_owner: None,
+            nomad_hero_active: BTreeSet::new(),
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,
@@ -474,6 +477,7 @@ impl TacticalState {
             || board.get(origin).is_none()
             || board.get(target).is_none()
             || (!abilities.exit_activated
+                && !(unit.kind == Kind::Flagship && self.nomad_hero_active.contains(&unit.owner))
                 && self
                     .tokens
                     .get(&origin)
@@ -594,6 +598,8 @@ impl TacticalState {
                     return Err("Passenger is not on the route");
                 }
                 if position != activation.target
+                    && !(unit.kind == Kind::Flagship
+                        && self.nomad_hero_active.contains(&unit.owner))
                     && self
                         .tokens
                         .get(&position)

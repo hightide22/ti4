@@ -701,6 +701,13 @@ impl Bot {
                         }
                     }
                 }
+                if game.turns.actions_taken() == 0 && game.can_use_nomad_hero(state, seat)
+                    && state.units.values().any(|u| u.owner == seat && u.kind == Kind::Flagship
+                        && matches!(u.location, Location::Space(h) if state.tokens.get(&h).is_some_and(|t| t.contains(&seat))))
+                {
+                    game.component(state, board, Component::NomadHero)?;
+                    return Ok(true);
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

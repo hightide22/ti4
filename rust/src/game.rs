@@ -282,6 +282,7 @@ pub enum Choice {
 #[derive(Debug, Clone)]
 pub enum Component {
     SolHero,
+    NomadHero,
     SaarHero {
         system: Hex,
     },
@@ -2317,6 +2318,12 @@ impl Game {
                 next.tokens.retain(|_, tokens| !tokens.is_empty());
                 game.purged_heroes.insert(seat);
             }
+            Component::NomadHero => {
+                if !game.can_use_nomad_hero(&next, seat) {
+                    return Err("Sole Survivor unavailable");
+                }
+                next.nomad_hero_active.insert(seat);
+            }
             Component::SaarHero { system } => {
                 if !game.can_use_saar_hero(&next, board, seat)
                     || !game.saar_hero_targets(&next, board, seat).contains(&system)
@@ -3976,6 +3983,9 @@ impl Game {
         self.refresh_commanders(state);
         self.refresh_heroes(state);
         self.exhausted_agents.clear();
+        self.purged_heroes
+            .extend(state.nomad_hero_active.iter().copied());
+        state.nomad_hero_active.clear();
         state.production.exhausted.clear();
         state.technology.exhausted.clear();
         for unit in state.units.values_mut() {
