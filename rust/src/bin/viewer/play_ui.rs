@@ -115,10 +115,10 @@ enum Op {
     CyberneticEnhancements(bool),
     TurnNote(bool, Option<(Hex, String)>, Option<usize>),
     PeaceAccords(Option<(Hex, String)>),
-    DirectiveToken(ti4_core::agenda::TokenPool),
+    DirectiveToken(ti4_core::resolution::TokenPool),
     DirectivePlanet(Hex, String),
     DirectiveUnit(u64),
-    DirectiveGain(Option<ti4_core::agenda::TechnologyGain>),
+    DirectiveGain(Option<ti4_core::resolution::TechnologyGain>),
     DirectiveGrant(String),
     DirectiveResearch,
     DirectivePlace(bool),
@@ -725,11 +725,11 @@ impl PlayUi {
                 }
             }
             Mode::Directive => {
-                use ti4_core::agenda::{DirectiveChoice, TokenPool};
-                if let Some(choice) = game.pending_directive() {
+                use ti4_core::resolution::{ResolutionChoice, TokenPool};
+                if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
-                        DirectiveChoice::NaazAgent { target, .. } => {
+                        ResolutionChoice::NaazAgent { target, .. } => {
                             for (system, planet) in game.naaz_agent_planets(state, *target) {
                                 rows.push(row(
                                     format!("Let seat {} explore {planet}", target + 1),
@@ -739,7 +739,7 @@ impl PlayUi {
                             rows.push(row("Keep agent ready", Op::DirectiveGain(None)));
                             format!("Seat {} | Garv and Gunn", seat + 1)
                         }
-                        DirectiveChoice::ArborecAgent { ship, .. } => {
+                        ResolutionChoice::ArborecAgent { ship, .. } => {
                             for kind in game.arborec_replacements(state, *ship) {
                                 rows.push(row(
                                     format!("Replace with {kind:?}"),
@@ -749,7 +749,7 @@ impl PlayUi {
                             rows.push(row("Keep ship", Op::DirectiveGain(None)));
                             format!("Seat {} | Letani Ospha", seat + 1)
                         }
-                        DirectiveChoice::NekroAgent { .. } => {
+                        ResolutionChoice::NekroAgent { .. } => {
                             for (index, card) in game.players[seat].actions.iter().enumerate() {
                                 rows.push(row(
                                     format!("Discard {} for 2 trade goods", card.name),
@@ -788,12 +788,12 @@ impl PlayUi {
                             rows.push(row("Decline exchange", Op::DirectiveGain(None)));
                             format!("Seat {} | Ilyxum", seat + 1)
                         }
-                        DirectiveChoice::RiderCommands { count, .. } => {
+                        ResolutionChoice::RiderCommands { count, .. } => {
                             self.allocation_rows(&mut rows);
                             rows.push(row("Confirm command allocation", Op::DirectiveCommands));
                             format!("Seat {} | Gain {count} command tokens", seat + 1)
                         }
-                        DirectiveChoice::RiderDiplomacy { .. } => {
+                        ResolutionChoice::RiderDiplomacy { .. } => {
                             for h in game.rider_diplomacy_targets(state, seat) {
                                 rows.push(row(
                                     format!("Choose system {},{}", h.q, h.r),
@@ -802,7 +802,7 @@ impl PlayUi {
                             }
                             format!("Seat {} | Diplomacy Rider", seat + 1)
                         }
-                        DirectiveChoice::RiderUnit { kind, .. } => {
+                        ResolutionChoice::RiderUnit { kind, .. } => {
                             for location in game.rider_unit_targets(state, seat, *kind) {
                                 match location {
                                     ti4_core::tactical::Location::Planet { system, planet } => rows
@@ -820,7 +820,7 @@ impl PlayUi {
                             rows.push(row("Decline placement", Op::DirectiveGain(None)));
                             format!("Seat {} | Rider placement", seat + 1)
                         }
-                        DirectiveChoice::RemoveTokens { remaining, .. } => {
+                        ResolutionChoice::RemoveTokens { remaining, .. } => {
                             for (name, count, pool) in [
                                 (
                                     "Tactical",
@@ -855,7 +855,7 @@ impl PlayUi {
                                 seat + 1
                             )
                         }
-                        DirectiveChoice::PlaceMech { .. } => {
+                        ResolutionChoice::PlaceMech { .. } => {
                             for (system, planet) in game.directive_mech_targets(state, board, seat)
                             {
                                 rows.push(row(
@@ -865,7 +865,7 @@ impl PlayUi {
                             }
                             format!("Seat {} | Rearmament Agreement", seat + 1)
                         }
-                        DirectiveChoice::DestroyShip { kind, .. } => {
+                        ResolutionChoice::DestroyShip { kind, .. } => {
                             for id in game.directive_ship_targets(state, seat, *kind) {
                                 rows.push(row(
                                     format!("Destroy {kind:?} #{id}"),
@@ -874,13 +874,13 @@ impl PlayUi {
                             }
                             format!("Seat {} | Arms Reduction", seat + 1)
                         }
-                        DirectiveChoice::DestroyPds { planet, .. } => {
+                        ResolutionChoice::DestroyPds { planet, .. } => {
                             for id in game.directive_pds_targets(state, seat, planet) {
                                 rows.push(row(format!("Destroy PDS #{id}"), Op::DirectiveUnit(id)));
                             }
                             format!("Seat {} | Homeland Defense Act", seat + 1)
                         }
-                        DirectiveChoice::ReadyPlanet { remaining, .. } => {
+                        ResolutionChoice::ReadyPlanet { remaining, .. } => {
                             for (system, planet) in game.directive_ready_targets(state, seat) {
                                 rows.push(row(
                                     format!("Ready {planet}"),
@@ -892,7 +892,7 @@ impl PlayUi {
                                 seat + 1
                             )
                         }
-                        DirectiveChoice::ExhaustPlanet { remaining, .. } => {
+                        ResolutionChoice::ExhaustPlanet { remaining, .. } => {
                             for (system, planet) in game.directive_exhaust_targets(state, seat) {
                                 rows.push(row(
                                     format!("Exhaust {planet}"),
@@ -901,7 +901,7 @@ impl PlayUi {
                             }
                             format!("Seat {} | Anti-Intellectual Revolution | Exhaust {remaining} planets", seat + 1)
                         }
-                        DirectiveChoice::DestroyNonFighter { .. } => {
+                        ResolutionChoice::DestroyNonFighter { .. } => {
                             for id in game.directive_nonfighter_targets(state, seat) {
                                 rows.push(row(
                                     format!("Destroy {:?} #{id}", state.units[&id].kind),
@@ -913,7 +913,7 @@ impl PlayUi {
                                 seat + 1
                             )
                         }
-                        DirectiveChoice::GainTechnology { options, .. } => {
+                        ResolutionChoice::GainTechnology { options, .. } => {
                             for gain in options {
                                 let token = match gain.token {
                                     Some(0) => " | Valefar X",
@@ -932,7 +932,7 @@ impl PlayUi {
                             rows.push(row("Decline technology", Op::DirectiveGain(None)));
                             format!("Seat {} | Nekro technology", seat + 1)
                         }
-                        DirectiveChoice::ResearchGrant { options, .. } => {
+                        ResolutionChoice::ResearchGrant { options, .. } => {
                             for alias in options {
                                 let cost = state
                                     .technology
@@ -949,7 +949,7 @@ impl PlayUi {
                             }
                             format!("Seat {} | Research Grant Reallocation", seat + 1)
                         }
-                        DirectiveChoice::FreeResearch { remaining, .. } => {
+                        ResolutionChoice::FreeResearch { remaining, .. } => {
                             if let Some(tech) = &self.form.tech {
                                 rows.push(row(format!("Research {tech}",), Op::DirectiveResearch));
                                 rows.push(row(
@@ -1011,7 +1011,7 @@ impl PlayUi {
                             rows.push(row("Decline remaining research", Op::DirectiveGain(None)));
                             format!("Seat {} | Research {remaining} technologies", seat + 1)
                         }
-                        DirectiveChoice::DestroyInSystem {
+                        ResolutionChoice::DestroyInSystem {
                             system, remaining, ..
                         } => {
                             for id in game.directive_system_units(state, seat, *system) {
@@ -1025,7 +1025,7 @@ impl PlayUi {
                                 seat + 1
                             )
                         }
-                        DirectiveChoice::RedistributionChoose { planet, .. } => {
+                        ResolutionChoice::RedistributionChoose { planet, .. } => {
                             for recipient in game.redistribution_candidates() {
                                 rows.push(row(
                                     format!("Choose {}", game.players[recipient].faction),
@@ -1037,7 +1037,7 @@ impl PlayUi {
                                 seat + 1
                             )
                         }
-                        DirectiveChoice::RedistributionPlace { planet, .. } => {
+                        ResolutionChoice::RedistributionPlace { planet, .. } => {
                             rows.push(row(
                                 format!("Place 1 infantry on {planet}"),
                                 Op::DirectivePlace(true),
@@ -1045,7 +1045,7 @@ impl PlayUi {
                             rows.push(row("Decline placement", Op::DirectivePlace(false)));
                             format!("Seat {} | Colonial Redistribution", seat + 1)
                         }
-                        DirectiveChoice::Reclamation { kind, .. } => {
+                        ResolutionChoice::Reclamation { kind, .. } => {
                             rows.push(row(
                                 format!("Place {kind:?} on Mecatol Rex"),
                                 Op::DirectivePlace(true),
@@ -1053,12 +1053,12 @@ impl PlayUi {
                             rows.push(row("Decline placement", Op::DirectivePlace(false)));
                             format!("Seat {} | Reclamation", seat + 1)
                         }
-                        DirectiveChoice::CommanderTradeGood { faction, .. } => {
+                        ResolutionChoice::CommanderTradeGood { faction, .. } => {
                             rows.push(row("Gain 1 trade good", Op::DirectivePlace(true)));
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | {faction} commander", seat + 1)
                         }
-                        DirectiveChoice::CommanderActionCard { .. } => {
+                        ResolutionChoice::CommanderActionCard { .. } => {
                             rows.push(row("Draw 1 action card", Op::DirectivePlace(true)));
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | Nekro commander", seat + 1)
@@ -3010,27 +3010,27 @@ impl PlayUi {
             }
             Op::DirectiveResearch => {
                 if let (Some(seat), Some(alias)) = (
-                    game.pending_directive().map(|c| c.seat()),
+                    game.pending_resolution().map(|c| c.seat()),
                     self.form.tech.clone(),
                 ) {
-                    let decision = ti4_core::agenda::DirectiveDecision::Research {
+                    let decision = ti4_core::resolution::ResolutionDecision::Research {
                         alias,
                         specialties: self.form.specialties.clone(),
                         aida: self.form.aida,
                     };
-                    match game.resolve_directive(state, board, seat, decision) {
+                    match game.resolve_choice(state, board, seat, decision) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }
                 }
             }
             Op::DirectiveGrant(alias) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Grant(alias),
+                        ti4_core::resolution::ResolutionDecision::Grant(alias),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3038,12 +3038,12 @@ impl PlayUi {
                 }
             }
             Op::ReplaceShip(kind) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::ReplaceShip(kind),
+                        ti4_core::resolution::ResolutionDecision::ReplaceShip(kind),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3055,12 +3055,12 @@ impl PlayUi {
                 Err(e) => self.error = e.into(),
             },
             Op::DirectiveDiscardAction(index) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::DiscardAction(index),
+                        ti4_core::resolution::ResolutionDecision::DiscardAction(index),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3072,12 +3072,12 @@ impl PlayUi {
                 Err(e) => self.error = e.into(),
             },
             Op::DirectiveToken(pool) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Token(pool),
+                        ti4_core::resolution::ResolutionDecision::Token(pool),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3085,12 +3085,12 @@ impl PlayUi {
                 }
             }
             Op::DirectiveSystem(system) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::System(system),
+                        ti4_core::resolution::ResolutionDecision::System(system),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3098,12 +3098,12 @@ impl PlayUi {
                 }
             }
             Op::DirectiveCommands => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Allocation(self.form.allocation),
+                        ti4_core::resolution::ResolutionDecision::Allocation(self.form.allocation),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3128,12 +3128,12 @@ impl PlayUi {
                 }
             }
             Op::DirectivePlanet(system, planet) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Planet(system, planet),
+                        ti4_core::resolution::ResolutionDecision::Planet(system, planet),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3141,12 +3141,12 @@ impl PlayUi {
                 }
             }
             Op::DirectiveUnit(id) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Unit(id),
+                        ti4_core::resolution::ResolutionDecision::Unit(id),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3154,12 +3154,12 @@ impl PlayUi {
                 }
             }
             Op::DirectivePlayer(recipient) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Player(recipient),
+                        ti4_core::resolution::ResolutionDecision::Player(recipient),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3167,12 +3167,12 @@ impl PlayUi {
                 }
             }
             Op::DirectivePlace(place) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
-                    match game.resolve_directive(
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
                         state,
                         board,
                         seat,
-                        ti4_core::agenda::DirectiveDecision::Place(place),
+                        ti4_core::resolution::ResolutionDecision::Place(place),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -3180,12 +3180,12 @@ impl PlayUi {
                 }
             }
             Op::DirectiveGain(gain) => {
-                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
                     let decision = gain.map_or(
-                        ti4_core::agenda::DirectiveDecision::Decline,
-                        ti4_core::agenda::DirectiveDecision::Technology,
+                        ti4_core::resolution::ResolutionDecision::Decline,
+                        ti4_core::resolution::ResolutionDecision::Technology,
                     );
-                    match game.resolve_directive(state, board, seat, decision) {
+                    match game.resolve_choice(state, board, seat, decision) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }
@@ -3505,10 +3505,10 @@ impl PlayUi {
         if game.pending_peace_accords().is_some() && !matches!(self.mode, Mode::PeaceAccords) {
             self.mode(Mode::PeaceAccords);
         }
-        if game.pending_directive().is_some() && !matches!(self.mode, Mode::Directive) {
+        if game.pending_resolution().is_some() && !matches!(self.mode, Mode::Directive) {
             self.mode(Mode::Directive);
-            if let Some(ti4_core::agenda::DirectiveChoice::RiderCommands { seat, count }) =
-                game.pending_directive()
+            if let Some(ti4_core::resolution::ResolutionChoice::RiderCommands { seat, count }) =
+                game.pending_resolution()
             {
                 self.form.allocation.tactical =
                     (*count).min(game.reinforcements(state, *seat) as u8);
@@ -3520,7 +3520,7 @@ impl PlayUi {
         if game.pending_foresight().is_some() && !matches!(self.mode, Mode::Foresight) {
             self.mode(Mode::Foresight);
         }
-        if game.pending_directive().is_none()
+        if game.pending_resolution().is_none()
             && game.pending_galactic_threat().is_some()
             && !matches!(self.mode, Mode::GalacticThreat)
         {

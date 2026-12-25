@@ -1,0 +1,640 @@
+//! Resumable game decisions shared by agendas, leaders and other effects.
+use crate::{
+    board::Board,
+    game::Game,
+    hex::Hex,
+    tactical::{Kind, Location, Seat, TacticalState},
+};
+use serde::{Deserialize, Serialize};
+use std::collections::VecDeque;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum TokenPool {
+    Tactical,
+    Fleet,
+    Strategic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ResolutionChoice {
+    RemoveTokens {
+        seat: Seat,
+        remaining: u8,
+    },
+    PlaceMech {
+        seat: Seat,
+    },
+    DestroyShip {
+        seat: Seat,
+        kind: Kind,
+    },
+    DestroyPds {
+        seat: Seat,
+        planet: Option<(Hex, String)>,
+    },
+    ReadyPlanet {
+        seat: Seat,
+        remaining: u8,
+    },
+    ExhaustPlanet {
+        seat: Seat,
+        remaining: usize,
+    },
+    DestroyNonFighter {
+        seat: Seat,
+    },
+    GainTechnology {
+        seat: Seat,
+        options: Vec<TechnologyGain>,
+        #[serde(default)]
+        combat: bool,
+    },
+    Reclamation {
+        seat: Seat,
+        kind: Kind,
+    },
+    ResearchGrant {
+        seat: Seat,
+        options: Vec<String>,
+    },
+    CommanderTradeGood {
+        seat: Seat,
+        faction: String,
+    },
+    CommanderActionCard {
+        seat: Seat,
+    },
+    FreeResearch {
+        seat: Seat,
+        remaining: u8,
+    },
+    DestroyInSystem {
+        seat: Seat,
+        system: Hex,
+        remaining: u8,
+    },
+    RedistributionChoose {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    },
+    RedistributionPlace {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    },
+    RiderUnit {
+        seat: Seat,
+        kind: Kind,
+    },
+    RiderDiplomacy {
+        seat: Seat,
+    },
+    RiderCommands {
+        seat: Seat,
+        count: u8,
+    },
+    NekroAgent {
+        seat: Seat,
+    },
+    ArborecAgent {
+        seat: Seat,
+        ship: u64,
+    },
+    NaazAgent {
+        seat: Seat,
+        target: Seat,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TechnologyGain {
+    pub source: Seat,
+    pub alias: String,
+    pub token: Option<u8>,
+}
+
+impl ResolutionChoice {
+    pub fn seat(&self) -> Seat {
+        match *self {
+            Self::RemoveTokens { seat, .. }
+            | Self::PlaceMech { seat }
+            | Self::DestroyShip { seat, .. }
+            | Self::DestroyPds { seat, .. }
+            | Self::ReadyPlanet { seat, .. }
+            | Self::ExhaustPlanet { seat, .. }
+            | Self::DestroyNonFighter { seat }
+            | Self::Reclamation { seat, .. }
+            | Self::ResearchGrant { seat, .. }
+            | Self::CommanderTradeGood { seat, .. }
+            | Self::CommanderActionCard { seat }
+            | Self::FreeResearch { seat, .. }
+            | Self::DestroyInSystem { seat, .. }
+            | Self::RedistributionChoose { seat, .. }
+            | Self::RedistributionPlace { seat, .. }
+            | Self::RiderUnit { seat, .. }
+            | Self::RiderDiplomacy { seat }
+            | Self::RiderCommands { seat, .. }
+            | Self::NekroAgent { seat }
+            | Self::ArborecAgent { seat, .. }
+            | Self::NaazAgent { seat, .. }
+            | Self::GainTechnology { seat, .. } => seat,
+        }
+    }
+}
+
+pub enum ResolutionDecision {
+    Token(TokenPool),
+    DiscardAction(usize),
+    ReplaceShip(Kind),
+    Planet(Hex, String),
+    Unit(u64),
+    Technology(TechnologyGain),
+    Grant(String),
+    Decline,
+    Place(bool),
+    Player(Seat),
+    System(Hex),
+    Allocation(crate::game::Allocation),
+    Research {
+        alias: String,
+        specialties: Vec<String>,
+        aida: bool,
+    },
+}
+
+/// Ordered decisions that must be resolved before the game can continue.
+/// The queue is independent of the phase or card that created the decisions.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ResolutionQueue(VecDeque<ResolutionChoice>);
+
+impl ResolutionQueue {
+    pub fn front(&self) -> Option<&ResolutionChoice> {
+        self.0.front()
+    }
+    pub fn front_mut(&mut self) -> Option<&mut ResolutionChoice> {
+        self.0.front_mut()
+    }
+    pub fn push_back(&mut self, choice: ResolutionChoice) {
+        self.0.push_back(choice);
+    }
+    pub fn push_front(&mut self, choice: ResolutionChoice) {
+        self.0.push_front(choice);
+    }
+    pub fn pop_front(&mut self) -> Option<ResolutionChoice> {
+        self.0.pop_front()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    pub fn iter(&self) -> impl Iterator<Item = &ResolutionChoice> {
+        self.0.iter()
+    }
+    pub(crate) fn prepend_legacy(&mut self, mut legacy: VecDeque<ResolutionChoice>) {
+        legacy.append(&mut self.0);
+        self.0 = legacy;
+    }
+}
+
+impl Game {
+    pub fn pending_resolution(&self) -> Option<&ResolutionChoice> {
+        self.resolutions.front()
+    }
+
+    /// Compatibility entry point for callers using the former agenda terminology.
+    pub fn pending_directive(&self) -> Option<&ResolutionChoice> {
+        self.pending_resolution()
+    }
+
+    pub fn resolve_directive(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        decision: ResolutionDecision,
+    ) -> Result<(), &'static str> {
+        self.resolve_choice(state, board, seat, decision)
+    }
+
+    pub fn resolve_choice(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        decision: ResolutionDecision,
+    ) -> Result<(), &'static str> {
+        let choice = self
+            .pending_resolution()
+            .ok_or("No directive pending")?
+            .clone();
+        if choice.seat() != seat {
+            return Err("It is not this player's directive");
+        }
+        let mut game = self.clone();
+        let mut next = state.clone();
+        match (choice, decision) {
+            (
+                ResolutionChoice::NaazAgent { target, .. },
+                ResolutionDecision::Planet(system, planet),
+            ) => {
+                if !game
+                    .naaz_agent_planets(&next, target)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Choose a planet controlled by the target player");
+                }
+                let traits = next.planet_info[&(system, planet.clone())]
+                    .trait_name
+                    .clone()
+                    .ok_or("Planet has no trait")?;
+                game.exhausted_agents.insert(seat);
+                game.exploration
+                    .explore_planet(target, system, planet, &traits, &mut game.rng);
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::NaazAgent { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::ArborecAgent { ship, .. },
+                ResolutionDecision::ReplaceShip(kind),
+            ) => {
+                if !game.arborec_replacements(&next, ship).contains(&kind) {
+                    return Err("Invalid ship replacement");
+                }
+                let location = next.units[&ship].location.clone();
+                Self::place_unit(&mut next, seat, kind, location)?;
+                next.return_ships(seat, &[ship])?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::ArborecAgent { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::NekroAgent { .. }, ResolutionDecision::DiscardAction(index)) => {
+                let alias = game.players[seat]
+                    .actions
+                    .get(index)
+                    .ok_or("Choose an action card")?
+                    .alias
+                    .clone();
+                game.discard_played_action(seat, &alias)?;
+                next.production.gain_trade_goods(seat, 2);
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::NekroAgent { .. }, ResolutionDecision::Token(pool)) => {
+                match pool {
+                    TokenPool::Tactical => {
+                        let count = next.reserves.entry(seat).or_default();
+                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Fleet => {
+                        let count = next.production.fleet_supply.entry(seat).or_default();
+                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Strategic => {
+                        let count = &mut game.players[seat].strategic;
+                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                }
+                next.production.gain_trade_goods(seat, 2);
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::NekroAgent { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::RiderCommands { count, .. },
+                ResolutionDecision::Allocation(allocation),
+            ) => {
+                let expected = game.reinforcements(&next, seat).min(u16::from(count));
+                if allocation.total() != expected {
+                    return Err("Allocate the gained command tokens");
+                }
+                game.allocate(&mut next, seat, allocation)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RiderUnit { kind, .. }, decision) => {
+                let location = match decision {
+                    ResolutionDecision::Planet(system, planet) => {
+                        Location::Planet { system, planet }
+                    }
+                    ResolutionDecision::System(system) => Location::Space(system),
+                    ResolutionDecision::Decline => {
+                        game.resolutions.pop_front();
+                        *self = game;
+                        *state = next;
+                        return Ok(());
+                    }
+                    _ => return Err("Choose a location for the rider"),
+                };
+                if !game
+                    .rider_unit_targets(&next, seat, kind)
+                    .contains(&location)
+                {
+                    return Err("Invalid rider placement");
+                }
+                Self::place_unit(&mut next, seat, kind, location)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RiderDiplomacy { .. }, ResolutionDecision::System(system)) => {
+                if !game.rider_diplomacy_targets(&next, seat).contains(&system) {
+                    return Err("Choose a system containing a planet you control");
+                }
+                for other in 0..game.players.len() {
+                    if other != seat {
+                        game.place_retreat_token(&mut next, other, system)?;
+                    }
+                }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RemoveTokens { remaining, .. }, ResolutionDecision::Token(pool)) => {
+                match pool {
+                    TokenPool::Tactical => {
+                        let n = next.reserves.entry(seat).or_default();
+                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Strategic => {
+                        let n = &mut game.players[seat].strategic;
+                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Fleet => {
+                        let n = next.production.fleet_supply.entry(seat).or_default();
+                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                }
+                if remaining > 1 {
+                    *game.resolutions.front_mut().unwrap() = ResolutionChoice::RemoveTokens {
+                        seat,
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (ResolutionChoice::PlaceMech { .. }, ResolutionDecision::Planet(system, planet)) => {
+                if !game
+                    .directive_mech_targets(&next, board, seat)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Invalid mech destination");
+                }
+                Self::place_unit(
+                    &mut next,
+                    seat,
+                    Kind::Mech,
+                    Location::Planet { system, planet },
+                )?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::DestroyShip { kind, .. }, ResolutionDecision::Unit(id)) => {
+                if !game.directive_ship_targets(&next, seat, kind).contains(&id) {
+                    return Err("Invalid ship for this directive");
+                }
+                next.return_ships(seat, &[id])?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::DestroyPds { planet, .. }, ResolutionDecision::Unit(id)) => {
+                if !game
+                    .directive_pds_targets(&next, seat, &planet)
+                    .contains(&id)
+                {
+                    return Err("Invalid PDS for this directive");
+                }
+                next.units.remove(&id);
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::ReadyPlanet { remaining, .. },
+                ResolutionDecision::Planet(system, planet),
+            ) => {
+                if next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
+                    || !next.production.exhausted.remove(&(seat, planet))
+                {
+                    return Err("Choose an exhausted planet you control");
+                }
+                if remaining > 1 {
+                    *game.resolutions.front_mut().unwrap() = ResolutionChoice::ReadyPlanet {
+                        seat,
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (
+                ResolutionChoice::ExhaustPlanet { remaining, .. },
+                ResolutionDecision::Planet(system, planet),
+            ) => {
+                if !game
+                    .directive_exhaust_targets(&next, seat)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Choose a ready planet you control");
+                }
+                next.production.exhausted.insert((seat, planet));
+                if remaining > 1 && !game.directive_exhaust_targets(&next, seat).is_empty() {
+                    *game.resolutions.front_mut().unwrap() = ResolutionChoice::ExhaustPlanet {
+                        seat,
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (ResolutionChoice::DestroyNonFighter { .. }, ResolutionDecision::Unit(id)) => {
+                if !game.directive_nonfighter_targets(&next, seat).contains(&id) {
+                    return Err("Choose a non-fighter ship you control");
+                }
+                next.return_ships(seat, &[id])?;
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::GainTechnology {
+                    options, combat, ..
+                },
+                ResolutionDecision::Technology(gain),
+            ) => {
+                if !options.contains(&gain) {
+                    return Err("Invalid technology choice");
+                }
+                next.gain_from_player(seat, gain.source, &gain.alias, gain.token)?;
+                game.record_technology_gain(&next, seat);
+                if combat {
+                    game.nekro_singularity_used.insert(seat);
+                }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::GainTechnology { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::ResearchGrant { options, .. }, ResolutionDecision::Grant(alias)) => {
+                if !options.contains(&alias) {
+                    return Err("Choose an available technology");
+                }
+                let cost = next
+                    .technology
+                    .catalog
+                    .cards
+                    .get(&alias)
+                    .ok_or("Technology unavailable")?
+                    .requirements
+                    .as_deref()
+                    .unwrap_or("")
+                    .chars()
+                    .count() as u16;
+                next.gain_technology(seat, &alias)?;
+                game.record_technology_gain(&next, seat);
+                let fleet = next.production.fleet_supply.entry(seat).or_default();
+                *fleet = fleet.saturating_sub(cost);
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::FreeResearch { remaining, .. },
+                ResolutionDecision::Research {
+                    alias,
+                    specialties,
+                    aida,
+                },
+            ) => {
+                next.research(seat, &alias, &specialties, aida)?;
+                game.record_technology_gain(&next, seat);
+                game.resolutions.pop_front();
+                if remaining > 1 {
+                    game.resolutions.push_front(ResolutionChoice::FreeResearch {
+                        seat,
+                        remaining: remaining - 1,
+                    });
+                }
+            }
+            (ResolutionChoice::FreeResearch { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::RedistributionChoose { system, planet, .. },
+                ResolutionDecision::Player(recipient),
+            ) => {
+                if !game.redistribution_candidates().contains(&recipient)
+                    || next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
+                {
+                    return Err("Choose a player with the fewest victory points");
+                }
+                game.resolutions.pop_front();
+                if game.can_place_redistribution(&next, recipient, system, &planet) {
+                    game.resolutions
+                        .push_front(ResolutionChoice::RedistributionPlace {
+                            seat: recipient,
+                            system,
+                            planet,
+                        });
+                }
+            }
+            (
+                ResolutionChoice::RedistributionPlace { system, planet, .. },
+                ResolutionDecision::Place(place),
+            ) => {
+                if place {
+                    if !game.can_place_redistribution(&next, seat, system, &planet) {
+                        return Err("Infantry cannot be placed on this planet");
+                    }
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        Kind::Infantry,
+                        Location::Planet {
+                            system,
+                            planet: planet.clone(),
+                        },
+                    )?;
+                    let key = (system, planet.clone());
+                    if next.planet_owners.insert(key, seat) != Some(seat) {
+                        next.production.exhausted.insert((seat, planet));
+                        if game.players[seat].faction == "saar" {
+                            next.production.gain_trade_goods(seat, 1);
+                        }
+                    }
+                }
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::DestroyInSystem {
+                    system, remaining, ..
+                },
+                ResolutionDecision::Unit(id),
+            ) => {
+                if !game
+                    .directive_system_units(&next, seat, system)
+                    .contains(&id)
+                {
+                    return Err("Choose one of your units in this system");
+                }
+                let unit = &next.units[&id];
+                if unit.kind.is_ship()
+                    && unit.kind != Kind::Fighter
+                    && matches!(unit.location, Location::Space(_))
+                {
+                    next.return_ships(seat, &[id])?;
+                } else {
+                    next.units.remove(&id);
+                }
+                game.resolutions.pop_front();
+                let remaining = usize::from(remaining - 1)
+                    .min(game.directive_system_units(&next, seat, system).len())
+                    as u8;
+                if remaining > 0 {
+                    game.resolutions
+                        .push_front(ResolutionChoice::DestroyInSystem {
+                            seat,
+                            system,
+                            remaining,
+                        });
+                }
+            }
+            (ResolutionChoice::CommanderTradeGood { .. }, ResolutionDecision::Place(gain)) => {
+                if gain {
+                    next.production.gain_trade_goods(seat, 1);
+                }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::CommanderActionCard { .. }, ResolutionDecision::Place(draw)) => {
+                if draw {
+                    game.draw_actions(seat, 1);
+                }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::Reclamation { kind, .. }, ResolutionDecision::Place(place)) => {
+                if place {
+                    let system = next
+                        .planets
+                        .iter()
+                        .find_map(|(&h, planets)| planets.contains("mr").then_some(h))
+                        .ok_or("Mecatol Rex unavailable")?;
+                    if next.planet_owners.get(&(system, "mr".into())) != Some(&seat) {
+                        return Err("Mecatol Rex is not controlled");
+                    }
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        kind,
+                        Location::Planet {
+                            system,
+                            planet: "mr".into(),
+                        },
+                    )?;
+                }
+                game.resolutions.pop_front();
+            }
+            _ => return Err("Invalid directive choice"),
+        }
+        if game.resolutions.is_empty() {
+            if let Some(number) = game.agenda.advance_after_resolution.take() {
+                game.finish_agenda(&mut next, board, number)?;
+            }
+        }
+        game.refresh_commanders(&next);
+        game.collect_pillage(&mut next);
+        *self = game;
+        *state = next;
+        Ok(())
+    }
+}

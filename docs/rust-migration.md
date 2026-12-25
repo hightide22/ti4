@@ -98,11 +98,11 @@ Agenda timing and voting follow the [Fantasy Flight Games rules reference](https
 
 ## Architecture and expansion work
 
-`game.rs` owns the game lifecycle, decks and scoring. `turns.rs` schedules turns. `tactical.rs`, `combat.rs`, `fire.rs`, `production.rs`, `technology.rs`, `exploration.rs`, `objectives.rs`, `secrets.rs`, `agenda.rs`, `leaders.rs` and `transactions.rs` implement rules without a window. `bot.rs` submits commands to the same controllers as the UI. `save.rs` stores a versioned snapshot and checks the map on load. The viewer and its forms live under `src/bin/`.
+`game.rs` owns the game lifecycle, decks and scoring. `turns.rs` schedules turns. `tactical.rs`, `combat.rs`, `fire.rs`, `production.rs`, `technology.rs`, `exploration.rs`, `objectives.rs`, `secrets.rs`, `agenda.rs`, `leaders.rs`, `resolution.rs` and `transactions.rs` implement rules without a window. `bot.rs` submits commands to the same controllers as the UI. `save.rs` stores a versioned snapshot and checks the map on load. The viewer and its forms live under `src/bin/`.
 
 ### Technical debt and the migration design
 
-The Rust port separates board state, rule validation and rendering. Movement, payment, production and combat choices go through core methods shared by the viewer and bots. Complex commands often validate changes on a cloned state before committing them. This keeps rejected choices from partially changing the game. Saves contain the game state and random state, and loading checks the map identity.
+The Rust port separates board state, rule validation and rendering. The shared resolution queue handles decisions from agendas, leaders and other effects. Older saves with agenda-owned decisions are migrated on load. Movement, payment, production and combat choices go through core methods shared by the viewer and bots. Complex commands often validate changes on a cloned state before committing them. This keeps rejected choices from partially changing the game. Saves contain the game state and random state, and loading checks the map identity.
 
 Some shortcuts remain. Supported cards are explicitly filtered in `game.rs` and `agenda.rs`, so a playable deck is smaller than the physical deck. Timing windows are distributed across the relevant controllers and the viewer. The directive queue currently lives in agenda state even for abilities triggered outside the agenda phase. The viewer also contains feature-specific prompts and smoke-test setup. Adding a new effect can therefore require edits in several places. These are maintenance costs to remove as the rules coverage grows.
 

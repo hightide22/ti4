@@ -43,6 +43,7 @@ pub fn decode(board: &Board, data: &str) -> Result<(Game, TacticalState), String
     if snapshot.tactical.active.is_some() || snapshot.game.strategy.is_some() {
         return Err("Save contains an unfinished action".into());
     }
+    snapshot.game.migrate_resolution_queue();
     if snapshot.game.turns.phase() != &crate::turns::Phase::Status {
         snapshot.game.refresh_heroes(&mut snapshot.tactical);
     }

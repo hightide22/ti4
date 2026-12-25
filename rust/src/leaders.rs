@@ -308,9 +308,8 @@ impl Game {
                 .filter(|u| u.owner == seat && u.kind == kind)
                 .count();
             if crate::production::limit(kind).is_none_or(|limit| count < limit) {
-                self.agenda
-                    .directives
-                    .push_back(crate::agenda::DirectiveChoice::Reclamation { seat, kind });
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::Reclamation { seat, kind });
             }
         }
     }
@@ -328,7 +327,7 @@ impl Game {
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
             && self.pending_peace_accords().is_none()
-            && self.pending_directive().is_none()
+            && self.pending_resolution().is_none()
             && self.pending_pillage().is_none()
             && self.strategy.is_none()
             && self.custodians.is_none()
@@ -356,9 +355,8 @@ impl Game {
             return Err("Nekro agent unavailable");
         }
         self.exhausted_agents.insert(owner);
-        self.agenda
-            .directives
-            .push_back(crate::agenda::DirectiveChoice::NekroAgent { seat: target });
+        self.resolutions
+            .push_back(crate::resolution::ResolutionChoice::NekroAgent { seat: target });
         Ok(())
     }
 
@@ -445,9 +443,8 @@ impl Game {
         self.turns
             .complete_action(state.technology.has(seat, "fl"))?;
         self.exhausted_agents.insert(seat);
-        self.agenda
-            .directives
-            .push_back(crate::agenda::DirectiveChoice::ArborecAgent { seat: owner, ship });
+        self.resolutions
+            .push_back(crate::resolution::ResolutionChoice::ArborecAgent { seat: owner, ship });
         Ok(())
     }
 
@@ -503,9 +500,8 @@ impl Game {
         if !self.exhausted_agents.contains(&seat)
             && !self.naaz_agent_planets(state, target).is_empty()
         {
-            self.agenda
-                .directives
-                .push_back(crate::agenda::DirectiveChoice::NaazAgent { seat, target });
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::NaazAgent { seat, target });
         }
     }
 
@@ -622,9 +618,8 @@ impl Game {
 
     pub(crate) fn queue_commander_trade_good(&mut self, seat: Seat, faction: &str) {
         if self.has_unlocked_commander(seat, faction) {
-            self.agenda
-                .directives
-                .push_back(crate::agenda::DirectiveChoice::CommanderTradeGood {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::CommanderTradeGood {
                     seat,
                     faction: faction.into(),
                 });
@@ -634,9 +629,8 @@ impl Game {
     pub(crate) fn record_technology_gain(&mut self, state: &TacticalState, seat: Seat) {
         self.refresh_commanders(state);
         if self.has_unlocked_commander(seat, "nekro") {
-            self.agenda
-                .directives
-                .push_back(crate::agenda::DirectiveChoice::CommanderActionCard { seat });
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::CommanderActionCard { seat });
         }
     }
 
@@ -787,7 +781,7 @@ impl Game {
         state: &TacticalState,
         battle: &mut Battle,
     ) {
-        if self.pending_directive().is_some() || battle.devotion_target().is_some() {
+        if self.pending_resolution().is_some() || battle.devotion_target().is_some() {
             return;
         }
         let destroyed = battle.take_destroyed_sides();
@@ -805,9 +799,8 @@ impl Game {
             }
             let options = self.technology_gains(state, seat, &[opponent]);
             if !options.is_empty() {
-                self.agenda
-                    .directives
-                    .push_back(crate::agenda::DirectiveChoice::GainTechnology {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::GainTechnology {
                         seat,
                         options,
                         combat: true,

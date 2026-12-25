@@ -1,9 +1,13 @@
 //! Agenda voting and the supported laws and directives. Voting exhausts
 //! planets until the end of the second agenda.
+pub use crate::resolution::{
+    ResolutionChoice as DirectiveChoice, ResolutionDecision as DirectiveDecision, TokenPool,
+};
 use crate::{
     board::Board,
     game::Game,
     hex::Hex,
+    resolution::{ResolutionChoice, TechnologyGain},
     tactical::{Kind, Location, Seat, TacticalState},
 };
 use serde::{Deserialize, Serialize};
@@ -156,161 +160,6 @@ pub struct ActionRider {
     pub outcome: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-pub enum TokenPool {
-    Tactical,
-    Fleet,
-    Strategic,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum DirectiveChoice {
-    RemoveTokens {
-        seat: Seat,
-        remaining: u8,
-    },
-    PlaceMech {
-        seat: Seat,
-    },
-    DestroyShip {
-        seat: Seat,
-        kind: Kind,
-    },
-    DestroyPds {
-        seat: Seat,
-        planet: Option<(Hex, String)>,
-    },
-    ReadyPlanet {
-        seat: Seat,
-        remaining: u8,
-    },
-    ExhaustPlanet {
-        seat: Seat,
-        remaining: usize,
-    },
-    DestroyNonFighter {
-        seat: Seat,
-    },
-    GainTechnology {
-        seat: Seat,
-        options: Vec<TechnologyGain>,
-        #[serde(default)]
-        combat: bool,
-    },
-    Reclamation {
-        seat: Seat,
-        kind: Kind,
-    },
-    ResearchGrant {
-        seat: Seat,
-        options: Vec<String>,
-    },
-    CommanderTradeGood {
-        seat: Seat,
-        faction: String,
-    },
-    CommanderActionCard {
-        seat: Seat,
-    },
-    FreeResearch {
-        seat: Seat,
-        remaining: u8,
-    },
-    DestroyInSystem {
-        seat: Seat,
-        system: Hex,
-        remaining: u8,
-    },
-    RedistributionChoose {
-        seat: Seat,
-        system: Hex,
-        planet: String,
-    },
-    RedistributionPlace {
-        seat: Seat,
-        system: Hex,
-        planet: String,
-    },
-    RiderUnit {
-        seat: Seat,
-        kind: Kind,
-    },
-    RiderDiplomacy {
-        seat: Seat,
-    },
-    RiderCommands {
-        seat: Seat,
-        count: u8,
-    },
-    NekroAgent {
-        seat: Seat,
-    },
-    ArborecAgent {
-        seat: Seat,
-        ship: u64,
-    },
-    NaazAgent {
-        seat: Seat,
-        target: Seat,
-    },
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct TechnologyGain {
-    pub source: Seat,
-    pub alias: String,
-    pub token: Option<u8>,
-}
-
-impl DirectiveChoice {
-    pub fn seat(&self) -> Seat {
-        match *self {
-            Self::RemoveTokens { seat, .. }
-            | Self::PlaceMech { seat }
-            | Self::DestroyShip { seat, .. }
-            | Self::DestroyPds { seat, .. }
-            | Self::ReadyPlanet { seat, .. }
-            | Self::ExhaustPlanet { seat, .. }
-            | Self::DestroyNonFighter { seat }
-            | Self::Reclamation { seat, .. }
-            | Self::ResearchGrant { seat, .. }
-            | Self::CommanderTradeGood { seat, .. }
-            | Self::CommanderActionCard { seat }
-            | Self::FreeResearch { seat, .. }
-            | Self::DestroyInSystem { seat, .. }
-            | Self::RedistributionChoose { seat, .. }
-            | Self::RedistributionPlace { seat, .. }
-            | Self::RiderUnit { seat, .. }
-            | Self::RiderDiplomacy { seat }
-            | Self::RiderCommands { seat, .. }
-            | Self::NekroAgent { seat }
-            | Self::ArborecAgent { seat, .. }
-            | Self::NaazAgent { seat, .. }
-            | Self::GainTechnology { seat, .. } => seat,
-        }
-    }
-}
-
-pub enum DirectiveDecision {
-    Token(TokenPool),
-    DiscardAction(usize),
-    ReplaceShip(Kind),
-    Planet(Hex, String),
-    Unit(u64),
-    Technology(TechnologyGain),
-    Grant(String),
-    Decline,
-    Place(bool),
-    Player(Seat),
-    System(Hex),
-    Allocation(crate::game::Allocation),
-    Research {
-        alias: String,
-        specialties: Vec<String>,
-        aida: bool,
-    },
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub card: Card,
@@ -355,9 +204,11 @@ pub struct State {
     #[serde(default)]
     pub exhaust_homes: bool,
     #[serde(default)]
-    pub directives: VecDeque<DirectiveChoice>,
+    #[serde(rename = "directives", skip_serializing_if = "VecDeque::is_empty")]
+    pub(crate) legacy_directives: VecDeque<ResolutionChoice>,
     #[serde(default)]
-    pub advance_after_directives: Option<u8>,
+    #[serde(alias = "advance_after_directives")]
+    pub advance_after_resolution: Option<u8>,
     #[serde(default)]
     pub exhaust_specialties: bool,
     #[serde(default)]
@@ -626,9 +477,8 @@ impl Game {
     fn queue_rider_commands(&mut self, state: &TacticalState, seat: Seat, count: u8) {
         let count = self.reinforcements(state, seat).min(u16::from(count)) as u8;
         if count > 0 {
-            self.agenda
-                .directives
-                .push_back(DirectiveChoice::RiderCommands { seat, count });
+            self.resolutions
+                .push_back(ResolutionChoice::RiderCommands { seat, count });
         }
     }
 
@@ -653,9 +503,8 @@ impl Game {
                     if self.players[seat].faction == "nekro" {
                         self.queue_rider_commands(state, seat, 3);
                     } else {
-                        self.agenda
-                            .directives
-                            .push_back(DirectiveChoice::FreeResearch { seat, remaining: 1 });
+                        self.resolutions
+                            .push_back(ResolutionChoice::FreeResearch { seat, remaining: 1 });
                     }
                 }
                 RiderKind::Construction | RiderKind::Warfare => {
@@ -665,16 +514,14 @@ impl Game {
                         Kind::Dreadnought
                     };
                     if !self.rider_unit_targets(state, seat, kind).is_empty() {
-                        self.agenda
-                            .directives
-                            .push_back(DirectiveChoice::RiderUnit { seat, kind });
+                        self.resolutions
+                            .push_back(ResolutionChoice::RiderUnit { seat, kind });
                     }
                 }
                 RiderKind::Diplomacy => {
                     if !self.rider_diplomacy_targets(state, seat).is_empty() {
-                        self.agenda
-                            .directives
-                            .push_back(DirectiveChoice::RiderDiplomacy { seat });
+                        self.resolutions
+                            .push_back(ResolutionChoice::RiderDiplomacy { seat });
                     }
                 }
                 RiderKind::Sanction => {
@@ -704,7 +551,7 @@ impl Game {
             .collect()
     }
 
-    fn can_place_redistribution(
+    pub(crate) fn can_place_redistribution(
         &self,
         state: &TacticalState,
         seat: Seat,
@@ -760,9 +607,8 @@ impl Game {
                     self.queue_rider_commands(state, seat, 3);
                     self.queue_rider_commands(state, seat, 3);
                 } else {
-                    self.agenda
-                        .directives
-                        .push_back(DirectiveChoice::FreeResearch { seat, remaining: 2 });
+                    self.resolutions
+                        .push_back(ResolutionChoice::FreeResearch { seat, remaining: 2 });
                 }
             }
         } else {
@@ -787,9 +633,8 @@ impl Game {
                         .len()
                         .min(3) as u8;
                     if count > 0 {
-                        self.agenda
-                            .directives
-                            .push_back(DirectiveChoice::DestroyInSystem {
+                        self.resolutions
+                            .push_back(ResolutionChoice::DestroyInSystem {
                                 seat,
                                 system,
                                 remaining: count,
@@ -1043,9 +888,8 @@ impl Game {
     pub(crate) fn queue_nekro_gain(&mut self, state: &TacticalState, seat: Seat, sources: &[Seat]) {
         let options = self.technology_gains(state, seat, sources);
         if !options.is_empty() {
-            self.agenda
-                .directives
-                .push_back(DirectiveChoice::GainTechnology {
+            self.resolutions
+                .push_back(ResolutionChoice::GainTechnology {
                     seat,
                     options,
                     combat: false,
@@ -1087,15 +931,13 @@ impl Game {
             return;
         }
         let pending = self
-            .agenda
-            .directives
+            .resolutions
             .iter()
-            .filter(|d| matches!(d, DirectiveChoice::DestroyNonFighter { seat: s } if *s == seat))
+            .filter(|d| matches!(d, ResolutionChoice::DestroyNonFighter { seat: s } if *s == seat))
             .count();
         if self.directive_nonfighter_targets(state, seat).len() > pending {
-            self.agenda
-                .directives
-                .push_back(DirectiveChoice::DestroyNonFighter { seat });
+            self.resolutions
+                .push_back(ResolutionChoice::DestroyNonFighter { seat });
         }
     }
 
@@ -1112,12 +954,10 @@ impl Game {
                 .map_or(0, |t| t.len())
                 .min(self.directive_exhaust_targets(state, seat).len());
             if count > 0 {
-                self.agenda
-                    .directives
-                    .push_back(DirectiveChoice::ExhaustPlanet {
-                        seat,
-                        remaining: count,
-                    });
+                self.resolutions.push_back(ResolutionChoice::ExhaustPlanet {
+                    seat,
+                    remaining: count,
+                });
             }
         }
     }
@@ -1145,10 +985,6 @@ impl Game {
             self.repeal_law(state, "prophecy")?;
         }
         Ok(())
-    }
-
-    pub fn pending_directive(&self) -> Option<&DirectiveChoice> {
-        self.agenda.directives.front()
     }
 
     pub fn directive_pds_targets(
@@ -1228,427 +1064,6 @@ impl Game {
             .collect()
     }
 
-    pub fn resolve_directive(
-        &mut self,
-        state: &mut TacticalState,
-        board: &Board,
-        seat: Seat,
-        decision: DirectiveDecision,
-    ) -> Result<(), &'static str> {
-        let choice = self
-            .pending_directive()
-            .ok_or("No directive pending")?
-            .clone();
-        if choice.seat() != seat {
-            return Err("It is not this player's directive");
-        }
-        let mut game = self.clone();
-        let mut next = state.clone();
-        match (choice, decision) {
-            (
-                DirectiveChoice::NaazAgent { target, .. },
-                DirectiveDecision::Planet(system, planet),
-            ) => {
-                if !game
-                    .naaz_agent_planets(&next, target)
-                    .contains(&(system, planet.clone()))
-                {
-                    return Err("Choose a planet controlled by the target player");
-                }
-                let traits = next.planet_info[&(system, planet.clone())]
-                    .trait_name
-                    .clone()
-                    .ok_or("Planet has no trait")?;
-                game.exhausted_agents.insert(seat);
-                game.exploration
-                    .explore_planet(target, system, planet, &traits, &mut game.rng);
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::NaazAgent { .. }, DirectiveDecision::Decline) => {
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::ArborecAgent { ship, .. }, DirectiveDecision::ReplaceShip(kind)) => {
-                if !game.arborec_replacements(&next, ship).contains(&kind) {
-                    return Err("Invalid ship replacement");
-                }
-                let location = next.units[&ship].location.clone();
-                Self::place_unit(&mut next, seat, kind, location)?;
-                next.return_ships(seat, &[ship])?;
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::ArborecAgent { .. }, DirectiveDecision::Decline) => {
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::DiscardAction(index)) => {
-                let alias = game.players[seat]
-                    .actions
-                    .get(index)
-                    .ok_or("Choose an action card")?
-                    .alias
-                    .clone();
-                game.discard_played_action(seat, &alias)?;
-                next.production.gain_trade_goods(seat, 2);
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::Token(pool)) => {
-                match pool {
-                    TokenPool::Tactical => {
-                        let count = next.reserves.entry(seat).or_default();
-                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
-                    }
-                    TokenPool::Fleet => {
-                        let count = next.production.fleet_supply.entry(seat).or_default();
-                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
-                    }
-                    TokenPool::Strategic => {
-                        let count = &mut game.players[seat].strategic;
-                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
-                    }
-                }
-                next.production.gain_trade_goods(seat, 2);
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::Decline) => {
-                game.agenda.directives.pop_front();
-            }
-            (
-                DirectiveChoice::RiderCommands { count, .. },
-                DirectiveDecision::Allocation(allocation),
-            ) => {
-                let expected = game.reinforcements(&next, seat).min(u16::from(count));
-                if allocation.total() != expected {
-                    return Err("Allocate the gained command tokens");
-                }
-                game.allocate(&mut next, seat, allocation)?;
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::RiderUnit { kind, .. }, decision) => {
-                let location = match decision {
-                    DirectiveDecision::Planet(system, planet) => {
-                        Location::Planet { system, planet }
-                    }
-                    DirectiveDecision::System(system) => Location::Space(system),
-                    DirectiveDecision::Decline => {
-                        game.agenda.directives.pop_front();
-                        *self = game;
-                        *state = next;
-                        return Ok(());
-                    }
-                    _ => return Err("Choose a location for the rider"),
-                };
-                if !game
-                    .rider_unit_targets(&next, seat, kind)
-                    .contains(&location)
-                {
-                    return Err("Invalid rider placement");
-                }
-                Self::place_unit(&mut next, seat, kind, location)?;
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::RiderDiplomacy { .. }, DirectiveDecision::System(system)) => {
-                if !game.rider_diplomacy_targets(&next, seat).contains(&system) {
-                    return Err("Choose a system containing a planet you control");
-                }
-                for other in 0..game.players.len() {
-                    if other != seat {
-                        game.place_retreat_token(&mut next, other, system)?;
-                    }
-                }
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::RemoveTokens { remaining, .. }, DirectiveDecision::Token(pool)) => {
-                match pool {
-                    TokenPool::Tactical => {
-                        let n = next.reserves.entry(seat).or_default();
-                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
-                    }
-                    TokenPool::Strategic => {
-                        let n = &mut game.players[seat].strategic;
-                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
-                    }
-                    TokenPool::Fleet => {
-                        let n = next.production.fleet_supply.entry(seat).or_default();
-                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
-                    }
-                }
-                if remaining > 1 {
-                    *game.agenda.directives.front_mut().unwrap() = DirectiveChoice::RemoveTokens {
-                        seat,
-                        remaining: remaining - 1,
-                    };
-                } else {
-                    game.agenda.directives.pop_front();
-                }
-            }
-            (DirectiveChoice::PlaceMech { .. }, DirectiveDecision::Planet(system, planet)) => {
-                if !game
-                    .directive_mech_targets(&next, board, seat)
-                    .contains(&(system, planet.clone()))
-                {
-                    return Err("Invalid mech destination");
-                }
-                Self::place_unit(
-                    &mut next,
-                    seat,
-                    Kind::Mech,
-                    Location::Planet { system, planet },
-                )?;
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::DestroyShip { kind, .. }, DirectiveDecision::Unit(id)) => {
-                if !game.directive_ship_targets(&next, seat, kind).contains(&id) {
-                    return Err("Invalid ship for this directive");
-                }
-                next.return_ships(seat, &[id])?;
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::DestroyPds { planet, .. }, DirectiveDecision::Unit(id)) => {
-                if !game
-                    .directive_pds_targets(&next, seat, &planet)
-                    .contains(&id)
-                {
-                    return Err("Invalid PDS for this directive");
-                }
-                next.units.remove(&id);
-                game.agenda.directives.pop_front();
-            }
-            (
-                DirectiveChoice::ReadyPlanet { remaining, .. },
-                DirectiveDecision::Planet(system, planet),
-            ) => {
-                if next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
-                    || !next.production.exhausted.remove(&(seat, planet))
-                {
-                    return Err("Choose an exhausted planet you control");
-                }
-                if remaining > 1 {
-                    *game.agenda.directives.front_mut().unwrap() = DirectiveChoice::ReadyPlanet {
-                        seat,
-                        remaining: remaining - 1,
-                    };
-                } else {
-                    game.agenda.directives.pop_front();
-                }
-            }
-            (
-                DirectiveChoice::ExhaustPlanet { remaining, .. },
-                DirectiveDecision::Planet(system, planet),
-            ) => {
-                if !game
-                    .directive_exhaust_targets(&next, seat)
-                    .contains(&(system, planet.clone()))
-                {
-                    return Err("Choose a ready planet you control");
-                }
-                next.production.exhausted.insert((seat, planet));
-                if remaining > 1 && !game.directive_exhaust_targets(&next, seat).is_empty() {
-                    *game.agenda.directives.front_mut().unwrap() = DirectiveChoice::ExhaustPlanet {
-                        seat,
-                        remaining: remaining - 1,
-                    };
-                } else {
-                    game.agenda.directives.pop_front();
-                }
-            }
-            (DirectiveChoice::DestroyNonFighter { .. }, DirectiveDecision::Unit(id)) => {
-                if !game.directive_nonfighter_targets(&next, seat).contains(&id) {
-                    return Err("Choose a non-fighter ship you control");
-                }
-                next.return_ships(seat, &[id])?;
-                game.agenda.directives.pop_front();
-            }
-            (
-                DirectiveChoice::GainTechnology {
-                    options, combat, ..
-                },
-                DirectiveDecision::Technology(gain),
-            ) => {
-                if !options.contains(&gain) {
-                    return Err("Invalid technology choice");
-                }
-                next.gain_from_player(seat, gain.source, &gain.alias, gain.token)?;
-                game.record_technology_gain(&next, seat);
-                if combat {
-                    game.nekro_singularity_used.insert(seat);
-                }
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::GainTechnology { .. }, DirectiveDecision::Decline) => {
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::ResearchGrant { options, .. }, DirectiveDecision::Grant(alias)) => {
-                if !options.contains(&alias) {
-                    return Err("Choose an available technology");
-                }
-                let cost = next
-                    .technology
-                    .catalog
-                    .cards
-                    .get(&alias)
-                    .ok_or("Technology unavailable")?
-                    .requirements
-                    .as_deref()
-                    .unwrap_or("")
-                    .chars()
-                    .count() as u16;
-                next.gain_technology(seat, &alias)?;
-                game.record_technology_gain(&next, seat);
-                let fleet = next.production.fleet_supply.entry(seat).or_default();
-                *fleet = fleet.saturating_sub(cost);
-                game.agenda.directives.pop_front();
-            }
-            (
-                DirectiveChoice::FreeResearch { remaining, .. },
-                DirectiveDecision::Research {
-                    alias,
-                    specialties,
-                    aida,
-                },
-            ) => {
-                next.research(seat, &alias, &specialties, aida)?;
-                game.record_technology_gain(&next, seat);
-                game.agenda.directives.pop_front();
-                if remaining > 1 {
-                    game.agenda
-                        .directives
-                        .push_front(DirectiveChoice::FreeResearch {
-                            seat,
-                            remaining: remaining - 1,
-                        });
-                }
-            }
-            (DirectiveChoice::FreeResearch { .. }, DirectiveDecision::Decline) => {
-                game.agenda.directives.pop_front();
-            }
-            (
-                DirectiveChoice::RedistributionChoose { system, planet, .. },
-                DirectiveDecision::Player(recipient),
-            ) => {
-                if !game.redistribution_candidates().contains(&recipient)
-                    || next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
-                {
-                    return Err("Choose a player with the fewest victory points");
-                }
-                game.agenda.directives.pop_front();
-                if game.can_place_redistribution(&next, recipient, system, &planet) {
-                    game.agenda
-                        .directives
-                        .push_front(DirectiveChoice::RedistributionPlace {
-                            seat: recipient,
-                            system,
-                            planet,
-                        });
-                }
-            }
-            (
-                DirectiveChoice::RedistributionPlace { system, planet, .. },
-                DirectiveDecision::Place(place),
-            ) => {
-                if place {
-                    if !game.can_place_redistribution(&next, seat, system, &planet) {
-                        return Err("Infantry cannot be placed on this planet");
-                    }
-                    Self::place_unit(
-                        &mut next,
-                        seat,
-                        Kind::Infantry,
-                        Location::Planet {
-                            system,
-                            planet: planet.clone(),
-                        },
-                    )?;
-                    let key = (system, planet.clone());
-                    if next.planet_owners.insert(key, seat) != Some(seat) {
-                        next.production.exhausted.insert((seat, planet));
-                        if game.players[seat].faction == "saar" {
-                            next.production.gain_trade_goods(seat, 1);
-                        }
-                    }
-                }
-                game.agenda.directives.pop_front();
-            }
-            (
-                DirectiveChoice::DestroyInSystem {
-                    system, remaining, ..
-                },
-                DirectiveDecision::Unit(id),
-            ) => {
-                if !game
-                    .directive_system_units(&next, seat, system)
-                    .contains(&id)
-                {
-                    return Err("Choose one of your units in this system");
-                }
-                let unit = &next.units[&id];
-                if unit.kind.is_ship()
-                    && unit.kind != Kind::Fighter
-                    && matches!(unit.location, Location::Space(_))
-                {
-                    next.return_ships(seat, &[id])?;
-                } else {
-                    next.units.remove(&id);
-                }
-                game.agenda.directives.pop_front();
-                let remaining = usize::from(remaining - 1)
-                    .min(game.directive_system_units(&next, seat, system).len())
-                    as u8;
-                if remaining > 0 {
-                    game.agenda
-                        .directives
-                        .push_front(DirectiveChoice::DestroyInSystem {
-                            seat,
-                            system,
-                            remaining,
-                        });
-                }
-            }
-            (DirectiveChoice::CommanderTradeGood { .. }, DirectiveDecision::Place(gain)) => {
-                if gain {
-                    next.production.gain_trade_goods(seat, 1);
-                }
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::CommanderActionCard { .. }, DirectiveDecision::Place(draw)) => {
-                if draw {
-                    game.draw_actions(seat, 1);
-                }
-                game.agenda.directives.pop_front();
-            }
-            (DirectiveChoice::Reclamation { kind, .. }, DirectiveDecision::Place(place)) => {
-                if place {
-                    let system = next
-                        .planets
-                        .iter()
-                        .find_map(|(&h, planets)| planets.contains("mr").then_some(h))
-                        .ok_or("Mecatol Rex unavailable")?;
-                    if next.planet_owners.get(&(system, "mr".into())) != Some(&seat) {
-                        return Err("Mecatol Rex is not controlled");
-                    }
-                    Self::place_unit(
-                        &mut next,
-                        seat,
-                        kind,
-                        Location::Planet {
-                            system,
-                            planet: "mr".into(),
-                        },
-                    )?;
-                }
-                game.agenda.directives.pop_front();
-            }
-            _ => return Err("Invalid directive choice"),
-        }
-        if game.agenda.directives.is_empty() {
-            if let Some(number) = game.agenda.advance_after_directives.take() {
-                game.finish_agenda(&mut next, board, number)?;
-            }
-        }
-        game.refresh_commanders(&next);
-        game.collect_pillage(&mut next);
-        *self = game;
-        *state = next;
-        Ok(())
-    }
     /// Discard a law and remove its ongoing effects. One-time effects remain.
     pub(crate) fn repeal_law(
         &mut self,
@@ -1701,12 +1116,10 @@ impl Game {
                 }
                 for ((seat, system, planet), count) in counts {
                     for _ in 2..count {
-                        self.agenda
-                            .directives
-                            .push_back(DirectiveChoice::DestroyPds {
-                                seat,
-                                planet: Some((system, planet.clone())),
-                            });
+                        self.resolutions.push_back(ResolutionChoice::DestroyPds {
+                            seat,
+                            planet: Some((system, planet.clone())),
+                        });
                     }
                 }
             }
@@ -2093,9 +1506,8 @@ impl Game {
                     .get(&(system, planet.into()))
                     .is_some_and(|p| p.blocked)
                 {
-                    self.agenda
-                        .directives
-                        .push_back(DirectiveChoice::RedistributionChoose {
+                    self.resolutions
+                        .push_back(ResolutionChoice::RedistributionChoose {
                             seat: owner,
                             system,
                             planet: planet.into(),
@@ -2135,9 +1547,8 @@ impl Game {
                 } else {
                     for seat in 0..self.players.len() {
                         if !self.directive_pds_targets(state, seat, &None).is_empty() {
-                            self.agenda
-                                .directives
-                                .push_back(DirectiveChoice::DestroyPds { seat, planet: None });
+                            self.resolutions
+                                .push_back(ResolutionChoice::DestroyPds { seat, planet: None });
                         }
                     }
                 }
@@ -2157,9 +1568,8 @@ impl Game {
                         for (kind, limit) in [(Kind::Dreadnought, 2), (Kind::Cruiser, 4)] {
                             let count = self.directive_ship_targets(state, seat, kind).len();
                             for _ in 0..count.saturating_sub(limit) {
-                                self.agenda
-                                    .directives
-                                    .push_back(DirectiveChoice::DestroyShip { seat, kind });
+                                self.resolutions
+                                    .push_back(ResolutionChoice::DestroyShip { seat, kind });
                             }
                         }
                     }
@@ -2174,12 +1584,10 @@ impl Game {
                             + *state.production.fleet_supply.get(&seat).unwrap_or(&0)
                             + u16::from(self.players[seat].strategic);
                         if available > 0 {
-                            self.agenda
-                                .directives
-                                .push_back(DirectiveChoice::RemoveTokens {
-                                    seat,
-                                    remaining: available.min(2) as u8,
-                                });
+                            self.resolutions.push_back(ResolutionChoice::RemoveTokens {
+                                seat,
+                                remaining: available.min(2) as u8,
+                            });
                         }
                     } else {
                         let fleet = state.production.fleet_supply.entry(seat).or_default();
@@ -2191,9 +1599,8 @@ impl Game {
                 for seat in 0..self.players.len() {
                     if outcome == "for" {
                         if !self.directive_mech_targets(state, board, seat).is_empty() {
-                            self.agenda
-                                .directives
-                                .push_back(DirectiveChoice::PlaceMech { seat });
+                            self.resolutions
+                                .push_back(ResolutionChoice::PlaceMech { seat });
                         }
                     } else {
                         let mechs: Vec<_> = state
@@ -2484,9 +1891,8 @@ impl Game {
                     .cloned()
                     .collect();
                 if !options.is_empty() {
-                    self.agenda
-                        .directives
-                        .push_back(DirectiveChoice::ResearchGrant { seat, options });
+                    self.resolutions
+                        .push_back(ResolutionChoice::ResearchGrant { seat, options });
                 }
             }
             "minister_antiquities" => self.draw_relic(elected.ok_or("Missing elected player")?),
@@ -2619,14 +2025,14 @@ impl Game {
             self.winner = Some(seat);
             return Ok(());
         }
-        if !self.agenda.directives.is_empty() {
-            self.agenda.advance_after_directives = Some(session.number);
+        if !self.resolutions.is_empty() {
+            self.agenda.advance_after_resolution = Some(session.number);
             return Ok(());
         }
         self.finish_agenda(state, board, session.number)
     }
 
-    fn finish_agenda(
+    pub(crate) fn finish_agenda(
         &mut self,
         state: &mut TacticalState,
         board: &Board,
@@ -2654,13 +2060,12 @@ impl Game {
                             state.production.exhausted.remove(&(seat, planet));
                         }
                     } else {
-                        self.agenda
-                            .directives
-                            .push_back(DirectiveChoice::ReadyPlanet { seat, remaining: 3 });
+                        self.resolutions
+                            .push_back(ResolutionChoice::ReadyPlanet { seat, remaining: 3 });
                     }
                 }
-                if !self.agenda.directives.is_empty() {
-                    self.agenda.advance_after_directives = Some(number);
+                if !self.resolutions.is_empty() {
+                    self.agenda.advance_after_resolution = Some(number);
                     return Ok(());
                 }
             }

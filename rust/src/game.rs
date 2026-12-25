@@ -489,6 +489,8 @@ pub struct Game {
     custodians_landing: Option<(Seat, Hex, String)>,
     #[serde(default)]
     pub agenda: agenda::State,
+    #[serde(default)]
+    pub resolutions: crate::resolution::ResolutionQueue,
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
@@ -520,6 +522,14 @@ pub struct Game {
 }
 
 impl Game {
+    /// Move decisions from saves written before the shared resolution queue.
+    pub(crate) fn migrate_resolution_queue(&mut self) {
+        let legacy = std::mem::take(&mut self.agenda.legacy_directives);
+        if !legacy.is_empty() {
+            self.resolutions.prepend_legacy(legacy);
+        }
+    }
+
     /// Populate the agenda deck when loading a save from before agendas existed.
     pub fn migrate_agendas(&mut self, resources: &Path) -> Result<(), String> {
         let factions: Vec<_> = self.players.iter().map(|p| p.faction.clone()).collect();
@@ -632,6 +642,7 @@ impl Game {
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
+            resolutions: Default::default(),
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
             public_deck: decks.public,
@@ -1001,7 +1012,7 @@ impl Game {
     }
 
     pub fn pick_for(&mut self, card: u8, recipient: Seat) -> Result<(), &'static str> {
-        if self.pending_directive().is_some() {
+        if self.pending_resolution().is_some() {
             return Err("Resolve agenda directives first");
         }
         if self.starting_secret_choice().is_some() {
@@ -1030,7 +1041,7 @@ impl Game {
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
             && self.pending_peace_accords.is_none()
-            && self.pending_directive().is_none()
+            && self.pending_resolution().is_none()
             && self.pending_foresight.is_none()
             && self.pending_pillage().is_none()
             && state.fleet_violation().is_none()
@@ -1527,7 +1538,7 @@ impl Game {
         activation: Activation,
     ) -> Result<(), &'static str> {
         if self.pending_foresight.is_some()
-            || self.pending_directive().is_some()
+            || self.pending_resolution().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || self.pending_pillage().is_some()
@@ -3487,7 +3498,7 @@ impl Game {
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
             || self.pending_peace_accords.is_some()
-            || self.pending_directive().is_some()
+            || self.pending_resolution().is_some()
             || self.pending_pillage().is_some()
             || self.pending_turn_note().is_some()
             || !self.exploration.trait_choices.is_empty()

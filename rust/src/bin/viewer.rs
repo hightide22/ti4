@@ -4757,7 +4757,7 @@ async fn main() {
                         g.cast_vote(&mut tactical, &board, seat, None, &Default::default())
                             .unwrap();
                     }
-                    assert!(g.pending_directive().is_some());
+                    assert!(g.pending_resolution().is_some());
                 }
                 if directive_smoke || arms_smoke || defense_smoke || artifact_smoke {
                     let first = g.agenda.current(g.speaker).unwrap();
@@ -4783,7 +4783,7 @@ async fn main() {
                         g.cast_vote(&mut tactical, &board, seat, None, &Default::default())
                             .unwrap();
                     }
-                    assert!(g.pending_directive().is_some());
+                    assert!(g.pending_resolution().is_some());
                 }
                 if commander_vote_smoke {
                     let seat = g.agenda.current(g.speaker).unwrap();
@@ -4902,9 +4902,8 @@ async fn main() {
                 let g = game
                     .as_mut()
                     .expect("Reclamation smoke test requires a game");
-                g.agenda
-                    .directives
-                    .push_back(ti4_core::agenda::DirectiveChoice::Reclamation {
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::Reclamation {
                         seat: 0,
                         kind: Kind::Pds,
                     });
@@ -5093,10 +5092,10 @@ async fn main() {
                 let g = game
                     .as_mut()
                     .expect("Commander reward smoke test requires a game");
-                g.agenda.directives.push_back(if commander_action_smoke {
-                    ti4_core::agenda::DirectiveChoice::CommanderActionCard { seat: 0 }
+                g.resolutions.push_back(if commander_action_smoke {
+                    ti4_core::resolution::ResolutionChoice::CommanderActionCard { seat: 0 }
                 } else {
-                    ti4_core::agenda::DirectiveChoice::CommanderTradeGood {
+                    ti4_core::resolution::ResolutionChoice::CommanderTradeGood {
                         seat: 0,
                         faction: "titans".into(),
                     }
@@ -5133,9 +5132,8 @@ async fn main() {
                     .take(8)
                     .cloned()
                     .collect();
-                g.agenda
-                    .directives
-                    .push_back(ti4_core::agenda::DirectiveChoice::ResearchGrant {
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::ResearchGrant {
                         seat: 0,
                         options,
                     });
@@ -5328,9 +5326,9 @@ async fn main() {
             frames += 1;
             if frames == 3 {
                 let g = game.as_mut().expect("Directive smoke test requires a game");
-                g.agenda
-                    .directives
-                    .push_back(ti4_core::agenda::DirectiveChoice::DestroyNonFighter { seat: 0 });
+                g.resolutions.push_back(
+                    ti4_core::resolution::ResolutionChoice::DestroyNonFighter { seat: 0 },
+                );
             }
             if frames == 12 {
                 let directory = root.join("previews");

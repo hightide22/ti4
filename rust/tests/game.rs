@@ -248,7 +248,7 @@ fn argent_zeal_votes_first_and_adds_votes_only_when_casting() {
 #[test]
 fn agenda_directives_wait_for_each_player_before_advancing() {
     use std::collections::BTreeSet;
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision, TokenPool};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision, TokenPool};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -293,19 +293,19 @@ fn agenda_directives_wait_for_each_player_before_advancing() {
     };
     vote(&mut game, &mut state);
     assert!(game.agenda.session.is_none());
-    assert_eq!(game.agenda.advance_after_directives, Some(1));
+    assert_eq!(game.agenda.advance_after_resolution, Some(1));
     let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
     let (mut game, mut state) = ti4_core::save::decode(&board, &snapshot).unwrap();
-    while let Some(choice) = game.pending_directive().cloned() {
-        let DirectiveChoice::RemoveTokens { seat, .. } = choice else {
+    while let Some(choice) = game.pending_resolution().cloned() {
+        let ResolutionChoice::RemoveTokens { seat, .. } = choice else {
             panic!("Unexpected directive");
         };
         assert!(game
-            .resolve_directive(
+            .resolve_choice(
                 &mut state,
                 &board,
                 (seat + 1) % game.players.len(),
-                DirectiveDecision::Token(TokenPool::Tactical)
+                ResolutionDecision::Token(TokenPool::Tactical)
             )
             .is_err());
         let pool = if game.players[seat].strategic > 0 {
@@ -315,14 +315,14 @@ fn agenda_directives_wait_for_each_player_before_advancing() {
         } else {
             TokenPool::Fleet
         };
-        game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Token(pool))
+        game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Token(pool))
             .unwrap();
     }
     assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
     vote(&mut game, &mut state);
-    assert_eq!(game.agenda.advance_after_directives, Some(2));
-    while let Some(choice) = game.pending_directive().cloned() {
-        let DirectiveChoice::PlaceMech { seat } = choice else {
+    assert_eq!(game.agenda.advance_after_resolution, Some(2));
+    while let Some(choice) = game.pending_resolution().cloned() {
+        let ResolutionChoice::PlaceMech { seat } = choice else {
             panic!("Unexpected directive");
         };
         let (system, planet) = game
@@ -330,11 +330,11 @@ fn agenda_directives_wait_for_each_player_before_advancing() {
             .into_iter()
             .next()
             .unwrap();
-        game.resolve_directive(
+        game.resolve_choice(
             &mut state,
             &board,
             seat,
-            DirectiveDecision::Planet(system, planet),
+            ResolutionDecision::Planet(system, planet),
         )
         .unwrap();
     }
@@ -345,7 +345,7 @@ fn agenda_directives_wait_for_each_player_before_advancing() {
 fn arms_reduction_selects_ships_and_exhausts_specialties_after_reading() {
     use std::collections::BTreeSet;
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     for outcome in ["for", "against"] {
@@ -402,11 +402,11 @@ fn arms_reduction_selects_ships_and_exhausts_specialties_after_reading() {
                 .unwrap();
         }
         if outcome == "for" {
-            while let Some(DirectiveChoice::DestroyShip { seat, kind }) =
-                game.pending_directive().cloned()
+            while let Some(ResolutionChoice::DestroyShip { seat, kind }) =
+                game.pending_resolution().cloned()
             {
                 let id = game.directive_ship_targets(&state, seat, kind)[0];
-                game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(id))
+                game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Unit(id))
                     .unwrap();
             }
             assert_eq!(
@@ -755,7 +755,7 @@ fn checks_and_balances_assigns_cards_to_other_players_until_their_limit() {
 #[test]
 fn checks_and_balances_against_readies_only_selected_exhausted_planets() {
     use std::collections::BTreeSet;
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -811,18 +811,18 @@ fn checks_and_balances_against_readies_only_selected_exhausted_planets() {
             .unwrap();
     }
     assert!(matches!(
-        game.pending_directive(),
-        Some(DirectiveChoice::ReadyPlanet {
+        game.pending_resolution(),
+        Some(ResolutionChoice::ReadyPlanet {
             seat: 0,
             remaining: 3
         })
     ));
     for key in keys.iter().take(3) {
-        game.resolve_directive(
+        game.resolve_choice(
             &mut state,
             &board,
             0,
-            DirectiveDecision::Planet(key.0, key.1.clone()),
+            ResolutionDecision::Planet(key.0, key.1.clone()),
         )
         .unwrap();
     }
@@ -835,8 +835,9 @@ fn checks_and_balances_against_readies_only_selected_exhausted_planets() {
 fn revolution_requires_a_ship_after_research_and_exhausts_planets_against() {
     use std::collections::BTreeSet;
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision, Law},
+        agenda::Law,
         game::{Card, Component},
+        resolution::{ResolutionChoice, ResolutionDecision},
     };
     let Some((board, mut state, mut game)) = setup() else {
         return;
@@ -888,10 +889,10 @@ fn revolution_requires_a_ship_after_research_and_exhausts_planets_against() {
     )
     .unwrap();
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::DestroyNonFighter { seat: s }) if *s == seat)
+        matches!(game.pending_resolution(), Some(ResolutionChoice::DestroyNonFighter { seat: s }) if *s == seat)
     );
     let ship = game.directive_nonfighter_targets(&state, seat)[0];
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(ship))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Unit(ship))
         .unwrap();
     assert!(!state.units.contains_key(&ship));
 
@@ -933,13 +934,13 @@ fn revolution_requires_a_ship_after_research_and_exhausts_planets_against() {
             .unwrap();
     }
     assert!(matches!(
-        game.pending_directive(),
-        Some(DirectiveChoice::ExhaustPlanet { seat: 0, .. })
+        game.pending_resolution(),
+        Some(ResolutionChoice::ExhaustPlanet { seat: 0, .. })
     ));
     assert!(game.pick(1).is_err());
-    while let Some(seat) = game.pending_directive().map(|d| d.seat()) {
+    while let Some(seat) = game.pending_resolution().map(|d| d.seat()) {
         let (h, p) = game.directive_exhaust_targets(&state, seat)[0].clone();
-        game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Planet(h, p))
+        game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Planet(h, p))
             .unwrap();
     }
     assert!(game.pick(1).is_ok());
@@ -996,8 +997,9 @@ fn agenda_migration_adds_missing_cards_once_and_preserves_existing_laws() {
 #[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision, Law},
+        agenda::Law,
         game::{Card, Component},
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -1049,21 +1051,21 @@ fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     )
     .unwrap();
     assert!(!state.unlimited_pds);
-    let Some(DirectiveChoice::DestroyPds {
+    let Some(ResolutionChoice::DestroyPds {
         seat,
         planet: target,
-    }) = game.pending_directive().cloned()
+    }) = game.pending_resolution().cloned()
     else {
         panic!("Expected excess PDS");
     };
     assert_eq!(target, Some((system, planet)));
     assert!(!game.can_act(&state));
     assert!(game
-        .resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(99999))
+        .resolve_choice(&mut state, &board, seat, ResolutionDecision::Unit(99999))
         .is_err());
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(10000))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Unit(10000))
         .unwrap();
-    assert!(game.pending_directive().is_none());
+    assert!(game.pending_resolution().is_none());
     assert!(!state.units.contains_key(&10000));
 }
 
@@ -3741,6 +3743,40 @@ fn hacan_hero_waives_only_cost_and_is_purged_after_valid_production() {
 }
 
 #[test]
+fn old_agenda_directives_migrate_to_the_shared_resolution_queue() {
+    use ti4_core::resolution::ResolutionChoice;
+    let Some((board, state, mut game)) = setup() else {
+        return;
+    };
+    game.resolutions
+        .push_back(ResolutionChoice::CommanderActionCard { seat: 0 });
+    game.resolutions
+        .push_back(ResolutionChoice::PlaceMech { seat: 1 });
+    let mut snapshot: serde_json::Value =
+        serde_json::from_str(&ti4_core::save::encode(&board, &game, &state).unwrap()).unwrap();
+    let game_json = snapshot["game"].as_object_mut().unwrap();
+    let queue = game_json.remove("resolutions").unwrap();
+    game_json["agenda"]
+        .as_object_mut()
+        .unwrap()
+        .insert("directives".into(), queue);
+    let (restored, restored_state) = ti4_core::save::decode(&board, &snapshot.to_string()).unwrap();
+    assert_eq!(
+        restored
+            .resolutions
+            .iter()
+            .map(ResolutionChoice::seat)
+            .collect::<Vec<_>>(),
+        vec![0, 1]
+    );
+    let new_save: serde_json::Value =
+        serde_json::from_str(&ti4_core::save::encode(&board, &restored, &restored_state).unwrap())
+            .unwrap();
+    assert!(new_save["game"]["agenda"].get("directives").is_none());
+    assert_eq!(new_save["game"]["resolutions"].as_array().unwrap().len(), 2);
+}
+
+#[test]
 fn empyrean_hero_places_frontiers_and_explores_only_with_its_ships() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};
@@ -4016,7 +4052,7 @@ fn sol_hero_removes_only_its_tokens_and_stays_purged_after_loading() {
 
 #[test]
 fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -4039,16 +4075,16 @@ fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
     game.turns.use_strategy(card, false).unwrap();
     game.end_turn(&state).unwrap();
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::NaazAgent { seat, target }) if *seat == naaz && *target == active)
+        matches!(game.pending_resolution(), Some(ResolutionChoice::NaazAgent { seat, target }) if *seat == naaz && *target == active)
     );
     let mut declined = game.clone();
     let mut declined_state = state.clone();
     declined
-        .resolve_directive(
+        .resolve_choice(
             &mut declined_state,
             &board,
             naaz,
-            DirectiveDecision::Decline,
+            ResolutionDecision::Decline,
         )
         .unwrap();
     let next_active = declined.turns.active();
@@ -4059,31 +4095,31 @@ fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
     declined.turns.use_strategy(card, false).unwrap();
     declined.end_turn(&declined_state).unwrap();
     assert!(
-        matches!(declined.pending_directive(), Some(DirectiveChoice::NaazAgent { seat, target }) if *seat == naaz && *target == next_active)
+        matches!(declined.pending_resolution(), Some(ResolutionChoice::NaazAgent { seat, target }) if *seat == naaz && *target == next_active)
     );
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             naaz,
-            DirectiveDecision::Planet(planet.0, "invalid".into())
+            ResolutionDecision::Planet(planet.0, "invalid".into())
         )
         .is_err());
     let count = game.exploration.pending.len();
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         naaz,
-        DirectiveDecision::Planet(planet.0, planet.1),
+        ResolutionDecision::Planet(planet.0, planet.1),
     )
     .unwrap();
     assert!(game.exploration.pending.len() > count || !game.exploration.trait_choices.is_empty());
-    assert!(game.pending_directive().is_none());
+    assert!(game.pending_resolution().is_none());
 }
 
 #[test]
 fn arborec_agent_allows_the_ship_owner_to_replace_with_an_eligible_ship() {
-    use ti4_core::agenda::DirectiveDecision;
+    use ti4_core::resolution::ResolutionDecision;
     use ti4_core::tactical::Kind;
     let Some((board, mut state, mut game)) = setup() else {
         return;
@@ -4109,35 +4145,35 @@ fn arborec_agent_allows_the_ship_owner_to_replace_with_an_eligible_ship() {
     let mut declined = game.clone();
     let mut declined_state = state.clone();
     declined
-        .resolve_directive(
+        .resolve_choice(
             &mut declined_state,
             &board,
             target,
-            DirectiveDecision::Decline,
+            ResolutionDecision::Decline,
         )
         .unwrap();
     assert!(declined_state.units.contains_key(&ship));
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             owner,
-            DirectiveDecision::ReplaceShip(Kind::Dreadnought)
+            ResolutionDecision::ReplaceShip(Kind::Dreadnought)
         )
         .is_err());
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             target,
-            DirectiveDecision::ReplaceShip(Kind::WarSun)
+            ResolutionDecision::ReplaceShip(Kind::WarSun)
         )
         .is_err());
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         target,
-        DirectiveDecision::ReplaceShip(Kind::Dreadnought),
+        ResolutionDecision::ReplaceShip(Kind::Dreadnought),
     )
     .unwrap();
     assert!(!state.units.contains_key(&ship));
@@ -4150,7 +4186,7 @@ fn arborec_agent_allows_the_ship_owner_to_replace_with_an_eligible_ship() {
 
 #[test]
 fn nekro_agent_offers_an_optional_exchange_without_consuming_an_action() {
-    use ti4_core::agenda::{DirectiveDecision, TokenPool};
+    use ti4_core::resolution::{ResolutionDecision, TokenPool};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -4175,29 +4211,29 @@ fn nekro_agent_offers_an_optional_exchange_without_consuming_an_action() {
         .copied()
         .unwrap_or(0);
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             target,
-            DirectiveDecision::DiscardAction(usize::MAX)
+            ResolutionDecision::DiscardAction(usize::MAX)
         )
         .is_err());
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         target,
-        DirectiveDecision::DiscardAction(card_index),
+        ResolutionDecision::DiscardAction(card_index),
     )
     .unwrap();
     assert_eq!(state.production.trade_goods[&target], goods + 2);
     assert_eq!(game.turns.actions_taken(), actions);
     assert!(!game.can_use_nekro_agent(&state, owner));
     token_game
-        .resolve_directive(
+        .resolve_choice(
             &mut token_state,
             &board,
             target,
-            DirectiveDecision::Token(TokenPool::Strategic),
+            ResolutionDecision::Token(TokenPool::Strategic),
         )
         .unwrap();
     assert_eq!(token_game.players[target].strategic, strategic - 1);
@@ -4272,7 +4308,7 @@ fn action_riders_predict_in_order_and_sanction_allows_voting() {
 
 #[test]
 fn action_rider_rewards_require_valid_placement_and_command_allocation() {
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     use ti4_core::tactical::Kind;
     let Some((board, mut state, mut game)) = setup() else {
         return;
@@ -4326,7 +4362,7 @@ fn action_rider_rewards_require_valid_placement_and_command_allocation() {
         .unwrap();
     }
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::RiderUnit { seat, kind: Kind::SpaceDock }) if *seat == rider)
+        matches!(game.pending_resolution(), Some(ResolutionChoice::RiderUnit { seat, kind: Kind::SpaceDock }) if *seat == rider)
     );
     let target = game
         .rider_unit_targets(&state, rider, Kind::SpaceDock)
@@ -4337,42 +4373,42 @@ fn action_rider_rewards_require_valid_placement_and_command_allocation() {
         panic!()
     };
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             rider,
-            DirectiveDecision::Allocation(Default::default())
+            ResolutionDecision::Allocation(Default::default())
         )
         .is_err());
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         rider,
-        DirectiveDecision::Planet(system, planet),
+        ResolutionDecision::Planet(system, planet),
     )
     .unwrap();
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::RiderCommands { seat, count: 3 }) if *seat == rider)
+        matches!(game.pending_resolution(), Some(ResolutionChoice::RiderCommands { seat, count: 3 }) if *seat == rider)
     );
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             rider,
-            DirectiveDecision::Allocation(Default::default())
+            ResolutionDecision::Allocation(Default::default())
         )
         .is_err());
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         rider,
-        DirectiveDecision::Allocation(Allocation {
+        ResolutionDecision::Allocation(Allocation {
             tactical: 3,
             ..Default::default()
         }),
     )
     .unwrap();
-    assert!(game.pending_directive().is_none());
+    assert!(game.pending_resolution().is_none());
 }
 
 #[test]
@@ -4569,7 +4605,7 @@ fn committee_formation_can_elect_a_player_without_voting() {
 #[test]
 fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::Location,
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -4650,16 +4686,16 @@ fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
         assert_eq!(g.agenda.artifact_roll.unwrap() >= 6, success);
         if success {
             assert!(matches!(
-                g.pending_directive(),
-                Some(DirectiveChoice::FreeResearch { remaining: 2, .. })
+                g.pending_resolution(),
+                Some(ResolutionChoice::FreeResearch { remaining: 2, .. })
             ));
-            let seat = g.pending_directive().unwrap().seat();
+            let seat = g.pending_resolution().unwrap().seat();
             assert!(g
-                .resolve_directive(
+                .resolve_choice(
                     &mut s,
                     &board,
                     seat,
-                    DirectiveDecision::Research {
+                    ResolutionDecision::Research {
                         alias: "not-a-tech".into(),
                         specialties: vec![],
                         aida: false,
@@ -4667,11 +4703,11 @@ fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
                 )
                 .is_err());
             let (alias, specialties, aida) = s.find_research_plan(seat).unwrap();
-            g.resolve_directive(
+            g.resolve_choice(
                 &mut s,
                 &board,
                 seat,
-                DirectiveDecision::Research {
+                ResolutionDecision::Research {
                     alias: alias.clone(),
                     specialties,
                     aida,
@@ -4680,20 +4716,20 @@ fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
             .unwrap();
             assert!(s.technology.has(seat, &alias));
             assert!(matches!(
-                g.pending_directive(),
-                Some(DirectiveChoice::FreeResearch { remaining: 1, .. })
+                g.pending_resolution(),
+                Some(ResolutionChoice::FreeResearch { remaining: 1, .. })
             ));
-            g.resolve_directive(&mut s, &board, seat, DirectiveDecision::Decline)
+            g.resolve_choice(&mut s, &board, seat, ResolutionDecision::Decline)
                 .unwrap();
         } else {
             assert!(!s.units.contains_key(&9000));
             assert!(matches!(
-                g.pending_directive(),
-                Some(DirectiveChoice::DestroyInSystem { remaining: 3, .. })
+                g.pending_resolution(),
+                Some(ResolutionChoice::DestroyInSystem { remaining: 3, .. })
             ));
             for _ in 0..3 {
-                let Some(DirectiveChoice::DestroyInSystem { seat, system, .. }) =
-                    g.pending_directive().cloned()
+                let Some(ResolutionChoice::DestroyInSystem { seat, system, .. }) =
+                    g.pending_resolution().cloned()
                 else {
                     panic!("Missing destruction")
                 };
@@ -4702,7 +4738,7 @@ fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
                     .into_iter()
                     .find(|id| *id >= 9001)
                     .unwrap();
-                g.resolve_directive(&mut s, &board, seat, DirectiveDecision::Unit(id))
+                g.resolve_choice(&mut s, &board, seat, ResolutionDecision::Unit(id))
                     .unwrap();
             }
             assert_eq!(
@@ -4716,7 +4752,7 @@ fn ixthian_artifact_resolves_both_rolls_and_research_prerequisites() {
 #[test]
 fn colonial_redistribution_elects_only_controlled_nonhome_planets() {
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -4801,36 +4837,36 @@ fn colonial_redistribution_elects_only_controlled_nonhome_planets() {
             },
         )
         .unwrap();
-        if game.pending_directive().is_some() {
+        if game.pending_resolution().is_some() {
             break;
         }
     }
     assert!(!state.units.contains_key(&9000));
     assert!(matches!(
-        game.pending_directive(),
-        Some(DirectiveChoice::RedistributionChoose { seat: 0, .. })
+        game.pending_resolution(),
+        Some(ResolutionChoice::RedistributionChoose { seat: 0, .. })
     ));
     assert_eq!(game.redistribution_candidates(), vec![1, 2]);
     assert!(game
-        .resolve_directive(&mut state, &board, 0, DirectiveDecision::Player(0))
+        .resolve_choice(&mut state, &board, 0, ResolutionDecision::Player(0))
         .is_err());
-    game.resolve_directive(&mut state, &board, 0, DirectiveDecision::Player(1))
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Player(1))
         .unwrap();
     assert!(matches!(
-        game.pending_directive(),
-        Some(DirectiveChoice::RedistributionPlace { seat: 1, .. })
+        game.pending_resolution(),
+        Some(ResolutionChoice::RedistributionPlace { seat: 1, .. })
     ));
     let (mut declined_game, mut declined_state) = (game.clone(), state.clone());
     declined_game
-        .resolve_directive(
+        .resolve_choice(
             &mut declined_state,
             &board,
             1,
-            DirectiveDecision::Place(false),
+            ResolutionDecision::Place(false),
         )
         .unwrap();
     assert_eq!(declined_state.planet_owners[&key], 0);
-    game.resolve_directive(&mut state, &board, 1, DirectiveDecision::Place(true))
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Place(true))
         .unwrap();
     assert_eq!(state.planet_owners[&key], 1);
     assert!(state.production.exhausted.contains(&(1, key.1.clone())));
@@ -6393,7 +6429,7 @@ fn seed_empire_requires_speaker_to_choose_tied_players() {
 #[test]
 fn galactic_threat_predicts_once_and_gains_only_from_matching_voters() {
     use std::collections::BTreeSet;
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -6438,22 +6474,22 @@ fn galactic_threat_predicts_once_and_gains_only_from_matching_voters() {
         let outcome = if seat == 1 { "for" } else { "against" };
         game.cast_vote(&mut state, &board, seat, Some(outcome), &[key.1].into())
             .unwrap();
-        if game.pending_directive().is_some() {
+        if game.pending_resolution().is_some() {
             break;
         }
     }
-    let Some(DirectiveChoice::GainTechnology { seat, options, .. }) =
-        game.pending_directive().cloned()
+    let Some(ResolutionChoice::GainTechnology { seat, options, .. }) =
+        game.pending_resolution().cloned()
     else {
         panic!("Missing technology choice");
     };
     assert_eq!(seat, nekro);
     assert!(options.iter().all(|g| g.source == 1 && g.alias == "amd"));
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         nekro,
-        DirectiveDecision::Technology(options[0].clone()),
+        ResolutionDecision::Technology(options[0].clone()),
     )
     .unwrap();
     assert!(state.technology.has(nekro, "amd"));
@@ -6465,8 +6501,8 @@ fn galactic_threat_predicts_once_and_gains_only_from_matching_voters() {
 fn technological_singularity_can_be_declined_and_used_once_per_combat() {
     use std::collections::BTreeSet;
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
         combat::Battle,
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -6505,27 +6541,27 @@ fn technological_singularity_can_be_declined_and_used_once_per_combat() {
         game.collect_technological_singularity(&state, &mut battle);
         if round == 0 {
             assert!(matches!(
-                game.pending_directive(),
-                Some(DirectiveChoice::GainTechnology { combat: true, .. })
+                game.pending_resolution(),
+                Some(ResolutionChoice::GainTechnology { combat: true, .. })
             ));
-            game.resolve_directive(&mut state, &board, 0, DirectiveDecision::Decline)
+            game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Decline)
                 .unwrap();
         } else if round == 1 {
-            let Some(DirectiveChoice::GainTechnology { options, .. }) =
-                game.pending_directive().cloned()
+            let Some(ResolutionChoice::GainTechnology { options, .. }) =
+                game.pending_resolution().cloned()
             else {
                 panic!("Missing choice");
             };
-            game.resolve_directive(
+            game.resolve_choice(
                 &mut state,
                 &board,
                 0,
-                DirectiveDecision::Technology(options[0].clone()),
+                ResolutionDecision::Technology(options[0].clone()),
             )
             .unwrap();
             assert!(state.technology.has(0, &options[0].alias));
         } else {
-            assert!(game.pending_directive().is_none());
+            assert!(game.pending_resolution().is_none());
         }
         battle.finish_space_round(&mut state, &board).unwrap();
     }
@@ -6579,13 +6615,13 @@ fn antivirus_blocks_singularity_for_its_holder() {
     battle.roll([&[10], &[1]], [0, 0]).unwrap();
     battle.assign_hit(1, 10001, false).unwrap();
     game.collect_technological_singularity(&state, &mut battle);
-    assert!(game.pending_directive().is_none());
+    assert!(game.pending_resolution().is_none());
 }
 
 #[test]
 fn winnu_reclamation_offers_each_structure_after_taking_mecatol() {
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -6619,24 +6655,24 @@ fn winnu_reclamation_offers_each_structure_after_taking_mecatol() {
     state.claim(&activation, "mr").unwrap();
     game.finish_tactical(&mut state, activation).unwrap();
     assert!(matches!(
-        game.pending_directive(),
-        Some(DirectiveChoice::Reclamation {
+        game.pending_resolution(),
+        Some(ResolutionChoice::Reclamation {
             kind: Kind::Pds,
             ..
         })
     ));
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(true))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
         .unwrap();
     assert!(matches!(
-        game.pending_directive(),
-        Some(DirectiveChoice::Reclamation {
+        game.pending_resolution(),
+        Some(ResolutionChoice::Reclamation {
             kind: Kind::SpaceDock,
             ..
         })
     ));
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(false))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(false))
         .unwrap();
-    assert!(game.pending_directive().is_none());
+    assert!(game.pending_resolution().is_none());
     assert!(state.units.values().any(|u| u.owner == seat
         && u.kind == Kind::Pds
         && u.location
@@ -6929,7 +6965,7 @@ fn search_warrant_draws_two_and_reveals_only_the_elected_players_objectives() {
 #[test]
 fn research_grant_ignores_prerequisites_and_removes_available_fleet_tokens() {
     use std::collections::BTreeSet;
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -6966,7 +7002,7 @@ fn research_grant_ignores_prerequisites_and_removes_available_fleet_tokens() {
         game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
             .unwrap();
     }
-    let Some(DirectiveChoice::ResearchGrant { options, .. }) = game.pending_directive() else {
+    let Some(ResolutionChoice::ResearchGrant { options, .. }) = game.pending_resolution() else {
         panic!("Missing grant")
     };
     let alias = options
@@ -6983,18 +7019,18 @@ fn research_grant_ignores_prerequisites_and_removes_available_fleet_tokens() {
         .clone();
     state.production.fleet_supply.insert(target, 1);
     assert!(game
-        .resolve_directive(
+        .resolve_choice(
             &mut state,
             &board,
             target,
-            DirectiveDecision::Grant("invalid".into())
+            ResolutionDecision::Grant("invalid".into())
         )
         .is_err());
-    game.resolve_directive(
+    game.resolve_choice(
         &mut state,
         &board,
         target,
-        DirectiveDecision::Grant(alias.clone()),
+        ResolutionDecision::Grant(alias.clone()),
     )
     .unwrap();
     assert!(state.technology.has(target, &alias));
@@ -7004,9 +7040,9 @@ fn research_grant_ignores_prerequisites_and_removes_available_fleet_tokens() {
 #[test]
 fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() {
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
         game::Component,
         production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -7063,9 +7099,9 @@ fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() 
     )
     .unwrap();
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::CommanderTradeGood { seat: s, .. }) if *s == seat)
+        matches!(game.pending_resolution(), Some(ResolutionChoice::CommanderTradeGood { seat: s, .. }) if *s == seat)
     );
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(true))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
         .unwrap();
     assert_eq!(state.production.trade_goods[&seat], before + 1);
 }
@@ -7073,8 +7109,8 @@ fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() 
 #[test]
 fn titans_commander_rewards_production_after_five_structures() {
     use ti4_core::{
-        agenda::{DirectiveChoice, DirectiveDecision},
         production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
         tactical::{Kind, Location},
     };
     let Some((board, mut state, mut game)) = setup() else {
@@ -7109,10 +7145,10 @@ fn titans_commander_rewards_production_after_five_structures() {
     game.produce_tactical(&mut state, &activation, &order, None)
         .unwrap();
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::CommanderTradeGood { faction, .. }) if faction == "titans")
+        matches!(game.pending_resolution(), Some(ResolutionChoice::CommanderTradeGood { faction, .. }) if faction == "titans")
     );
     let before = state.production.trade_goods[&seat];
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(false))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(false))
         .unwrap();
     assert_eq!(state.production.trade_goods[&seat], before);
     game.finish_tactical(&mut state, activation).unwrap();
@@ -7253,7 +7289,7 @@ fn sol_commander_places_infantry_at_the_start_of_a_controlled_ground_combat() {
 
 #[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
-    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
@@ -7265,25 +7301,23 @@ fn nekro_commander_can_draw_after_gaining_a_third_technology() {
         .owned
         .insert(seat, ["amd".into(), "gd".into()].into());
     assert!(!game.commander_unlocked(&state, seat));
-    game.agenda
-        .directives
-        .push_back(DirectiveChoice::ResearchGrant {
-            seat,
-            options: vec!["st".into()],
-        });
-    game.resolve_directive(
+    game.resolutions.push_back(ResolutionChoice::ResearchGrant {
+        seat,
+        options: vec!["st".into()],
+    });
+    game.resolve_choice(
         &mut state,
         &board,
         seat,
-        DirectiveDecision::Grant("st".into()),
+        ResolutionDecision::Grant("st".into()),
     )
     .unwrap();
     assert!(game.commander_unlocked(&state, seat));
     assert!(
-        matches!(game.pending_directive(), Some(DirectiveChoice::CommanderActionCard { seat: s }) if *s == seat)
+        matches!(game.pending_resolution(), Some(ResolutionChoice::CommanderActionCard { seat: s }) if *s == seat)
     );
     let before = game.players[seat].actions.len();
-    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(true))
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
         .unwrap();
     assert_eq!(game.players[seat].actions.len(), before + 1);
 }

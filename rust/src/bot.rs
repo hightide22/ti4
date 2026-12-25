@@ -175,26 +175,26 @@ impl Bot {
             game.resolve_antivirus(holder, true)?;
             return Ok(true);
         }
-        if let Some(choice) = game.pending_directive() {
-            use crate::agenda::{DirectiveChoice, DirectiveDecision, TokenPool};
+        if let Some(choice) = game.pending_resolution() {
+            use crate::resolution::{ResolutionChoice, ResolutionDecision, TokenPool};
             let seat = choice.seat();
             if seat == human {
                 return Ok(false);
             }
             let decision = match choice {
-                DirectiveChoice::NaazAgent { target, .. } => {
+                ResolutionChoice::NaazAgent { target, .. } => {
                     if *target == seat {
                         game.naaz_agent_planets(state, *target)
                             .into_iter()
                             .next()
-                            .map_or(DirectiveDecision::Decline, |(h, p)| {
-                                DirectiveDecision::Planet(h, p)
+                            .map_or(ResolutionDecision::Decline, |(h, p)| {
+                                ResolutionDecision::Planet(h, p)
                             })
                     } else {
-                        DirectiveDecision::Decline
+                        ResolutionDecision::Decline
                     }
                 }
-                DirectiveChoice::ArborecAgent { ship, .. } => {
+                ResolutionChoice::ArborecAgent { ship, .. } => {
                     let current = state
                         .units
                         .get(ship)
@@ -210,16 +210,16 @@ impl Bot {
                                 .is_some_and(|p| p.cost_halves > current)
                         })
                         .max_by_key(|kind| state.production.profiles[&(seat, *kind)].cost_halves)
-                        .map_or(DirectiveDecision::Decline, DirectiveDecision::ReplaceShip)
+                        .map_or(ResolutionDecision::Decline, ResolutionDecision::ReplaceShip)
                 }
-                DirectiveChoice::NekroAgent { .. } => {
+                ResolutionChoice::NekroAgent { .. } => {
                     if let Some(index) = game.players[seat].actions.len().checked_sub(1) {
-                        DirectiveDecision::DiscardAction(index)
+                        ResolutionDecision::DiscardAction(index)
                     } else {
-                        DirectiveDecision::Decline
+                        ResolutionDecision::Decline
                     }
                 }
-                DirectiveChoice::RemoveTokens { .. } => {
+                ResolutionChoice::RemoveTokens { .. } => {
                     let pool = if game.players[seat].strategic > 0 {
                         TokenPool::Strategic
                     } else if state.reserves.get(&seat).copied().unwrap_or(0) > 0 {
@@ -227,33 +227,33 @@ impl Bot {
                     } else {
                         TokenPool::Fleet
                     };
-                    DirectiveDecision::Token(pool)
+                    ResolutionDecision::Token(pool)
                 }
-                DirectiveChoice::PlaceMech { .. } => {
+                ResolutionChoice::PlaceMech { .. } => {
                     let (h, p) = game
                         .directive_mech_targets(state, board, seat)
                         .into_iter()
                         .next()
                         .ok_or("No mech destination")?;
-                    DirectiveDecision::Planet(h, p)
+                    ResolutionDecision::Planet(h, p)
                 }
-                DirectiveChoice::DestroyShip { kind, .. } => {
+                ResolutionChoice::DestroyShip { kind, .. } => {
                     let id = game
                         .directive_ship_targets(state, seat, *kind)
                         .into_iter()
                         .next()
                         .ok_or("No ship for directive")?;
-                    DirectiveDecision::Unit(id)
+                    ResolutionDecision::Unit(id)
                 }
-                DirectiveChoice::DestroyPds { planet, .. } => {
+                ResolutionChoice::DestroyPds { planet, .. } => {
                     let id = game
                         .directive_pds_targets(state, seat, planet)
                         .into_iter()
                         .next()
                         .ok_or("No PDS for directive")?;
-                    DirectiveDecision::Unit(id)
+                    ResolutionDecision::Unit(id)
                 }
-                DirectiveChoice::ReadyPlanet { .. } => {
+                ResolutionChoice::ReadyPlanet { .. } => {
                     let (h, p) = game
                         .directive_ready_targets(state, seat)
                         .into_iter()
@@ -266,75 +266,75 @@ impl Bot {
                                 .unwrap_or(0)
                         })
                         .ok_or("No exhausted planet for directive")?;
-                    DirectiveDecision::Planet(h, p)
+                    ResolutionDecision::Planet(h, p)
                 }
-                DirectiveChoice::ExhaustPlanet { .. } => {
+                ResolutionChoice::ExhaustPlanet { .. } => {
                     let (h, p) = game
                         .directive_exhaust_targets(state, seat)
                         .into_iter()
                         .next()
                         .ok_or("No ready planet for directive")?;
-                    DirectiveDecision::Planet(h, p)
+                    ResolutionDecision::Planet(h, p)
                 }
-                DirectiveChoice::DestroyNonFighter { .. } => {
+                ResolutionChoice::DestroyNonFighter { .. } => {
                     let id = game
                         .directive_nonfighter_targets(state, seat)
                         .into_iter()
                         .min_by_key(|id| state.units[id].capacity)
                         .ok_or("No ship for directive")?;
-                    DirectiveDecision::Unit(id)
+                    ResolutionDecision::Unit(id)
                 }
-                DirectiveChoice::GainTechnology { options, .. } => DirectiveDecision::Technology(
+                ResolutionChoice::GainTechnology { options, .. } => ResolutionDecision::Technology(
                     options
                         .first()
                         .ok_or("No technology for directive")?
                         .clone(),
                 ),
-                DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
-                DirectiveChoice::CommanderTradeGood { .. } => DirectiveDecision::Place(true),
-                DirectiveChoice::CommanderActionCard { .. } => DirectiveDecision::Place(true),
-                DirectiveChoice::RiderCommands { count, .. } => {
-                    DirectiveDecision::Allocation(crate::game::Allocation {
+                ResolutionChoice::Reclamation { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::CommanderTradeGood { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::RiderCommands { count, .. } => {
+                    ResolutionDecision::Allocation(crate::game::Allocation {
                         tactical: (*count).min(game.reinforcements(state, seat) as u8),
                         ..Default::default()
                     })
                 }
-                DirectiveChoice::RiderDiplomacy { .. } => DirectiveDecision::System(
+                ResolutionChoice::RiderDiplomacy { .. } => ResolutionDecision::System(
                     game.rider_diplomacy_targets(state, seat)
                         .into_iter()
                         .next()
                         .ok_or("No rider system")?,
                 ),
-                DirectiveChoice::RiderUnit { kind, .. } => match game
+                ResolutionChoice::RiderUnit { kind, .. } => match game
                     .rider_unit_targets(state, seat, *kind)
                     .into_iter()
                     .next()
                 {
                     Some(crate::tactical::Location::Planet { system, planet }) => {
-                        DirectiveDecision::Planet(system, planet)
+                        ResolutionDecision::Planet(system, planet)
                     }
                     Some(crate::tactical::Location::Space(system)) => {
-                        DirectiveDecision::System(system)
+                        ResolutionDecision::System(system)
                     }
-                    _ => DirectiveDecision::Decline,
+                    _ => ResolutionDecision::Decline,
                 },
-                DirectiveChoice::RedistributionChoose { .. } => DirectiveDecision::Player(
+                ResolutionChoice::RedistributionChoose { .. } => ResolutionDecision::Player(
                     *game
                         .redistribution_candidates()
                         .iter()
                         .min_by_key(|&&s| (s != seat, s))
                         .ok_or("No eligible player")?,
                 ),
-                DirectiveChoice::RedistributionPlace { .. } => DirectiveDecision::Place(true),
-                DirectiveChoice::FreeResearch { .. } => state.find_research_plan(seat).map_or(
-                    DirectiveDecision::Decline,
-                    |(alias, specialties, aida)| DirectiveDecision::Research {
+                ResolutionChoice::RedistributionPlace { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::FreeResearch { .. } => state.find_research_plan(seat).map_or(
+                    ResolutionDecision::Decline,
+                    |(alias, specialties, aida)| ResolutionDecision::Research {
                         alias,
                         specialties,
                         aida,
                     },
                 ),
-                DirectiveChoice::DestroyInSystem { system, .. } => {
+                ResolutionChoice::DestroyInSystem { system, .. } => {
                     let id = game
                         .directive_system_units(state, seat, *system)
                         .into_iter()
@@ -347,9 +347,9 @@ impl Bot {
                             )
                         })
                         .ok_or("No unit for directive")?;
-                    DirectiveDecision::Unit(id)
+                    ResolutionDecision::Unit(id)
                 }
-                DirectiveChoice::ResearchGrant { options, .. } => {
+                ResolutionChoice::ResearchGrant { options, .. } => {
                     let alias = options
                         .iter()
                         .min_by_key(|alias| {
@@ -363,10 +363,10 @@ impl Bot {
                                 .len()
                         })
                         .ok_or("No technology for grant")?;
-                    DirectiveDecision::Grant(alias.clone())
+                    ResolutionDecision::Grant(alias.clone())
                 }
             };
-            game.resolve_directive(state, board, seat, decision)?;
+            game.resolve_choice(state, board, seat, decision)?;
             return Ok(true);
         }
         if let Some(seat) = game.pending_peace_accords() {
