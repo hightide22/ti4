@@ -5679,3 +5679,40 @@ fn sol_commander_places_infantry_at_the_start_of_a_controlled_ground_combat() {
         .resolve_sol_reinforcement(&mut state, &mut battle, true)
         .is_err());
 }
+
+#[test]
+fn nekro_commander_can_draw_after_gaining_a_third_technology() {
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let seat = 0;
+    game.players[seat].faction = "nekro".into();
+    state.technology.factions.insert(seat, "nekro".into());
+    state
+        .technology
+        .owned
+        .insert(seat, ["amd".into(), "gd".into()].into());
+    assert!(!game.commander_unlocked(&state, seat));
+    game.agenda
+        .directives
+        .push_back(DirectiveChoice::ResearchGrant {
+            seat,
+            options: vec!["st".into()],
+        });
+    game.resolve_directive(
+        &mut state,
+        &board,
+        seat,
+        DirectiveDecision::Grant("st".into()),
+    )
+    .unwrap();
+    assert!(game.commander_unlocked(&state, seat));
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::CommanderActionCard { seat: s }) if *s == seat)
+    );
+    let before = game.players[seat].actions.len();
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(true))
+        .unwrap();
+    assert_eq!(game.players[seat].actions.len(), before + 1);
+}

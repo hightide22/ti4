@@ -752,6 +752,11 @@ impl PlayUi {
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | {faction} commander", seat + 1)
                         }
+                        DirectiveChoice::CommanderActionCard { .. } => {
+                            rows.push(row("Draw 1 action card", Op::DirectivePlace(true)));
+                            rows.push(row("Decline", Op::DirectivePlace(false)));
+                            format!("Seat {} | Nekro commander", seat + 1)
+                        }
                     }
                 } else {
                     "Agenda directive".into()

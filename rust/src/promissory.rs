@@ -352,6 +352,7 @@ impl Game {
         aida: bool,
     ) -> Result<(), &'static str> {
         state.research(seat, alias, planets, aida)?;
+        self.record_technology_gain(state, seat);
         self.queue_revolution_research(state, seat);
         if state.technology.catalog.cards[alias].faction.is_none() {
             for (index, note) in self.notes.iter().enumerate() {
@@ -391,6 +392,7 @@ impl Game {
         let index = self.pending_research_agreements[0].0;
         if play {
             state.gain_technology(holder, &alias)?;
+            self.record_technology_gain(state, holder);
             self.notes[index].holder = self.notes[index].owner;
             self.pending_research_agreements
                 .retain(|(i, _)| *i != index);

@@ -168,6 +168,9 @@ pub enum DirectiveChoice {
         seat: Seat,
         faction: String,
     },
+    CommanderActionCard {
+        seat: Seat,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -190,6 +193,7 @@ impl DirectiveChoice {
             | Self::Reclamation { seat, .. }
             | Self::ResearchGrant { seat, .. }
             | Self::CommanderTradeGood { seat, .. }
+            | Self::CommanderActionCard { seat }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -769,6 +773,7 @@ impl Game {
                     return Err("Invalid technology choice");
                 }
                 next.gain_from_player(seat, gain.source, &gain.alias, gain.token)?;
+                game.record_technology_gain(&next, seat);
                 if combat {
                     game.nekro_singularity_used.insert(seat);
                 }
@@ -793,6 +798,7 @@ impl Game {
                     .chars()
                     .count() as u16;
                 next.gain_technology(seat, &alias)?;
+                game.record_technology_gain(&next, seat);
                 let fleet = next.production.fleet_supply.entry(seat).or_default();
                 *fleet = fleet.saturating_sub(cost);
                 game.agenda.directives.pop_front();
@@ -800,6 +806,12 @@ impl Game {
             (DirectiveChoice::CommanderTradeGood { .. }, DirectiveDecision::Place(gain)) => {
                 if gain {
                     next.production.gain_trade_goods(seat, 1);
+                }
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::CommanderActionCard { .. }, DirectiveDecision::Place(draw)) => {
+                if draw {
+                    game.draw_actions(seat, 1);
                 }
                 game.agenda.directives.pop_front();
             }

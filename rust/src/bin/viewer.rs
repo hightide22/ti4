@@ -144,6 +144,7 @@ async fn main() {
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
+    let commander_action_smoke = args.iter().any(|a| a == "--commander-action-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -246,6 +247,7 @@ async fn main() {
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
+        || commander_action_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -4732,18 +4734,20 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if commander_reward_smoke {
+        if commander_reward_smoke || commander_action_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game
                     .as_mut()
                     .expect("Commander reward smoke test requires a game");
-                g.agenda.directives.push_back(
+                g.agenda.directives.push_back(if commander_action_smoke {
+                    ti4_core::agenda::DirectiveChoice::CommanderActionCard { seat: 0 }
+                } else {
                     ti4_core::agenda::DirectiveChoice::CommanderTradeGood {
                         seat: 0,
                         faction: "titans".into(),
-                    },
-                );
+                    }
+                });
                 play = play_ui::PlayUi::default();
             }
             if frames == 12 {
@@ -4751,7 +4755,11 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data().export_png(
                     &directory
-                        .join("rust-commander-reward-smoke.png")
+                        .join(if commander_action_smoke {
+                            "rust-commander-action-smoke.png"
+                        } else {
+                            "rust-commander-reward-smoke.png"
+                        })
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

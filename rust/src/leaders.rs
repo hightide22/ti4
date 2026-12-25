@@ -193,6 +193,11 @@ impl Game {
                 .iter()
                 .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
             "muaat" => false,
+            "nekro" => state
+                .technology
+                .owned
+                .get(&seat)
+                .is_some_and(|techs| techs.len() >= 3),
             "sol" => {
                 state
                     .planet_owners
@@ -276,6 +281,15 @@ impl Game {
                     seat,
                     faction: faction.into(),
                 });
+        }
+    }
+
+    pub(crate) fn record_technology_gain(&mut self, state: &TacticalState, seat: Seat) {
+        self.refresh_commanders(state);
+        if self.has_unlocked_commander(seat, "nekro") {
+            self.agenda
+                .directives
+                .push_back(crate::agenda::DirectiveChoice::CommanderActionCard { seat });
         }
     }
 

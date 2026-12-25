@@ -1972,6 +1972,7 @@ impl Game {
                 }
                 game.pay(&mut next, seat, &payment, 5, true)?;
                 next.gain_technology(seat, &technology)?;
+                game.record_technology_gain(&next, seat);
             }
             Component::FocusedResearch {
                 technology,

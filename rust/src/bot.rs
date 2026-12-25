@@ -251,6 +251,7 @@ impl Bot {
                 ),
                 DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderTradeGood { .. } => DirectiveDecision::Place(true),
+                DirectiveChoice::CommanderActionCard { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::ResearchGrant { options, .. } => {
                     let alias = options
                         .iter()
