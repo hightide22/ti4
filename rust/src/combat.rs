@@ -108,6 +108,7 @@ pub struct Battle {
     devotion_enabled: [bool; 2],
     devotion_side: Option<usize>,
     devotion_target: Option<(usize, UnitId)>,
+    sol_reinforcement: Option<(usize, Hex, String)>,
 }
 
 impl Battle {
@@ -323,6 +324,7 @@ impl Battle {
             devotion_enabled: [false; 2],
             devotion_side: None,
             devotion_target: None,
+            sol_reinforcement: None,
         })
     }
 
@@ -536,6 +538,34 @@ impl Battle {
 
     pub fn system(&self) -> Option<Hex> {
         self.system
+    }
+    pub fn sol_reinforcement(&self) -> Option<&(usize, Hex, String)> {
+        self.sol_reinforcement.as_ref()
+    }
+    pub(crate) fn offer_sol_reinforcement(&mut self, side: usize, system: Hex, planet: String) {
+        self.sol_reinforcement = Some((side, system, planet));
+    }
+    pub(crate) fn resolve_sol_reinforcement(
+        &mut self,
+        state: &TacticalState,
+        unit: Option<&crate::tactical::Unit>,
+    ) -> Result<(), &'static str> {
+        let (side, _, _) = self
+            .sol_reinforcement
+            .as_ref()
+            .ok_or("No Sol reinforcement window")?;
+        if let Some(unit) = unit {
+            self.sides[*side].insert(
+                unit.id,
+                Combatant::from_unit(unit).ok_or("Missing combat profile")?,
+            );
+            self.participants.push(unit.id);
+        }
+        self.sol_reinforcement = None;
+        if let Some(system) = self.system {
+            self.set_unit_modifiers(state, system);
+        }
+        Ok(())
     }
     pub fn is_space(&self) -> bool {
         self.space
@@ -1098,6 +1128,7 @@ impl Battle {
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
         if side > 1
+            || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
             || self.ambush_side.is_some()
@@ -1356,7 +1387,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.devotion_side.is_some()
+        if self.sol_reinforcement.is_some()
+            || self.devotion_side.is_some()
             || self.devotion_target.is_some()
             || self.barrage_pending()
             || self.harrow_ready()

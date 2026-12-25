@@ -140,6 +140,7 @@ async fn main() {
     let quash_smoke = args.iter().any(|a| a == "--quash-smoke-test");
     let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
+    let sol_commander_smoke = args.iter().any(|a| a == "--sol-commander-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -241,6 +242,7 @@ async fn main() {
         || quash_smoke
         || foresight_smoke
         || devotion_smoke
+        || sol_commander_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -1305,10 +1307,31 @@ async fn main() {
         let munitions_side = battle
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
-        let indoctrination_open = game
+        let sol_pending = battle
+            .as_ref()
+            .is_some_and(|b| b.sol_reinforcement().is_some());
+        let yin_first = game
             .as_ref()
             .zip(battle.as_ref())
-            .is_some_and(|(g, b)| g.indoctrination_options(&tactical, b).is_some());
+            .and_then(|(g, b)| g.indoctrination_options(&tactical, b))
+            .is_some_and(|(side, _, _)| side == 0);
+        let sol_input = sol_pending && !yin_first;
+        if sol_input {
+            if let (Some(g), Some(b)) = (game.as_ref(), battle.as_mut()) {
+                if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D) {
+                    match g.resolve_sol_reinforcement(&mut tactical, b, is_key_pressed(KeyCode::S))
+                    {
+                        Ok(()) => notice = "Sol commander resolved".into(),
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
+        }
+        let indoctrination_open = (!sol_pending || yin_first)
+            && game
+                .as_ref()
+                .zip(battle.as_ref())
+                .is_some_and(|(g, b)| g.indoctrination_options(&tactical, b).is_some());
         if indoctrination_open {
             if let (Some(g), Some(b)) = (game.as_ref(), battle.as_mut()) {
                 if let Some(message) = indoctrination.update(g, &mut tactical, b) {
@@ -1320,6 +1343,7 @@ async fn main() {
             || fire_team.is_some()
             || skilled_retreat.is_some()
             || munitions_side.is_some()
+            || sol_input
             || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
@@ -2519,7 +2543,26 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
-            if let Some(side) = b.devotion_side() {
+            if sol_input && b.sol_reinforcement().is_some() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("SOL COMMANDER | CLAIRE GIBSON", 32.0, 42.0, 28.0, SKYBLUE);
+                if let Some((_, _, planet)) = b.sol_reinforcement() {
+                    draw_text(
+                        &format!("Place 1 infantry on {planet}?"),
+                        32.0,
+                        110.0,
+                        20.0,
+                        WHITE,
+                    );
+                }
+                draw_text(
+                    "S: place infantry | D: decline",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if let Some(side) = b.devotion_side() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("YIN DEVOTION", 32.0, 42.0, 28.0, SKYBLUE);
                 draw_text("Sacrifice a ship", 32.0, 126.0, 20.0, GOLD);
@@ -4617,6 +4660,73 @@ async fn main() {
                         } else {
                             "rust-nekro-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if sol_commander_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Sol commander smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                g.players[1].faction = "sol".into();
+                tactical.technology.factions.insert(1, "sol".into());
+                let (system, planet) = tactical
+                    .planets
+                    .iter()
+                    .find_map(|(&h, p)| p.iter().next().map(|p| (h, p.clone())))
+                    .unwrap();
+                tactical.planet_owners.insert((system, planet.clone()), 1);
+                tactical
+                    .production
+                    .resources
+                    .insert((system, planet.clone()), 12);
+                tactical.units.retain(|_, u| {
+                    u.location
+                        != (Location::Planet {
+                            system,
+                            planet: planet.clone(),
+                        })
+                });
+                let mut infantry = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                for (id, owner) in [(99000, 0), (99001, 1)] {
+                    infantry.id = id;
+                    infantry.owner = owner;
+                    infantry.location = Location::Planet {
+                        system,
+                        planet: planet.clone(),
+                    };
+                    tactical.units.insert(id, infantry.clone());
+                }
+                let b = Battle::ground(&tactical, system, &planet, 0)
+                    .unwrap()
+                    .unwrap();
+                let b = prepare_combat(b, Some(g), &tactical, &board);
+                assert!(b.sol_reinforcement().is_some());
+                battle = Some(b);
+                ground_battle = Some(planet);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-sol-commander-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

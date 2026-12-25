@@ -5614,3 +5614,68 @@ fn l1z1x_commander_ignores_planetary_shields_after_unlocking() {
     }
     assert!(game.commander_unlocked(&state, seat));
 }
+
+#[test]
+fn sol_commander_places_infantry_at_the_start_of_a_controlled_ground_combat() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let attacker = 0;
+    let defender = 1;
+    game.players[defender].faction = "sol".into();
+    state.technology.factions.insert(defender, "sol".into());
+    let (system, planet) = state
+        .planets
+        .iter()
+        .find_map(|(&h, p)| p.iter().next().map(|p| (h, p.clone())))
+        .unwrap();
+    state
+        .planet_owners
+        .insert((system, planet.clone()), defender);
+    state
+        .production
+        .resources
+        .insert((system, planet.clone()), 12);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| {
+        u.location
+            != (Location::Planet {
+                system,
+                planet: planet.clone(),
+            })
+    });
+    for (id, owner) in [(99000, attacker), (99001, defender)] {
+        infantry.id = id;
+        infantry.owner = owner;
+        infantry.location = Location::Planet {
+            system,
+            planet: planet.clone(),
+        };
+        infantry.combat_dice = 1;
+        state.units.insert(id, infantry.clone());
+    }
+    let mut battle = Battle::ground(&state, system, &planet, attacker)
+        .unwrap()
+        .unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    assert!(battle.sol_reinforcement().is_some());
+    assert!(battle.roll([&[1], &[1]], [0, 0]).is_err());
+    let before = state.units.len();
+    game.resolve_sol_reinforcement(&mut state, &mut battle, true)
+        .unwrap();
+    assert_eq!(state.units.len(), before + 1);
+    assert_eq!(battle.dice_count(1), 2);
+    assert!(battle.sol_reinforcement().is_none());
+    assert!(game
+        .resolve_sol_reinforcement(&mut state, &mut battle, true)
+        .is_err());
+}

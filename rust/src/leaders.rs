@@ -193,6 +193,17 @@ impl Game {
                 .iter()
                 .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
             "muaat" => false,
+            "sol" => {
+                state
+                    .planet_owners
+                    .iter()
+                    .filter(|(_, &owner)| owner == seat)
+                    .map(|(key, _)| {
+                        u32::from(state.production.resources.get(key).copied().unwrap_or(0))
+                    })
+                    .sum::<u32>()
+                    >= 12
+            }
             "l1z1x" => {
                 state
                     .units
@@ -292,6 +303,39 @@ impl Game {
         }
     }
 
+    pub fn resolve_sol_reinforcement(
+        &self,
+        state: &mut TacticalState,
+        battle: &mut Battle,
+        place: bool,
+    ) -> Result<(), &'static str> {
+        let (side, system, planet) = battle
+            .sol_reinforcement()
+            .cloned()
+            .ok_or("No Sol reinforcement window")?;
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        let mut next = state.clone();
+        let mut next_battle = battle.clone();
+        let id = if place {
+            if next.planet_owners.get(&(system, planet.clone())) != Some(&seat) {
+                return Err("Planet is no longer controlled");
+            }
+            Self::place_unit(
+                &mut next,
+                seat,
+                crate::tactical::Kind::Infantry,
+                Location::Planet { system, planet },
+            )?;
+            next.units.keys().next_back().copied()
+        } else {
+            None
+        };
+        next_battle.resolve_sol_reinforcement(&next, id.and_then(|id| next.units.get(&id)))?;
+        *state = next;
+        *battle = next_battle;
+        Ok(())
+    }
+
     /// Unlock Winnu when combat begins at Mecatol Rex and apply its combat bonus.
     pub fn prepare_battle(&mut self, state: &TacticalState, board: &Board, battle: &mut Battle) {
         self.nekro_singularity_used.clear();
@@ -299,6 +343,50 @@ impl Game {
         let Some(system) = battle.system() else {
             return;
         };
+        if !battle.is_space() {
+            for side in 0..2 {
+                let Some(seat) = battle.owner(side) else {
+                    continue;
+                };
+                if !self.can_use_commander(state, seat, "sol")
+                    || !state
+                        .production
+                        .profiles
+                        .contains_key(&(seat, crate::tactical::Kind::Infantry))
+                    || crate::production::limit(crate::tactical::Kind::Infantry).is_some_and(
+                        |limit| {
+                            state
+                                .units
+                                .values()
+                                .filter(|u| {
+                                    u.owner == seat && u.kind == crate::tactical::Kind::Infantry
+                                })
+                                .count()
+                                >= limit
+                        },
+                    )
+                {
+                    continue;
+                }
+                let planet = battle
+                    .side(side)
+                    .into_iter()
+                    .flat_map(|s| s.keys())
+                    .find_map(|id| match &state.units.get(id)?.location {
+                        Location::Planet { system: h, planet }
+                            if *h == system
+                                && state.planet_owners.get(&(*h, planet.clone()))
+                                    == Some(&seat) =>
+                        {
+                            Some(planet.clone())
+                        }
+                        _ => None,
+                    });
+                if let Some(planet) = planet {
+                    battle.offer_sol_reinforcement(side, system, planet);
+                }
+            }
+        }
         self.return_antivirus_in_system(state, system);
         self.open_antivirus_window(battle);
         let mecatol = state.planets.get(&system).is_some_and(|p| p.contains("mr"));
