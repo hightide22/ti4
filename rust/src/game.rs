@@ -1589,6 +1589,7 @@ impl Game {
         }
         self.refresh_commanders(state);
         self.collect_pillage(state);
+        self.queue_sardakk_agent(state, seat, activation_target);
         Ok(())
     }
 

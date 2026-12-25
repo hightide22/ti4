@@ -9,6 +9,45 @@ use crate::{
 };
 
 impl Game {
+    pub fn sardakk_agent_planets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        system: crate::hex::Hex,
+    ) -> Vec<(crate::hex::Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && key.0 == system
+                    && !state.planet_info.get(key).is_some_and(|p| p.blocked))
+                .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub(crate) fn queue_sardakk_agent(
+        &mut self,
+        state: &TacticalState,
+        target: Seat,
+        system: crate::hex::Hex,
+    ) {
+        if self.sardakk_agent_planets(state, target, system).is_empty() {
+            return;
+        }
+        if let Some(seat) = self.players.iter().enumerate().find_map(|(seat, p)| {
+            (p.faction == "sardakk" && !self.exhausted_agents.contains(&seat)).then_some(seat)
+        }) {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::SardakkAgent {
+                    seat,
+                    target,
+                    system,
+                });
+        }
+    }
+
     /// Harrugh Gefhara can be used during any of Hacan's production windows.
     pub fn can_use_hacan_hero(&self, seat: Seat) -> bool {
         self.players.get(seat).is_some_and(|p| p.faction == "hacan") && self.hero_unlocked(seat)

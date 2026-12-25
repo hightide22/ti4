@@ -3777,6 +3777,68 @@ fn old_agenda_directives_migrate_to_the_shared_resolution_queue() {
 }
 
 #[test]
+fn sardakk_agent_triggers_at_tactical_end_and_the_active_player_places_infantry() {
+    use ti4_core::{
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::Kind,
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let owner = (active + 1) % game.players.len();
+    game.players[owner].faction = "sardakk".into();
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find_map(|((h, p), &s)| {
+            (s == active && state.production_capacity(active, *h) > 0).then_some((*h, p.clone()))
+        })
+        .unwrap();
+    let before = state
+        .units
+        .values()
+        .filter(|u| u.owner == active && u.kind == Kind::Infantry)
+        .count();
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::SardakkAgent { seat, target, .. }) if *seat == owner && *target == active)
+    );
+    assert!(game
+        .resolve_choice(&mut state, &board, active, ResolutionDecision::Place(true))
+        .is_err());
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(game.pending_resolution().is_some());
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            active,
+            ResolutionDecision::Planet(system, "invalid".into())
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        active,
+        ResolutionDecision::Planet(system, planet),
+    )
+    .unwrap();
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == active && u.kind == Kind::Infantry)
+            .count(),
+        before + 2
+    );
+    assert!(game.pending_resolution().is_none());
+}
+
+#[test]
 fn empyrean_hero_places_frontiers_and_explores_only_with_its_ships() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};

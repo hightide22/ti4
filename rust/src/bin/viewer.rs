@@ -127,6 +127,7 @@ async fn main() {
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
+    let sardakk_agent_smoke = args.iter().any(|a| a == "--sardakk-agent-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
@@ -281,6 +282,7 @@ async fn main() {
     };
     if game_smoke
         || hacan_hero_smoke
+        || sardakk_agent_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -5319,6 +5321,29 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if sardakk_agent_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Sardakk smoke test needs a game");
+                let system = tactical.planet_owners.keys().next().unwrap().0;
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::SardakkAgent {
+                        seat: 0,
+                        target: 1,
+                        system,
+                    });
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-sardakk-agent-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

@@ -105,6 +105,15 @@ pub enum ResolutionChoice {
         seat: Seat,
         target: Seat,
     },
+    SardakkAgent {
+        seat: Seat,
+        target: Seat,
+        system: Hex,
+    },
+    SardakkInfantry {
+        seat: Seat,
+        system: Hex,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -138,6 +147,8 @@ impl ResolutionChoice {
             | Self::NekroAgent { seat }
             | Self::ArborecAgent { seat, .. }
             | Self::NaazAgent { seat, .. }
+            | Self::SardakkAgent { seat, .. }
+            | Self::SardakkInfantry { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -234,6 +245,52 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (
+                ResolutionChoice::SardakkAgent { target, system, .. },
+                ResolutionDecision::Place(use_agent),
+            ) => {
+                if use_agent {
+                    if game.sardakk_agent_planets(&next, target, system).is_empty() {
+                        return Err("No eligible planet for Sardakk agent");
+                    }
+                    game.exhausted_agents.insert(seat);
+                }
+                game.resolutions.pop_front();
+                if use_agent {
+                    game.resolutions
+                        .push_front(ResolutionChoice::SardakkInfantry {
+                            seat: target,
+                            system,
+                        });
+                }
+            }
+            (
+                ResolutionChoice::SardakkInfantry { system, .. },
+                ResolutionDecision::Planet(h, planet),
+            ) => {
+                if h != system
+                    || !game
+                        .sardakk_agent_planets(&next, seat, system)
+                        .contains(&(h, planet.clone()))
+                {
+                    return Err("Choose a controlled planet in the active system");
+                }
+                for _ in 0..2 {
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        Kind::Infantry,
+                        Location::Planet {
+                            system: h,
+                            planet: planet.clone(),
+                        },
+                    )?;
+                }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::SardakkInfantry { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::NaazAgent { target, .. },
                 ResolutionDecision::Planet(system, planet),

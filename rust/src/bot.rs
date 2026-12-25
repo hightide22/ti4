@@ -182,6 +182,16 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::SardakkAgent { target, .. } => {
+                    ResolutionDecision::Place(*target == seat)
+                }
+                ResolutionChoice::SardakkInfantry { system, .. } => game
+                    .sardakk_agent_planets(state, seat, *system)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |(h, p)| {
+                        ResolutionDecision::Planet(h, p)
+                    }),
                 ResolutionChoice::NaazAgent { target, .. } => {
                     if *target == seat {
                         game.naaz_agent_planets(state, *target)

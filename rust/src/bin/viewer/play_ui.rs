@@ -729,6 +729,24 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::SardakkAgent { target, .. } => {
+                            rows.push(row(
+                                format!("Exhaust agent for seat {}", target + 1),
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Keep agent ready", Op::DirectivePlace(false)));
+                            format!("Seat {} | Sardakk agent", seat + 1)
+                        }
+                        ResolutionChoice::SardakkInfantry { system, .. } => {
+                            for (h, p) in game.sardakk_agent_planets(state, seat, *system) {
+                                rows.push(row(
+                                    format!("Place 2 infantry on {p}"),
+                                    Op::DirectivePlanet(h, p),
+                                ));
+                            }
+                            rows.push(row("Decline placement", Op::DirectiveGain(None)));
+                            format!("Seat {} | Sardakk agent placement", seat + 1)
+                        }
                         ResolutionChoice::NaazAgent { target, .. } => {
                             for (system, planet) in game.naaz_agent_planets(state, *target) {
                                 rows.push(row(
