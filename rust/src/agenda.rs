@@ -67,6 +67,7 @@ const SUPPORTED: &[&str] = &[
     "prophecy",
     "checks",
     "revolution",
+    "warrant",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -1528,6 +1529,11 @@ impl Game {
                 self.players[seat].points = self.players[seat].points.saturating_add(1);
             }
             "secret" => self.draw_secret(elected.ok_or("Missing elected player")?),
+            "warrant" => {
+                let seat = elected.ok_or("Missing elected player")?;
+                self.draw_secret(seat);
+                self.draw_secret(seat);
+            }
             "minister_antiquities" => self.draw_relic(elected.ok_or("Missing elected player")?),
             "plowshares" => {
                 if outcome == "for" {

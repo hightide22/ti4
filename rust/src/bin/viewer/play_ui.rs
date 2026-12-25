@@ -12,6 +12,7 @@ use ti4_core::{
 #[derive(Clone)]
 enum Mode {
     Idle,
+    PublicSecrets,
     StartingSecret,
     DiscardSecret,
     DiscardAction,
@@ -80,6 +81,7 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    ReadOnly,
     StartingSecret(String),
     DiscardSecret(String),
     DiscardAction(usize),
@@ -211,6 +213,9 @@ impl Default for PlayUi {
 }
 
 impl PlayUi {
+    pub fn show_public_secrets(&mut self) {
+        self.mode(Mode::PublicSecrets);
+    }
     pub fn show_draft_recipient(&mut self, card: u8) {
         self.mode(Mode::DraftRecipient(card));
     }
@@ -341,6 +346,28 @@ impl PlayUi {
         let mut rows = Vec::new();
         let title = match &self.mode {
             Mode::Idle => String::new(),
+            Mode::PublicSecrets => {
+                for (seat, player) in game.players.iter().enumerate() {
+                    if game.agenda.owned_by("warrant", seat) {
+                        for card in &player.secrets {
+                            rows.push(row(
+                                format!("{} | {}", player.faction, card.name),
+                                Op::ReadOnly,
+                            ));
+                        }
+                        for card in &player.scored_secrets {
+                            rows.push(row(
+                                format!("{} | {} (scored)", player.faction, card.name),
+                                Op::ReadOnly,
+                            ));
+                        }
+                    }
+                }
+                if rows.is_empty() {
+                    rows.push(row("No revealed secret objectives", Op::ReadOnly));
+                }
+                "Public secret objectives".into()
+            }
             Mode::StartingSecret => {
                 if let Some((seat, cards)) = game.starting_secret_choice() {
                     for card in cards {
@@ -2357,6 +2384,7 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::ReadOnly => {}
             Op::StartingSecret(alias) => {
                 if let Some((seat, _)) = game.starting_secret_choice() {
                     match game.choose_starting_secret(seat, &alias) {
@@ -3017,6 +3045,7 @@ impl PlayUi {
                 | Mode::Antivirus
                 | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
+                Mode::PublicSecrets => self.mode(Mode::Idle),
                 Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::Freelancers => self.mode(Mode::Explore),
@@ -3216,6 +3245,7 @@ impl PlayUi {
                 "Select outcome | Enter: cast 1 vote | D: abstain"
             }
             Mode::Agenda => "Select outcome and planets | Enter: vote | D: abstain",
+            Mode::PublicSecrets => "Public information | Esc: close",
             Mode::DiscardAction => "Click / Space / Enter: discard card | Arrows: navigate",
             Mode::StartingSecret | Mode::DiscardSecret => {
                 "Click / Space / Enter: choose objective | Arrows: navigate"

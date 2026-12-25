@@ -140,6 +140,7 @@ async fn main() {
     let quash_smoke = args.iter().any(|a| a == "--quash-smoke-test");
     let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
+    let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -238,6 +239,7 @@ async fn main() {
         || quash_smoke
         || foresight_smoke
         || devotion_smoke
+        || warrant_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -657,6 +659,14 @@ async fn main() {
             } else if macroquad::prelude::is_key_pressed(KeyCode::D) {
                 ceasefire_prompt = None;
             }
+        }
+        if play.is_idle()
+            && activation.is_none()
+            && battle.is_none()
+            && game.is_some()
+            && macroquad::prelude::is_key_pressed(KeyCode::I)
+        {
+            play.show_public_secrets();
         }
         let modal = ceasefire_input
             || bot_acted
@@ -2143,7 +2153,7 @@ async fn main() {
             "M: move | C: cancel | V: cards",
             "L: land | P: production",
             "Enter: finish movement",
-            "Wheel: zoom | F: fit",
+            "F: fit | I: public info",
             if game.is_some() {
                 "E: end | X: actions | G: agent"
             } else {
@@ -4605,6 +4615,34 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if warrant_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Search Warrant smoke test requires a game");
+                let index = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .position(|c| c.alias == "warrant")
+                    .unwrap();
+                let card = g.agenda.deck.remove(index);
+                g.agenda.laws.push(ti4_core::agenda::Law {
+                    card,
+                    target: "player:0".into(),
+                });
+                play = play_ui::PlayUi::default();
+                play.show_public_secrets();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-warrant-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

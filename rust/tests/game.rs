@@ -5310,3 +5310,49 @@ fn signal_jamming_places_an_opponents_token_without_accepting_invalid_targets() 
     assert!(state.tokens[&h].contains(&target));
     assert!(game.players[seat].actions.is_empty());
 }
+
+#[test]
+fn search_warrant_draws_two_and_reveals_only_the_elected_players_objectives() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let get = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![get("economic_equality"), get("warrant")];
+    enter_agenda(&board, &mut state, &mut game);
+    let voter = game.agenda.current(game.speaker).unwrap();
+    let target = (voter + 1) % game.players.len();
+    let before = game.players[target].secrets.len();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == voter && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(
+        &mut state,
+        &board,
+        voter,
+        Some(&format!("player:{target}")),
+        &[planet].into(),
+    )
+    .unwrap();
+    while game.agenda.session.as_ref().is_some_and(|s| s.number == 1) {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    assert_eq!(game.players[target].secrets.len(), before + 2);
+    assert!(game.agenda.owned_by("warrant", target));
+    assert!(!game.agenda.owned_by("warrant", voter));
+    assert_eq!(game.pending_secret_discard(), None);
+}
