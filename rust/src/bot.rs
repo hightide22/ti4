@@ -167,6 +167,13 @@ impl Bot {
             game.resolve_research_agreement(state, holder, true)?;
             return Ok(true);
         }
+        if let Some((holder, _)) = game.pending_cybernetic_enhancements() {
+            if holder == human {
+                return Ok(false);
+            }
+            game.resolve_cybernetic_enhancements(holder, true)?;
+            return Ok(true);
+        }
         if let Some((_, holder, _)) = game.pending_political_secret() {
             if holder == human {
                 return Ok(false);

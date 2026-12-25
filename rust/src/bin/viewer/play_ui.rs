@@ -25,6 +25,7 @@ enum Mode {
     HacanAgent(Seat),
     TradeAgreement,
     ResearchAgreement,
+    CyberneticEnhancements,
     PoliticalSecret,
     Terraform(usize),
     Freelancers,
@@ -91,6 +92,7 @@ enum Op {
     TradeNote(bool, usize),
     TradeAgreement(bool),
     ResearchAgreement(bool),
+    CyberneticEnhancements(bool),
     PoliticalSecret(bool),
     PlayTradeConvoys(usize),
     OpenTerraform(usize),
@@ -503,6 +505,18 @@ impl PlayUi {
                     format!("Seat {} | Gain {}", holder + 1, technology)
                 } else {
                     "Research Agreement".into()
+                }
+            }
+            Mode::CyberneticEnhancements => {
+                if let Some((holder, _)) = game.pending_cybernetic_enhancements() {
+                    rows.push(row(
+                        "Gain one additional command token",
+                        Op::CyberneticEnhancements(true),
+                    ));
+                    rows.push(row("Keep the note", Op::CyberneticEnhancements(false)));
+                    format!("Seat {} | Cybernetic Enhancements", holder + 1)
+                } else {
+                    "Cybernetic Enhancements".into()
                 }
             }
             Mode::PoliticalSecret => {
@@ -2139,6 +2153,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::CyberneticEnhancements(play) => {
+                if let Some((holder, _)) = game.pending_cybernetic_enhancements() {
+                    match game.resolve_cybernetic_enhancements(holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PoliticalSecret(play) => {
                 if let Some((_, holder, _)) = game.pending_political_secret() {
                     match game.resolve_political_secret(holder, play) {
@@ -2358,6 +2380,11 @@ impl PlayUi {
         {
             self.mode(Mode::ResearchAgreement);
         }
+        if game.pending_cybernetic_enhancements().is_some()
+            && !matches!(self.mode, Mode::CyberneticEnhancements)
+        {
+            self.mode(Mode::CyberneticEnhancements);
+        }
         if game.pending_political_secret().is_some() && !matches!(self.mode, Mode::PoliticalSecret)
         {
             self.mode(Mode::PoliticalSecret);
@@ -2488,6 +2515,7 @@ impl PlayUi {
             match self.mode.clone() {
                 Mode::TradeAgreement
                 | Mode::ResearchAgreement
+                | Mode::CyberneticEnhancements
                 | Mode::PoliticalSecret
                 | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
@@ -2515,6 +2543,7 @@ impl PlayUi {
                         | Mode::Strategies
                         | Mode::TradeAgreement
                         | Mode::ResearchAgreement
+                        | Mode::CyberneticEnhancements
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait
                         | Mode::Status(_)

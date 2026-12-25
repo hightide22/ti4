@@ -1187,6 +1187,90 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
 }
 
 #[test]
+fn cybernetic_enhancements_adds_one_status_token_before_allocation() {
+    use ti4_core::promissory::{Kind, Note};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let holder = game.turns.active();
+    let owner = (holder + 1) % game.players.len();
+    let index = game.notes.len();
+    game.notes.push(Note {
+        kind: Kind::CyberneticEnhancements,
+        owner,
+        holder,
+        in_play: false,
+        attached_planet: None,
+    });
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    while game.action_secret_window().is_some() {
+        game.decline_action_secret().unwrap();
+    }
+    game.finish_status(&mut state).unwrap();
+    assert_eq!(
+        game.pending_cybernetic_enhancements(),
+        Some((holder, owner))
+    );
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    assert_eq!(
+        ti4_core::save::decode(&board, &snapshot)
+            .unwrap()
+            .0
+            .pending_cybernetic_enhancements(),
+        Some((holder, owner))
+    );
+    assert!(game
+        .allocate_status(
+            &mut state,
+            holder,
+            Allocation {
+                tactical: 2,
+                ..Default::default()
+            }
+        )
+        .is_err());
+    assert!(game.resolve_cybernetic_enhancements(owner, true).is_err());
+    game.resolve_cybernetic_enhancements(holder, true).unwrap();
+    assert_eq!(game.notes[index].holder, owner);
+    while let Some((seat, count)) = game.pending_allocation() {
+        if seat == holder {
+            assert_eq!(
+                count,
+                3 + u8::from(game.players[holder].faction == "sol")
+                    + u8::from(state.technology.has(holder, "hm"))
+            );
+        }
+        game.allocate_status(
+            &mut state,
+            seat,
+            Allocation {
+                tactical: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    game.next_round(&board).unwrap();
+}
+
+#[test]
 fn faction_notes_belong_only_to_their_faction() {
     use ti4_core::promissory::Kind;
     let Some((_, _, mut game)) = setup() else {

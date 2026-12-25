@@ -18,6 +18,7 @@ pub enum Kind {
     TradeConvoys,
     Terraform,
     ResearchAgreement,
+    CyberneticEnhancements,
     Unavailable,
 }
 
@@ -32,6 +33,7 @@ impl Kind {
             Self::TradeConvoys => "Trade Convoys",
             Self::Terraform => "Terraform",
             Self::ResearchAgreement => "Research Agreement",
+            Self::CyberneticEnhancements => "Cybernetic Enhancements",
             Self::Unavailable => "Unavailable",
         }
     }
@@ -41,6 +43,7 @@ impl Kind {
             Self::TradeConvoys => Some("hacan"),
             Self::Terraform => Some("titans"),
             Self::ResearchAgreement => Some("jolnar"),
+            Self::CyberneticEnhancements => Some("l1z1x"),
             _ => None,
         }
     }
@@ -90,6 +93,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
         Kind::TradeConvoys,
         Kind::Terraform,
         Kind::ResearchAgreement,
+        Kind::CyberneticEnhancements,
     ] {
         for (owner, faction) in factions.iter().enumerate() {
             if kind.faction().is_some_and(|f| f != faction) {
@@ -109,6 +113,38 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
 }
 
 impl Game {
+    pub fn pending_cybernetic_enhancements(&self) -> Option<(Seat, Seat)> {
+        let index = *self.pending_cybernetic.first()?;
+        let note = self.notes.get(index)?;
+        Some((note.holder, note.owner))
+    }
+
+    pub fn resolve_cybernetic_enhancements(
+        &mut self,
+        holder: Seat,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        let (recipient, _) = self
+            .pending_cybernetic_enhancements()
+            .ok_or("No Cybernetic Enhancements window")?;
+        if recipient != holder {
+            return Err("This note belongs to another player");
+        }
+        let index = self.pending_cybernetic[0];
+        if play {
+            let pending = self
+                .status_pending
+                .as_mut()
+                .ok_or("Status allocation unavailable")?;
+            *pending
+                .get_mut(&holder)
+                .ok_or("Status allocation unavailable")? += 1;
+            self.notes[index].holder = self.notes[index].owner;
+        }
+        self.pending_cybernetic.remove(0);
+        Ok(())
+    }
+
     /// Research is distinct from gaining a technology without research.
     pub(crate) fn research_technology(
         &mut self,

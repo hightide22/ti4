@@ -444,6 +444,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_research_agreements: Vec<(usize, String)>,
     #[serde(default)]
+    pub(crate) pending_cybernetic: Vec<usize>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -469,7 +471,7 @@ pub struct Game {
     action_card_discards: Vec<Seat>,
     #[serde(default)]
     mitosis: Vec<Seat>,
-    status_pending: Option<BTreeMap<Seat, u8>>,
+    pub(crate) status_pending: Option<BTreeMap<Seat, u8>>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
     pub(crate) rng: u64,
@@ -548,6 +550,7 @@ impl Game {
             pending_trade_agreements: Vec::new(),
             pending_political_secrets: Vec::new(),
             pending_research_agreements: Vec::new(),
+            pending_cybernetic: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -3497,6 +3500,18 @@ impl Game {
             }) + u16::from(self.players[seat].faction == "sol");
             pending.insert(seat, self.reinforcements(state, seat).min(gain) as u8);
         }
+        self.pending_cybernetic = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(index, note)| {
+                (note.kind == crate::promissory::Kind::CyberneticEnhancements
+                    && note.holder != note.owner
+                    && !note.in_play
+                    && self.reinforcements(state, note.holder) > u16::from(pending[&note.holder]))
+                .then_some(index)
+            })
+            .collect();
         self.status_pending = Some(pending);
         Ok(())
     }
@@ -3519,7 +3534,10 @@ impl Game {
         seat: Seat,
         allocation: Allocation,
     ) -> Result<(), &'static str> {
-        if state.fleet_violation().is_some() || self.has_pending_discards() {
+        if state.fleet_violation().is_some()
+            || self.has_pending_discards()
+            || self.pending_cybernetic_enhancements().is_some()
+        {
             return Err("Resolve card discards first");
         }
         let pending = self.status_pending.as_ref().ok_or("No status allocation")?;
@@ -3535,6 +3553,7 @@ impl Game {
 
     pub fn next_round(&mut self, board: &Board) -> Result<(), &'static str> {
         if self.has_pending_discards()
+            || self.pending_cybernetic_enhancements().is_some()
             || self.status_pending.is_none()
             || self.pending_allocation().is_some()
         {

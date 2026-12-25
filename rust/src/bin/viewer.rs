@@ -138,6 +138,7 @@ async fn main() {
     let terraform_smoke = args.iter().any(|a| a == "--terraform-smoke-test");
     let trait_smoke = args.iter().any(|a| a == "--exploration-trait-smoke-test");
     let research_note_smoke = args.iter().any(|a| a == "--research-agreement-smoke-test");
+    let cybernetic_smoke = args.iter().any(|a| a == "--cybernetic-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -222,6 +223,7 @@ async fn main() {
         || terraform_smoke
         || trait_smoke
         || research_note_smoke
+        || cybernetic_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2887,6 +2889,57 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-indoctrination-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if cybernetic_smoke {
+            frames += 1;
+            if frames == 1 {
+                use ti4_core::promissory::{Kind, Note};
+                let g = game.as_mut().expect("Cybernetic smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let holder = g.turns.active();
+                let owner = (holder + 1) % g.players.len();
+                g.notes.push(Note {
+                    kind: Kind::CyberneticEnhancements,
+                    owner,
+                    holder,
+                    in_play: false,
+                    attached_planet: None,
+                });
+                loop {
+                    let seat = g.turns.active();
+                    if let Some(card) = g
+                        .turns
+                        .cards(seat)
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .find(|&c| !g.turns.used(seat, c))
+                    {
+                        g.turns.use_strategy(card, false).unwrap();
+                    }
+                    g.end_turn(&tactical).unwrap();
+                    if g.turns.phase() == &ti4_core::turns::Phase::Status {
+                        break;
+                    }
+                }
+                while g.action_secret_window().is_some() {
+                    g.decline_action_secret().unwrap();
+                }
+                g.finish_status(&mut tactical).unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-cybernetic-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);
