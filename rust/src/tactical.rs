@@ -102,6 +102,7 @@ pub(crate) struct TacticalEffects {
     pub blitz: bool,
     pub bunker: BTreeSet<Seat>,
     pub disabled_pds: BTreeSet<Seat>,
+    pub ignore_planetary_shield: Option<Seat>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -95,16 +95,17 @@ impl FireWindow {
     }
 
     pub fn bombard_targets(state: &TacticalState, system: Hex, active: Seat) -> Vec<String> {
-        let disables_shields = state.units.values().any(|u| {
-            u.owner == active
-                && u.kind.is_ship()
-                && u.location == Location::Space(system)
-                && state
-                    .production
-                    .profiles
-                    .get(&(u.owner, u.kind))
-                    .is_some_and(|p| p.disables_planetary_shield)
-        });
+        let disables_shields = state.effects.ignore_planetary_shield == Some(active)
+            || state.units.values().any(|u| {
+                u.owner == active
+                    && u.kind.is_ship()
+                    && u.location == Location::Space(system)
+                    && state
+                        .production
+                        .profiles
+                        .get(&(u.owner, u.kind))
+                        .is_some_and(|p| p.disables_planetary_shield)
+            });
         let mut planets = BTreeSet::new();
         for u in state
             .units

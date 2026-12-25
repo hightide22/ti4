@@ -1003,7 +1003,11 @@ impl Game {
         if !self.can_act(state) {
             return Err("Tactical action unavailable");
         }
-        state.activate(board, self.turns.active(), target)
+        let seat = self.turns.active();
+        let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
+        let activation = state.activate(board, seat, target)?;
+        state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
+        Ok(activation)
     }
 
     pub fn silence_origins(&self, state: &TacticalState, seat: Seat) -> Vec<Hex> {

@@ -5546,3 +5546,71 @@ fn titans_commander_rewards_production_after_five_structures() {
     assert_eq!(state.production.trade_goods[&seat], before);
     game.finish_tactical(&mut state, activation).unwrap();
 }
+
+#[test]
+fn l1z1x_commander_ignores_planetary_shields_after_unlocking() {
+    use ti4_core::{
+        fire::FireWindow,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let enemy = (seat + 1) % game.players.len();
+    game.players[seat].faction = "l1z1x".into();
+    state.technology.factions.insert(seat, "l1z1x".into());
+    let (system, planet) = state
+        .planets
+        .iter()
+        .find_map(|(&h, p)| {
+            (!board.is_home_system(h))
+                .then(|| p.iter().next().map(|p| (h, p.clone())))
+                .flatten()
+        })
+        .unwrap();
+    let template = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| !matches!(&u.location, Location::Space(h) if *h == system)
+        && !matches!(&u.location, Location::Planet { system: h, planet: p } if *h == system && p == &planet));
+    for id in 99000..99004 {
+        let mut unit = template.clone();
+        unit.id = id;
+        unit.owner = seat;
+        unit.kind = Kind::Dreadnought;
+        unit.location = Location::Space(system);
+        state.units.insert(id, unit);
+    }
+    for (id, kind) in [(99004, Kind::Pds), (99005, Kind::Infantry)] {
+        let mut unit = template.clone();
+        unit.id = id;
+        unit.owner = enemy;
+        unit.kind = kind;
+        unit.location = Location::Planet {
+            system,
+            planet: planet.clone(),
+        };
+        state.units.insert(id, unit);
+    }
+    state
+        .production
+        .profiles
+        .get_mut(&(enemy, Kind::Pds))
+        .unwrap()
+        .planetary_shield = true;
+    state.production.fleet_supply.insert(seat, 10);
+    assert!(game.commander_unlocked(&state, seat));
+    assert!(FireWindow::bombard_targets(&state, system, seat).is_empty());
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(FireWindow::bombard_targets(&state, system, seat).contains(&planet));
+    game.finish_tactical(&mut state, activation).unwrap();
+    for id in 99000..99004 {
+        state.units.remove(&id);
+    }
+    assert!(game.commander_unlocked(&state, seat));
+}

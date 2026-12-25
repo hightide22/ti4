@@ -193,6 +193,14 @@ impl Game {
                 .iter()
                 .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
             "muaat" => false,
+            "l1z1x" => {
+                state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == seat && u.kind == crate::tactical::Kind::Dreadnought)
+                    .count()
+                    >= 4
+            }
             "titans" => {
                 state
                     .units
