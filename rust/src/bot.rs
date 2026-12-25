@@ -739,6 +739,33 @@ impl Bot {
                     game.component(state, board, Component::EmpyreanHero)?;
                     return Ok(true);
                 }
+                if game.turns.actions_taken() == 0 && game.can_use_jolnar_hero(state, seat) {
+                    let preferred = ["lwd", "gd", "st", "amd", "aida"];
+                    let swap = state
+                        .technology
+                        .owned
+                        .get(&seat)
+                        .into_iter()
+                        .flatten()
+                        .filter(|from| !preferred.contains(&from.as_str()))
+                        .find_map(|from| {
+                            let options = state.technology_swap_targets(seat, from);
+                            preferred
+                                .iter()
+                                .find(|to| options.iter().any(|o| o == **to))
+                                .map(|to| (from.clone(), (*to).to_string()))
+                        });
+                    if let Some(swap) = swap {
+                        game.component(
+                            state,
+                            board,
+                            Component::JolNarHero {
+                                replacements: vec![swap],
+                            },
+                        )?;
+                        return Ok(true);
+                    }
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

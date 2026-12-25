@@ -281,6 +281,9 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    JolNarHero {
+        replacements: Vec<(String, String)>,
+    },
     SolHero,
     NomadHero,
     LetnevHero,
@@ -2342,6 +2345,13 @@ impl Game {
                 for h in systems {
                     Self::place_unit(&mut next, seat, Kind::Fighter, Location::Space(h))?;
                 }
+            }
+            Component::JolNarHero { replacements } => {
+                if !game.can_use_jolnar_hero(&next, seat) {
+                    return Err("Genetic Memory unavailable");
+                }
+                next.replace_technologies(seat, &replacements)?;
+                game.purged_heroes.insert(seat);
             }
             Component::SolHero => {
                 if !game.can_use_sol_hero(&next, seat) {

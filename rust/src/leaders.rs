@@ -9,6 +9,16 @@ use crate::{
 };
 
 impl Game {
+    pub fn can_use_jolnar_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.faction == "jolnar")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+    }
+
     pub fn sardakk_agent_planets(
         &self,
         state: &TacticalState,

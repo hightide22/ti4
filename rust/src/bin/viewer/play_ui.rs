@@ -84,6 +84,8 @@ struct Form {
     units: Vec<u64>,
     trade: TradeOffer,
     agent_target: Option<Seat>,
+    swap_from: Option<String>,
+    technology_swaps: Vec<(String, String)>,
 }
 
 #[derive(Clone)]
@@ -171,6 +173,10 @@ enum Op {
     Public(String),
     Build(Kind, i8),
     HacanHero,
+    SwapFrom(String),
+    SwapTo(String),
+    RemoveSwap(usize),
+    CancelSwap,
     Ground(String),
     Submit,
     Skip,
@@ -1307,6 +1313,9 @@ impl PlayUi {
                         Op::Component("empyrean_hero".into()),
                     ));
                 }
+                if game.can_use_jolnar_hero(state, seat) {
+                    rows.push(row("Genetic Memory", Op::Component("jolnar_hero".into())));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1393,6 +1402,50 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "jolnar_hero" => {
+                        for (i, (from, to)) in self.form.technology_swaps.iter().enumerate() {
+                            rows.push(row(
+                                format!("Remove replacement {from} -> {to}"),
+                                Op::RemoveSwap(i),
+                            ));
+                        }
+                        if let Some(from) = &self.form.swap_from {
+                            for to in state.technology_swap_targets(seat, from) {
+                                if !self
+                                    .form
+                                    .technology_swaps
+                                    .iter()
+                                    .any(|(_, chosen)| chosen == &to)
+                                {
+                                    let name = &state.technology.catalog.cards[&to].name;
+                                    rows.push(row(
+                                        format!("Replace {from} with {name}"),
+                                        Op::SwapTo(to),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Choose another technology", Op::CancelSwap));
+                        } else if let Some(owned) = state.technology.owned.get(&seat) {
+                            for from in owned {
+                                if !self
+                                    .form
+                                    .technology_swaps
+                                    .iter()
+                                    .any(|(chosen, _)| chosen == from)
+                                    && !state.technology_swap_targets(seat, from).is_empty()
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "Select technology to replace: {}",
+                                            state.technology.catalog.cards[from].name
+                                        ),
+                                        Op::SwapFrom(from.clone()),
+                                    ));
+                                }
+                            }
+                        }
+                        rows.push(row("Confirm replacements and purge hero", Op::Submit));
+                    }
                     "empyrean_hero" => {
                         rows.push(row(
                             "Place and explore frontier tokens, then purge the hero",
@@ -2630,6 +2683,9 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "jolnar_hero" => Some(Component::JolNarHero {
+                        replacements: self.form.technology_swaps.clone(),
+                    }),
                     "sol_hero" => Some(Component::SolHero),
                     "nomad_hero" => Some(Component::NomadHero),
                     "letnev_hero" => Some(Component::LetnevHero),
@@ -3460,6 +3516,18 @@ impl PlayUi {
                     self.form.production.trade_goods = 0;
                 }
             }
+            Op::SwapFrom(from) => self.form.swap_from = Some(from),
+            Op::SwapTo(to) => {
+                if let Some(from) = self.form.swap_from.take() {
+                    self.form.technology_swaps.push((from, to));
+                }
+            }
+            Op::RemoveSwap(index) => {
+                if index < self.form.technology_swaps.len() {
+                    self.form.technology_swaps.remove(index);
+                }
+            }
+            Op::CancelSwap => self.form.swap_from = None,
             Op::Ground(p) => self.form.production.planet = Some(p),
             Op::Submit => self.submit(game, state, board),
             Op::Skip => match self.mode.clone() {

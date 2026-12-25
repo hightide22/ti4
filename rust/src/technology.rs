@@ -30,6 +30,13 @@ impl Technology {
     pub fn is_upgrade(&self) -> bool {
         self.types.iter().any(|t| t == "UNITUPGRADE")
     }
+
+    fn shares_color(&self, other: &Self) -> bool {
+        self.types
+            .iter()
+            .filter_map(|t| color(t))
+            .any(|c| other.types.iter().filter_map(|t| color(t)).any(|d| c == d))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -152,6 +159,59 @@ impl Research {
 }
 
 impl TacticalState {
+    /// Technologies eligible for a single replacement by Genetic Memory.
+    pub fn technology_swap_targets(&self, seat: Seat, from: &str) -> Vec<String> {
+        let Some(old) = self.technology.catalog.cards.get(from) else {
+            return Vec::new();
+        };
+        if !self.technology.has(seat, from) || old.is_upgrade() {
+            return Vec::new();
+        }
+        self.technology
+            .catalog
+            .cards
+            .values()
+            .filter(|card| {
+                !card.is_upgrade()
+                    && card.faction.is_none()
+                    && old.shares_color(card)
+                    && self.technology.can_gain(seat, &card.alias)
+            })
+            .map(|card| card.alias.clone())
+            .collect()
+    }
+
+    /// Apply all replacements together. A returned technology cannot be taken again.
+    pub(crate) fn replace_technologies(
+        &mut self,
+        seat: Seat,
+        swaps: &[(String, String)],
+    ) -> Result<(), &'static str> {
+        let mut returned = BTreeSet::new();
+        let mut gained = BTreeSet::new();
+        for (from, to) in swaps {
+            if !returned.insert(from.clone())
+                || !gained.insert(to.clone())
+                || !self.technology_swap_targets(seat, from).contains(to)
+            {
+                return Err("Invalid technology replacement");
+            }
+        }
+        let mut next = self.clone();
+        for from in returned {
+            next.technology.owned.entry(seat).or_default().remove(&from);
+            next.technology.exhausted.remove(&(seat, from.clone()));
+            if from == "st" {
+                next.production.sarween.remove(&seat);
+            }
+        }
+        for (_, to) in swaps {
+            next.gain_technology(seat, to)?;
+        }
+        *self = next;
+        Ok(())
+    }
+
     /// Find a legal research payment for a computer player, preferring fewer
     /// specialty planets. Each candidate is validated by the normal research path.
     pub fn find_research_plan(&self, seat: Seat) -> Option<(String, Vec<String>, bool)> {

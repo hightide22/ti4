@@ -3839,6 +3839,53 @@ fn sardakk_agent_triggers_at_tactical_end_and_the_active_player_places_infantry(
 }
 
 #[test]
+fn jolnar_hero_replaces_technologies_simultaneously_and_removes_old_effects() {
+    use ti4_core::game::Component;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "jolnar".into();
+    state.technology.factions.insert(seat, "jolnar".into());
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    if !state.technology.has(seat, "st") {
+        state.gain_technology(seat, "st").unwrap();
+    }
+    let to = state
+        .technology_swap_targets(seat, "st")
+        .into_iter()
+        .next()
+        .unwrap();
+    let swap = ("st".to_string(), to.clone());
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::JolNarHero {
+                replacements: vec![swap.clone(), swap.clone()]
+            }
+        )
+        .is_err());
+    assert!(game.can_use_jolnar_hero(&state, seat));
+    assert!(state.technology.has(seat, "st"));
+    game.component(
+        &mut state,
+        &board,
+        Component::JolNarHero {
+            replacements: vec![swap],
+        },
+    )
+    .unwrap();
+    assert!(!state.technology.has(seat, "st"));
+    assert!(!state.production.sarween.contains(&seat));
+    assert!(state.technology.has(seat, &to));
+    assert!(!game.can_use_jolnar_hero(&state, seat));
+}
+
+#[test]
 fn empyrean_hero_places_frontiers_and_explores_only_with_its_ships() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};
