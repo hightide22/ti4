@@ -131,11 +131,13 @@ async fn main() {
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
     let artifact_smoke = args.iter().any(|a| a == "--artifact-smoke-test");
     let redistribution_smoke = args.iter().any(|a| a == "--redistribution-smoke-test");
+    let classified_smoke = args.iter().any(|a| a == "--classified-smoke-test");
     let agenda_smoke = rider_smoke
         || xxcha_hero_smoke
         || committee_smoke
         || artifact_smoke
         || redistribution_smoke
+        || classified_smoke
         || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
@@ -542,7 +544,11 @@ async fn main() {
             let aliases = aliases.to_vec();
             let g = game.as_mut().unwrap();
             if human.is_some_and(|h| h != owner) {
-                let _ = g.score_action_secret(&mut tactical, owner, &aliases[0]);
+                if g.score_action_secret(&mut tactical, &board, owner, &aliases[0])
+                    .is_err()
+                {
+                    let _ = g.decline_action_secret();
+                }
                 action_secret_cursor = 0;
                 next_frame().await;
                 continue;
@@ -555,7 +561,12 @@ async fn main() {
                 action_secret_cursor = (action_secret_cursor + aliases.len() - 1) % aliases.len();
             }
             if is_key_pressed(KeyCode::Enter) {
-                match g.score_action_secret(&mut tactical, owner, &aliases[action_secret_cursor]) {
+                match g.score_action_secret(
+                    &mut tactical,
+                    &board,
+                    owner,
+                    &aliases[action_secret_cursor],
+                ) {
                     Ok(()) => {
                         action_secret_cursor = 0;
                         notice = "Secret objective scored".into();
@@ -4443,7 +4454,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if redistribution_smoke {
+                            == if classified_smoke {
+                                "classified"
+                            } else if redistribution_smoke {
                                 "redistribution"
                             } else if artifact_smoke {
                                 "artifact"
@@ -4493,6 +4506,17 @@ async fn main() {
                         card,
                         target: "player:1".into(),
                     });
+                }
+                if classified_smoke {
+                    g.players[0].scored_secrets.push(ti4_core::game::Card {
+                        alias: "ctr".into(),
+                        name: "Control the Region".into(),
+                        text: String::new(),
+                        points: 1,
+                        phase: "Status".into(),
+                        source: "base".into(),
+                    });
+                    g.players[0].points = 1;
                 }
                 let redistribution_target = if redistribution_smoke {
                     let target = tactical
@@ -4621,7 +4645,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if redistribution_smoke {
+                        .join(if classified_smoke {
+                            "rust-classified-smoke.png"
+                        } else if redistribution_smoke {
                             "rust-redistribution-smoke.png"
                         } else if artifact_smoke {
                             "rust-artifact-smoke.png"

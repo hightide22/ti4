@@ -1572,7 +1572,7 @@ fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
 
 #[test]
 fn last_player_to_pass_can_score_prove_endurance() {
-    let Some((_, mut state, mut game)) = setup() else {
+    let Some((board, mut state, mut game)) = setup() else {
         return;
     };
     draft(&mut game);
@@ -1607,9 +1607,10 @@ fn last_player_to_pass_can_score_prove_endurance() {
     assert_eq!(owner, last);
     assert_eq!(aliases, &["pe".to_string()]);
     assert!(game
-        .score_action_secret(&mut state, (last + 1) % 3, "pe")
+        .score_action_secret(&mut state, &board, (last + 1) % 3, "pe")
         .is_err());
-    game.score_action_secret(&mut state, last, "pe").unwrap();
+    game.score_action_secret(&mut state, &board, last, "pe")
+        .unwrap();
     assert_eq!(game.players[last].points, 1);
     assert!(game.action_secret_window().is_none());
 }
@@ -4168,6 +4169,305 @@ fn redistribution_without_an_eligible_planet_is_discarded_on_reveal() {
         .discard
         .iter()
         .any(|c| c.alias == "redistribution"));
+}
+
+#[test]
+fn classified_document_leaks_converts_a_scored_secret_and_preserves_scoring() {
+    use ti4_core::game::Card;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let classified = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "classified")
+        .unwrap()
+        .clone();
+    let next = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![next, classified];
+    game.players[0].scored_secrets.push(Card {
+        alias: "fsn".into(),
+        name: "Form a Spy Network".into(),
+        text: String::new(),
+        points: 1,
+        phase: "Status".into(),
+        source: "base".into(),
+    });
+    game.players[0].points = 1;
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(
+        game.agenda_options(&state),
+        vec![("secret:fsn".into(), "Form a Spy Network".into())]
+    );
+    while let Some(seat) = game.agenda.current(game.speaker) {
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(_, &o)| o == seat)
+            .unwrap()
+            .0
+            .clone();
+        state.production.influence.insert(planet.clone(), 1);
+        let first = game.agenda.session.as_ref().unwrap().votes.is_empty();
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            first.then_some("secret:fsn"),
+            &if first {
+                [planet.1].into()
+            } else {
+                Default::default()
+            },
+        )
+        .unwrap();
+        if game.agenda.has_law("classified") {
+            break;
+        }
+    }
+    assert!(game.players[0].scored_secrets.is_empty());
+    assert!(game.players[0].scored_public.contains("leak:fsn"));
+    assert_eq!(game.players[0].points, 1);
+    assert!(game.public.iter().any(|c| c.alias == "leak:fsn"));
+    state.production.exhausted.clear();
+    while game.agenda.session.is_some() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        if game.agenda.session.as_ref().unwrap().tied.is_empty() {
+            let planet = state
+                .planet_owners
+                .iter()
+                .find(|(_, &o)| o == seat)
+                .unwrap()
+                .0
+                .clone();
+            state.production.influence.insert(planet.clone(), 1);
+            let first = game.agenda.session.as_ref().unwrap().votes.is_empty();
+            game.cast_vote(
+                &mut state,
+                &board,
+                seat,
+                first.then_some("for"),
+                &if first {
+                    [planet.1].into()
+                } else {
+                    Default::default()
+                },
+            )
+            .unwrap();
+        } else {
+            game.break_agenda_tie(&mut state, &board, seat, "for")
+                .unwrap();
+        }
+    }
+    for card in [1, 2, 3, 4, 5, 6] {
+        game.pick(card).unwrap();
+    }
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    for i in 0..5 {
+        game.players[1].actions.push(Card {
+            alias: format!("test{i}"),
+            name: format!("Card {i}"),
+            text: String::new(),
+            points: 0,
+            phase: String::new(),
+            source: "base".into(),
+        });
+    }
+    let payment = ScorePayment {
+        discard: (0..5).map(|i| format!("test{i}")).collect(),
+        ..Default::default()
+    };
+    assert!(game
+        .score_public(&mut state, &board, 0, "leak:fsn", &payment)
+        .is_err());
+    assert!(game
+        .score_public(&mut state, &board, 1, "leak:fsn", &ScorePayment::default())
+        .is_err());
+    game.score_public(&mut state, &board, 1, "leak:fsn", &payment)
+        .unwrap();
+    assert_eq!(game.players[1].points, 1);
+    assert!(game.players[1]
+        .actions
+        .iter()
+        .all(|c| !c.alias.starts_with("test")));
+    assert!(game.players[1].scored_public.contains("leak:fsn"));
+}
+
+#[test]
+fn classified_document_leaks_repeal_retires_the_objective() {
+    use ti4_core::game::Card;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let find = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![find("abolishment"), find("classified")];
+    game.players[0].scored_secrets.push(Card {
+        alias: "ctr".into(),
+        name: "Control the Region".into(),
+        text: String::new(),
+        points: 1,
+        phase: "Status".into(),
+        source: "base".into(),
+    });
+    enter_agenda(&board, &mut state, &mut game);
+    for outcome in ["secret:ctr", "law:classified"] {
+        state.production.exhausted.clear();
+        while let Some(seat) = game.agenda.current(game.speaker) {
+            let planet = state
+                .planet_owners
+                .iter()
+                .find(|(_, &o)| o == seat)
+                .unwrap()
+                .0
+                .clone();
+            state.production.influence.insert(planet.clone(), 1);
+            let first = game.agenda.session.as_ref().unwrap().votes.is_empty();
+            game.cast_vote(
+                &mut state,
+                &board,
+                seat,
+                first.then_some(outcome),
+                &if first {
+                    [planet.1].into()
+                } else {
+                    Default::default()
+                },
+            )
+            .unwrap();
+            if game
+                .agenda
+                .session
+                .as_ref()
+                .is_none_or(|s| s.card.alias != "classified" && s.card.alias != "abolishment")
+                || (outcome == "secret:ctr" && game.agenda.has_law("classified"))
+            {
+                break;
+            }
+        }
+    }
+    assert!(!game.agenda.has_law("classified"));
+    assert!(game.public.iter().all(|c| c.alias != "leak:ctr"));
+    assert!(game
+        .agenda
+        .retired_secrets
+        .iter()
+        .any(|c| c.alias == "leak:ctr"));
+    assert!(game.players[0].scored_secrets.is_empty());
+    assert!(game.players[0].scored_public.contains("leak:ctr"));
+}
+
+#[test]
+fn leaked_action_objective_uses_its_event_window_and_home_control() {
+    use ti4_core::game::Card;
+    let Some((_, state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.secrets.clear();
+    }
+    let last = loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break seat;
+        }
+    };
+    let original = (last + 1) % game.players.len();
+    // Recreate the end-of-action trigger after revealing the public objective.
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.secrets.clear();
+    }
+    game.public.push(Card {
+        alias: "leak:pe".into(),
+        name: "Prove Endurance".into(),
+        text: String::new(),
+        points: 1,
+        phase: "Action".into(),
+        source: "pok".into(),
+    });
+    game.players[original]
+        .scored_public
+        .insert("leak:pe".into());
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            assert_eq!(seat, last);
+            break;
+        }
+    }
+    assert_eq!(game.action_secret_window().unwrap().0, last);
+    let home = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == last)
+        .unwrap()
+        .0
+        .clone();
+    let mut lost_home = state.clone();
+    lost_home.planet_owners.remove(&home);
+    assert!(game
+        .score_action_secret(&mut lost_home, &board, last, "leak:pe")
+        .is_err());
+    game.score_action_secret(&mut state, &board, last, "leak:pe")
+        .unwrap();
+    assert!(game.players[last].scored_public.contains("leak:pe"));
+    assert_eq!(game.players[last].points, 1);
 }
 
 #[test]

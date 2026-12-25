@@ -108,6 +108,7 @@ fn score_payment(
         goods: cost.goods,
         strategic: strategic.min(cost.commands),
         tactical: cost.commands.saturating_sub(strategic),
+        discard: Vec::new(),
     }
 }
 
@@ -437,7 +438,12 @@ impl Bot {
                 return Ok(false);
             }
             let alias = aliases[0].clone();
-            game.score_action_secret(state, seat, &alias)?;
+            if game
+                .score_action_secret(state, board, seat, &alias)
+                .is_err()
+            {
+                game.decline_action_secret()?;
+            }
             return Ok(true);
         }
         if let Some((seat, system, ships)) = state.fleet_violation() {
@@ -814,8 +820,15 @@ impl Bot {
         let mut cards = game.public.clone();
         cards.sort_by_key(|c| std::cmp::Reverse(c.points));
         for card in cards {
-            if let Some(cost) = objectives::requirement(&card.alias, state, board, seat) {
-                let p = score_payment(state, seat, cost, game.players[seat].strategic);
+            if let Some((cost, count)) = game.public_objective_cost(&card.alias, state, board, seat)
+            {
+                let mut p = score_payment(state, seat, cost, game.players[seat].strategic);
+                p.discard = game.players[seat]
+                    .actions
+                    .iter()
+                    .take(count)
+                    .map(|c| c.alias.clone())
+                    .collect();
                 if game
                     .score_public(state, board, seat, &card.alias, &p)
                     .is_ok()
@@ -999,16 +1012,20 @@ impl Bot {
             8 => {
                 if s.primary {
                     for card in &game.public {
-                        if let Some(cost) = objectives::requirement(&card.alias, state, board, seat)
+                        if let Some((cost, count)) =
+                            game.public_objective_cost(&card.alias, state, board, seat)
                         {
+                            let mut payment =
+                                score_payment(state, seat, cost, game.players[seat].strategic);
+                            payment.discard = game.players[seat]
+                                .actions
+                                .iter()
+                                .take(count)
+                                .map(|c| c.alias.clone())
+                                .collect();
                             candidates.push(Choice::Imperial {
                                 public: Some(card.alias.clone()),
-                                payment: score_payment(
-                                    state,
-                                    seat,
-                                    cost,
-                                    game.players[seat].strategic,
-                                ),
+                                payment,
                             });
                         }
                     }

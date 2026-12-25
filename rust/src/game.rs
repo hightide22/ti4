@@ -190,6 +190,8 @@ pub struct ScorePayment {
     pub goods: u16,
     pub tactical: u8,
     pub strategic: u8,
+    #[serde(default)]
+    pub discard: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -3143,6 +3145,7 @@ impl Game {
                     self.score_public_inner(state, board, seat, &alias, &payment)?;
                 } else if !payment.resources.planets.is_empty()
                     || !payment.influence.planets.is_empty()
+                    || !payment.discard.is_empty()
                     || payment.resources.goods != 0
                     || payment.influence.goods != 0
                     || payment.goods != 0
@@ -3175,6 +3178,7 @@ impl Game {
             ) if !s.primary => {
                 if !payment.resources.planets.is_empty()
                     || !payment.influence.planets.is_empty()
+                    || !payment.discard.is_empty()
                     || payment.resources.goods != 0
                     || payment.influence.goods != 0
                     || payment.goods != 0
@@ -3205,6 +3209,21 @@ impl Game {
                 let aliases = by_seat.entry(seat).or_default();
                 if !aliases.iter().any(|a| a == alias) {
                     aliases.push(alias.into());
+                }
+            }
+            let public_alias = format!("leak:{alias}");
+            if self
+                .players
+                .get(seat)
+                .is_some_and(|p| !p.scored_public.contains(&public_alias))
+                && self
+                    .public
+                    .iter()
+                    .any(|c| c.alias == public_alias && c.phase.eq_ignore_ascii_case("action"))
+            {
+                let aliases = by_seat.entry(seat).or_default();
+                if !aliases.contains(&public_alias) {
+                    aliases.push(public_alias);
                 }
             }
         }
@@ -3300,6 +3319,7 @@ impl Game {
     pub fn score_action_secret(
         &mut self,
         state: &mut TacticalState,
+        board: &Board,
         seat: Seat,
         alias: &str,
     ) -> Result<(), &'static str> {
@@ -3312,17 +3332,33 @@ impl Game {
         if owner != seat || !aliases.iter().any(|a| a == alias) {
             return Err("Objective is not eligible");
         }
-        let player = &mut self.players[seat];
-        let index = player
-            .secrets
-            .iter()
-            .position(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
-            .ok_or("Secret objective unavailable")?;
-        let card = player.secrets.remove(index);
-        player.points = player.points.saturating_add(card.points);
-        player.scored_secrets.push(card);
+        if alias.starts_with("leak:") {
+            if !self.can_score_public_home(state, board, seat)
+                || self.players[seat].scored_public.contains(alias)
+            {
+                return Err("Public objective cannot be scored");
+            }
+            let points = self
+                .public
+                .iter()
+                .find(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+                .ok_or("Public objective unavailable")?
+                .points;
+            self.players[seat].scored_public.insert(alias.into());
+            self.players[seat].points = self.players[seat].points.saturating_add(points);
+        } else {
+            let player = &mut self.players[seat];
+            let index = player
+                .secrets
+                .iter()
+                .position(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+                .ok_or("Secret objective unavailable")?;
+            let card = player.secrets.remove(index);
+            player.points = player.points.saturating_add(card.points);
+            player.scored_secrets.push(card);
+        }
         self.action_secret_windows.remove(0);
-        if player.points >= 10 {
+        if self.players[seat].points >= 10 {
             self.winner = Some(seat);
             self.action_secret_windows.clear();
         }
@@ -3647,6 +3683,53 @@ impl Game {
         Ok(())
     }
 
+    fn can_score_public_home(&self, state: &TacticalState, board: &Board, seat: Seat) -> bool {
+        if self.players[seat].faction == "nekro" {
+            return true;
+        }
+        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+        homes.sort_by_key(|t| t.position);
+        let Some(home) = homes.get(seat) else {
+            return false;
+        };
+        let home_hex = if home.faction.as_deref() == Some("ghost") {
+            board
+                .tiles()
+                .find(|t| t.id == "51")
+                .map(|t| t.position)
+                .unwrap_or(home.position)
+        } else {
+            home.position
+        };
+        state.planets.get(&home_hex).is_some_and(|planets| {
+            !planets.is_empty()
+                && planets
+                    .iter()
+                    .all(|p| state.planet_owners.get(&(home_hex, p.clone())) == Some(&seat))
+        })
+    }
+
+    pub fn public_objective_cost(
+        &self,
+        alias: &str,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Option<(Cost, usize)> {
+        let card = self.public.iter().find(|c| c.alias == alias)?;
+        if let Some(secret) = alias.strip_prefix("leak:") {
+            if !card.phase.eq_ignore_ascii_case("status") {
+                return None;
+            }
+            Some((
+                Cost::default(),
+                secrets::requirement(secret, state, board, seat, self.players.len())?,
+            ))
+        } else {
+            Some((objectives::requirement(alias, state, board, seat)?, 0))
+        }
+    }
+
     fn score_public_inner(
         &mut self,
         state: &mut TacticalState,
@@ -3664,31 +3747,33 @@ impl Game {
         if self.players[seat].scored_public.contains(alias) {
             return Err("Objective already scored");
         }
-        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-        homes.sort_by_key(|t| t.position);
-        let home = homes.get(seat).ok_or("Unknown player")?;
-        let home_hex = if home.faction.as_deref() == Some("ghost") {
-            board
-                .tiles()
-                .find(|t| t.id == "51")
-                .map(|t| t.position)
-                .unwrap_or(home.position)
-        } else {
-            home.position
-        };
-        if self.players[seat].faction != "nekro"
-            && !state.planets.get(&home_hex).is_some_and(|planets| {
-                !planets.is_empty()
-                    && planets
-                        .iter()
-                        .all(|p| state.planet_owners.get(&(home_hex, p.clone())) == Some(&seat))
-            })
-        {
+        if !self.can_score_public_home(state, board, seat) {
             return Err("Control all home planets to score a public objective");
         }
-        let cost = objectives::requirement(alias, state, board, seat)
-            .ok_or("Objective requirement not met")?;
+        let (cost, discard_count) = self
+            .public_objective_cost(alias, state, board, seat)
+            .ok_or("Objective requirement or timing not met")?;
+        if payment.discard.len() != discard_count
+            || payment.discard.iter().collect::<BTreeSet<_>>().len() != discard_count
+            || payment
+                .discard
+                .iter()
+                .any(|id| !self.players[seat].actions.iter().any(|c| &c.alias == id))
+        {
+            return Err("Invalid action card discard");
+        }
         self.pay_score(state, seat, cost, payment)?;
+        if discard_count > 0 {
+            let mut retained = Vec::new();
+            for action in self.players[seat].actions.drain(..) {
+                if payment.discard.contains(&action.alias) {
+                    self.action_discard.push(action);
+                } else {
+                    retained.push(action);
+                }
+            }
+            self.players[seat].actions = retained;
+        }
         self.players[seat].scored_public.insert(alias.into());
         self.players[seat].points = self.players[seat].points.saturating_add(points);
         if self.players[seat].points >= 10 {

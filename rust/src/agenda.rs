@@ -72,6 +72,7 @@ const SUPPORTED: &[&str] = &[
     "committee",
     "artifact",
     "redistribution",
+    "classified",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -294,6 +295,8 @@ pub struct State {
     pub artifact_roll: Option<u8>,
     #[serde(default)]
     pub home_systems: BTreeSet<Hex>,
+    #[serde(default)]
+    pub retired_secrets: Vec<crate::game::Card>,
 }
 
 impl State {
@@ -1233,6 +1236,14 @@ impl Game {
             .ok_or("Law is not in play")?;
         let law = self.agenda.laws.remove(index);
         match alias {
+            "classified" => {
+                if let Some(secret) = law.target.strip_prefix("secret:") {
+                    let public_alias = format!("leak:{secret}");
+                    if let Some(index) = self.public.iter().position(|c| c.alias == public_alias) {
+                        self.agenda.retired_secrets.push(self.public.remove(index));
+                    }
+                }
+            }
             "censure" => {
                 if let Some(seat) = law
                     .target
@@ -1344,6 +1355,12 @@ impl Game {
                 .laws
                 .iter()
                 .map(|law| (format!("law:{}", law.card.alias), law.card.name.clone()))
+                .collect(),
+            _ if s.card.alias == "classified" => self
+                .players
+                .iter()
+                .flat_map(|p| p.scored_secrets.iter())
+                .map(|c| (format!("secret:{}", c.alias), c.name.clone()))
                 .collect(),
             _ if s.card.alias == "redistribution" => state
                 .planet_owners
@@ -1604,6 +1621,26 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "classified" => {
+                let secret = outcome
+                    .strip_prefix("secret:")
+                    .ok_or("Missing elected secret objective")?;
+                let (owner, index) = self
+                    .players
+                    .iter()
+                    .enumerate()
+                    .find_map(|(seat, p)| {
+                        p.scored_secrets
+                            .iter()
+                            .position(|c| c.alias == secret)
+                            .map(|i| (seat, i))
+                    })
+                    .ok_or("Scored secret objective unavailable")?;
+                let mut card = self.players[owner].scored_secrets.remove(index);
+                card.alias = format!("leak:{secret}");
+                self.players[owner].scored_public.insert(card.alias.clone());
+                self.public.push(card);
+            }
             "redistribution" => {
                 let planet = outcome
                     .strip_prefix("planet:")

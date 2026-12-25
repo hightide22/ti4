@@ -167,8 +167,11 @@ fn salvage_converts_the_defeated_players_commodities_to_trade_goods() {
     let (owner, choices) = game.action_secret_window().unwrap();
     assert_eq!(owner, 0);
     assert_eq!(choices.len(), 2);
-    game.score_action_secret(&mut state, 0, "btv").unwrap();
-    assert!(game.score_action_secret(&mut state, 0, "sar").is_err());
+    game.score_action_secret(&mut state, &board, 0, "btv")
+        .unwrap();
+    assert!(game
+        .score_action_secret(&mut state, &board, 0, "sar")
+        .is_err());
 }
 
 #[test]

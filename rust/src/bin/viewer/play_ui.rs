@@ -139,6 +139,7 @@ enum Op {
     GroundAt(Hex, String),
     Forge(Kind),
     Discard(String),
+    ScoreDiscard(String),
     NoDeployment,
     FabricationPool(usize),
     System(Hex),
@@ -352,6 +353,21 @@ impl PlayUi {
                 ),
                 Op::Commands(tactical, -1),
             ));
+        }
+    }
+
+    fn score_discard_rows(&self, rows: &mut Vec<Row>, game: &Game, seat: Seat, alias: &str) {
+        if alias == "leak:fsn" {
+            for card in &game.players[seat].actions {
+                rows.push(row(
+                    format!(
+                        "{} Discard {}",
+                        mark(self.form.score.discard.contains(&card.alias)),
+                        card.name
+                    ),
+                    Op::ScoreDiscard(card.alias.clone()),
+                ));
+            }
         }
     }
 
@@ -1924,7 +1940,9 @@ impl PlayUi {
             }
             Mode::Status(seat) => {
                 for card in &game.public {
-                    if !game.players[*seat].scored_public.contains(&card.alias) {
+                    if !game.players[*seat].scored_public.contains(&card.alias)
+                        && (!card.alias.starts_with("leak:") || card.phase == "Status")
+                    {
                         rows.push(row(
                             format!("{} ({} VP)", card.name, card.points),
                             Op::StatusScore(card.alias.clone()),
@@ -1943,6 +1961,7 @@ impl PlayUi {
             }
             Mode::Score(seat, alias) => {
                 self.score_rows(&mut rows, state, *seat);
+                self.score_discard_rows(&mut rows, game, *seat, alias);
                 format!("Seat {} | Score {alias}", seat + 1)
             }
             Mode::SecretScore(seat, alias) => {
@@ -2182,6 +2201,9 @@ impl PlayUi {
                     }
                     8 if s.primary => {
                         for card in &game.public {
+                            if card.alias.starts_with("leak:") && card.phase != "Status" {
+                                continue;
+                            }
                             rows.push(row(
                                 format!(
                                     "{} {}",
@@ -2193,6 +2215,12 @@ impl PlayUi {
                         }
                         if self.form.public.is_some() {
                             self.score_rows(&mut rows, state, seat);
+                            self.score_discard_rows(
+                                &mut rows,
+                                game,
+                                seat,
+                                self.form.public.as_deref().unwrap(),
+                            );
                         }
                     }
                     _ => {}
@@ -2968,6 +2996,7 @@ impl PlayUi {
             }
             Op::Forge(kind) => self.form.unit = Some(kind),
             Op::Discard(alias) => toggle(&mut self.form.discard, alias),
+            Op::ScoreDiscard(alias) => toggle(&mut self.form.score.discard, alias),
             Op::NoDeployment => {
                 self.form.system = None;
                 self.form.production.planet = None;
