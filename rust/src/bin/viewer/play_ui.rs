@@ -82,6 +82,7 @@ enum Op {
     Forge(Kind),
     Discard(String),
     NoDeployment,
+    FabricationPool(usize),
     System(Hex),
     Ready(String),
     Speaker(Seat),
@@ -454,6 +455,15 @@ impl PlayUi {
                 {
                     rows.push(row("Stall Tactics", Op::Component("stall".into())));
                 }
+                if game.players[seat].faction == "naaz"
+                    && game
+                        .exploration
+                        .fragments
+                        .get(&seat)
+                        .is_some_and(|f| !f.is_empty())
+                {
+                    rows.push(row("Fabrication", Op::Component("fabrication".into())));
+                }
                 for card in &game.players[seat].actions {
                     if matches!(
                         card.name.as_str(),
@@ -485,6 +495,36 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "fabrication" => {
+                        if let Some(fragments) = game.exploration.fragments.get(&seat) {
+                            for (index, fragment) in fragments.iter().enumerate() {
+                                rows.push(row(
+                                    format!(
+                                        "{} {} ({})",
+                                        mark(self.form.fragments.contains(&index)),
+                                        fragment.name,
+                                        fragment.trait_name
+                                    ),
+                                    Op::Fragment(index),
+                                ));
+                            }
+                        }
+                        if self.form.fragments.len() == 1 {
+                            for (i, (name, count)) in [
+                                ("Tactical", self.form.allocation.tactical),
+                                ("Fleet", self.form.allocation.fleet),
+                                ("Strategy", self.form.allocation.strategic),
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                rows.push(row(
+                                    format!("{} Command pool: {name}", mark(*count == 1)),
+                                    Op::FabricationPool(i),
+                                ));
+                            }
+                        }
+                    }
                     "stall" => {
                         for card in &game.players[seat].actions {
                             rows.push(row(
@@ -817,6 +857,7 @@ impl PlayUi {
                         "stall" => "Stall Tactics",
                         "orbital" => "Orbital Drop",
                         "forge" => "Star Forge",
+                        "fabrication" => "Fabrication",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -1303,6 +1344,10 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "fabrication" => Some(Component::Fabrication {
+                        fragments: self.form.fragments.clone(),
+                        allocation: self.form.allocation,
+                    }),
                     "stall" if self.form.discard.len() == 1 => Some(Component::StallTactics {
                         card: self.form.discard[0].clone(),
                         deploy: self.form.system.zip(self.form.production.planet.clone()),
@@ -1530,7 +1575,13 @@ impl PlayUi {
                 self.form.payment = Payment::default();
             }
             Op::Fragment(index) => toggle(&mut self.form.fragments, index),
-            Op::Component(id) => self.mode(Mode::Component(id)),
+            Op::Component(id) => {
+                let fabrication = id == "fabrication";
+                self.mode(Mode::Component(id));
+                if fabrication {
+                    self.form.allocation.tactical = 1;
+                }
+            }
             Op::UnitId(id) => toggle(&mut self.form.units, id),
             Op::GroundAt(h, p) => {
                 if self.form.system != Some(h) || self.form.production.planet.as_ref() != Some(&p) {
@@ -1544,6 +1595,13 @@ impl PlayUi {
             Op::NoDeployment => {
                 self.form.system = None;
                 self.form.production.planet = None;
+            }
+            Op::FabricationPool(pool) => {
+                self.form.allocation = Allocation {
+                    tactical: u8::from(pool == 0),
+                    fleet: u8::from(pool == 1),
+                    strategic: u8::from(pool == 2),
+                };
             }
             Op::System(h) => {
                 self.form.system = if self.form.system == Some(h) {

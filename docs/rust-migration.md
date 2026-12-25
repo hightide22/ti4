@@ -40,6 +40,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - When drawing a secret objective above the three-objective limit, choose an unscored objective to return to the deck before play continues.
 - Action cards are drawn before applying the hand limit. Choose cards to discard when the limit is exceeded. Executive Sanctions changes the limit to three while its law is in play. The Yssaril ignore hand limits and draw an extra card followed by a mandatory discard.
 - Yssaril Stall Tactics discards an action card to take a component action. You may also deploy a mech on a controlled planet.
+- Naaz-Rokha Fabrication exchanges one fragment for a command token or two matching fragments for a relic. Choose the command pool when exchanging one fragment.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Component actions also support Frontline Deployment, Rise of a Messiah, Industrial Initiative, Mining Initiative, Economic Initiative, Forward Supply Base, Unexpected Action, Ghost Ship, and Cripple Defenses. Select any required target and press **Enter** to resolve the card.

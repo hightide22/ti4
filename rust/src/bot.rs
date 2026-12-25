@@ -108,6 +108,39 @@ fn score_payment(
     }
 }
 
+fn fabrication(game: &Game, state: &TacticalState, seat: Seat) -> Option<Component> {
+    if game.players[seat].faction != "naaz" {
+        return None;
+    }
+    let fragments = game.exploration.fragments.get(&seat)?;
+    if game.relic_available() {
+        for (i, first) in fragments.iter().enumerate() {
+            for (j, second) in fragments.iter().enumerate().skip(i + 1) {
+                if first.id.starts_with("urf")
+                    || second.id.starts_with("urf")
+                    || first.trait_name == second.trait_name
+                {
+                    return Some(Component::Fabrication {
+                        fragments: vec![i, j],
+                        allocation: Allocation::default(),
+                    });
+                }
+            }
+        }
+    }
+    if !fragments.is_empty() && game.reinforcements(state, seat) > 0 {
+        Some(Component::Fabrication {
+            fragments: vec![0],
+            allocation: Allocation {
+                strategic: 1,
+                ..Allocation::default()
+            },
+        })
+    } else {
+        None
+    }
+}
+
 impl Bot {
     /// Advance a single computer decision. Returns false when the human must act.
     pub fn step(
@@ -214,6 +247,8 @@ impl Bot {
                     .find(|&c| !game.turns.used(seat, c));
                 if let Some(card) = card {
                     game.start_strategy(state, card)?;
+                } else if let Some(choice) = fabrication(game, state, seat) {
+                    game.component(state, board, choice)?;
                 } else if !self.produce(game, state, board, seat)? {
                     let stall = game.players[seat].faction == "yssaril"
                         && game.players[seat].actions.len() > 2

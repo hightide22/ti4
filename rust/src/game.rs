@@ -346,6 +346,10 @@ pub enum Component {
         card: String,
         deploy: Option<(Hex, String)>,
     },
+    Fabrication {
+        fragments: Vec<usize>,
+        allocation: Allocation,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1594,6 +1598,46 @@ impl Game {
                     )?;
                 }
             }
+            Component::Fabrication {
+                mut fragments,
+                allocation,
+            } => {
+                if game.players[seat].faction != "naaz"
+                    || !(1..=2).contains(&fragments.len())
+                    || fragments.iter().collect::<BTreeSet<_>>().len() != fragments.len()
+                {
+                    return Err("Choose one or two relic fragments for Fabrication");
+                }
+                let owned = game
+                    .exploration
+                    .fragments
+                    .get(&seat)
+                    .ok_or("No relic fragments")?;
+                let mut types = BTreeSet::new();
+                for &index in &fragments {
+                    let fragment = owned.get(index).ok_or("Unknown relic fragment")?;
+                    if !fragment.id.starts_with("urf") {
+                        types.insert(fragment.trait_name.as_str());
+                    }
+                }
+                let relic = fragments.len() == 2;
+                if relic && (types.len() > 1 || game.relic_deck.is_empty()) {
+                    return Err("Choose matching fragments and an available relic");
+                }
+                if !relic && (allocation.total() != 1 || game.reinforcements(&next, seat) == 0) {
+                    return Err("Choose a command pool with a token available");
+                }
+                fragments.sort_unstable_by(|a, b| b.cmp(a));
+                let owned = game.exploration.fragments.get_mut(&seat).unwrap();
+                for index in fragments {
+                    owned.remove(index);
+                }
+                if relic {
+                    game.draw_relic(seat);
+                } else {
+                    game.allocate(&mut next, seat, allocation);
+                }
+            }
         }
         if let Some(alias) = card {
             let index = game.players[seat]
@@ -2523,6 +2567,10 @@ impl Game {
                 self.winner = Some(seat);
             }
         }
+    }
+
+    pub fn relic_available(&self) -> bool {
+        !self.relic_deck.is_empty()
     }
 
     /// Purge three matching fragments, with unknown fragments acting as wilds.

@@ -98,8 +98,11 @@ async fn main() {
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
-    let component_smoke =
-        targeted_smoke || stall_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
+    let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
+    let component_smoke = targeted_smoke
+        || stall_smoke
+        || fabrication_smoke
+        || args.iter().any(|a| a == "--component-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
@@ -2536,6 +2539,19 @@ async fn main() {
                 if stall_smoke {
                     g.players[owner].faction = "yssaril".into();
                 }
+                if fabrication_smoke {
+                    g.players[owner].faction = "naaz".into();
+                    g.exploration.fragments.insert(
+                        owner,
+                        vec![ti4_core::exploration::Card {
+                            id: "cf1".into(),
+                            name: "Cultural Fragment".into(),
+                            trait_name: "CULTURAL".into(),
+                            resolution: "Fragment".into(),
+                            text: String::new(),
+                        }],
+                    );
+                }
                 let (alias, name) = if targeted_smoke {
                     ("uprising", "Uprising")
                 } else {
@@ -2566,7 +2582,9 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(if stall_smoke {
+                play.show_component(if fabrication_smoke {
+                    "fabrication".into()
+                } else if stall_smoke {
                     "stall".into()
                 } else {
                     alias.into()
@@ -2575,7 +2593,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if stall_smoke {
+                let filename = if fabrication_smoke {
+                    "rust-fabrication-smoke.png"
+                } else if stall_smoke {
                     "rust-stall-smoke.png"
                 } else if targeted_smoke {
                     "rust-targeted-card-smoke.png"

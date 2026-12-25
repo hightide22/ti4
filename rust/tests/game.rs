@@ -330,6 +330,75 @@ fn stall_tactics_discards_a_card_and_can_deploy_a_mech() {
 }
 
 #[test]
+fn naaz_fabrication_exchanges_fragments_for_a_relic_or_command() {
+    use ti4_core::{exploration::Card, game::Component};
+    let Some((board, state, game)) = setup() else {
+        return;
+    };
+    let mut game = game;
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "naaz".into();
+    let fragment = |id: &str, kind: &str| Card {
+        id: id.into(),
+        name: id.into(),
+        trait_name: kind.into(),
+        resolution: "Fragment".into(),
+        text: String::new(),
+    };
+    game.exploration.fragments.insert(
+        seat,
+        vec![
+            fragment("cf1", "CULTURAL"),
+            fragment("cf2", "CULTURAL"),
+            fragment("hf1", "HAZARDOUS"),
+        ],
+    );
+    let mut token_game = game.clone();
+    let mut token_state = state.clone();
+    let before = token_game.players[seat].strategic;
+    token_game
+        .component(
+            &mut token_state,
+            &board,
+            Component::Fabrication {
+                fragments: vec![2],
+                allocation: Allocation {
+                    strategic: 1,
+                    ..Allocation::default()
+                },
+            },
+        )
+        .unwrap();
+    assert_eq!(token_game.players[seat].strategic, before + 1);
+    assert_eq!(token_game.exploration.fragments[&seat].len(), 2);
+    let mut state = state;
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::Fabrication {
+                fragments: vec![0, 2],
+                allocation: Allocation::default(),
+            }
+        )
+        .is_err());
+    assert_eq!(game.exploration.fragments[&seat].len(), 3);
+    let before = game.players[seat].relics.len();
+    game.component(
+        &mut state,
+        &board,
+        Component::Fabrication {
+            fragments: vec![0, 1],
+            allocation: Allocation::default(),
+        },
+    )
+    .unwrap();
+    assert_eq!(game.players[seat].relics.len(), before + 1);
+    assert_eq!(game.exploration.fragments[&seat].len(), 1);
+}
+
+#[test]
 fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
     use std::collections::BTreeSet;
     use ti4_core::game::Card;
