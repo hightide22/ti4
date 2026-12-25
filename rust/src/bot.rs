@@ -186,6 +186,14 @@ impl Bot {
                         .ok_or("No ship for directive")?;
                     DirectiveDecision::Unit(id)
                 }
+                DirectiveChoice::DestroyPds { planet, .. } => {
+                    let id = game
+                        .directive_pds_targets(state, seat, planet)
+                        .into_iter()
+                        .next()
+                        .ok_or("No PDS for directive")?;
+                    DirectiveDecision::Unit(id)
+                }
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);

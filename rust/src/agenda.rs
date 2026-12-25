@@ -62,6 +62,7 @@ const SUPPORTED: &[&str] = &[
     "rearmament",
     "arms_reduction",
     "articles_war",
+    "defense_act",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -117,9 +118,21 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum DirectiveChoice {
-    RemoveTokens { seat: Seat, remaining: u8 },
-    PlaceMech { seat: Seat },
-    DestroyShip { seat: Seat, kind: Kind },
+    RemoveTokens {
+        seat: Seat,
+        remaining: u8,
+    },
+    PlaceMech {
+        seat: Seat,
+    },
+    DestroyShip {
+        seat: Seat,
+        kind: Kind,
+    },
+    DestroyPds {
+        seat: Seat,
+        planet: Option<(Hex, String)>,
+    },
 }
 
 impl DirectiveChoice {
@@ -127,7 +140,8 @@ impl DirectiveChoice {
         match *self {
             Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
-            | Self::DestroyShip { seat, .. } => seat,
+            | Self::DestroyShip { seat, .. }
+            | Self::DestroyPds { seat, .. } => seat,
         }
     }
 }
@@ -242,6 +256,29 @@ impl State {
 impl Game {
     pub fn pending_directive(&self) -> Option<&DirectiveChoice> {
         self.agenda.directives.front()
+    }
+
+    pub fn directive_pds_targets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        planet: &Option<(Hex, String)>,
+    ) -> Vec<u64> {
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat
+                    && u.kind == Kind::Pds
+                    && match &u.location {
+                        Location::Planet { system, planet: p } => planet
+                            .as_ref()
+                            .is_none_or(|(h, name)| h == system && name == p),
+                        _ => false,
+                    }
+            })
+            .map(|u| u.id)
+            .collect()
     }
 
     pub fn directive_ship_targets(
@@ -361,6 +398,16 @@ impl Game {
                 next.return_ships(seat, &[id])?;
                 game.agenda.directives.pop_front();
             }
+            (DirectiveChoice::DestroyPds { planet, .. }, DirectiveDecision::Unit(id)) => {
+                if !game
+                    .directive_pds_targets(&next, seat, &planet)
+                    .contains(&id)
+                {
+                    return Err("Invalid PDS for this directive");
+                }
+                next.units.remove(&id);
+                game.agenda.directives.pop_front();
+            }
             _ => return Err("Invalid directive choice"),
         }
         if game.agenda.directives.is_empty() {
@@ -403,6 +450,27 @@ impl Game {
             "wormhole_recon" => state.wormhole_reconstruction = false,
             "shared_research" => state.shared_research = false,
             "articles_war" => state.articles_of_war = false,
+            "defense_act" => {
+                state.unlimited_pds = false;
+                let mut counts = BTreeMap::<(Seat, Hex, String), usize>::new();
+                for u in state.units.values().filter(|u| u.kind == Kind::Pds) {
+                    if let Location::Planet { system, planet } = &u.location {
+                        *counts
+                            .entry((u.owner, *system, planet.clone()))
+                            .or_default() += 1;
+                    }
+                }
+                for ((seat, system, planet), count) in counts {
+                    for _ in 2..count {
+                        self.agenda
+                            .directives
+                            .push_back(DirectiveChoice::DestroyPds {
+                                seat,
+                                planet: Some((system, planet.clone())),
+                            });
+                    }
+                }
+            }
             "conscription" => state.regulated_conscription = false,
             "core_mining"
             | "demilitarized_zone"
@@ -708,6 +776,19 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "defense_act" => {
+                if outcome == "for" {
+                    state.unlimited_pds = true;
+                } else {
+                    for seat in 0..self.players.len() {
+                        if !self.directive_pds_targets(state, seat, &None).is_empty() {
+                            self.agenda
+                                .directives
+                                .push_back(DirectiveChoice::DestroyPds { seat, planet: None });
+                        }
+                    }
+                }
+            }
             "articles_war" => {
                 if outcome == "for" {
                     state.articles_of_war = true;

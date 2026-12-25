@@ -834,6 +834,7 @@ impl Game {
             && self.pending_research_agreement().is_none()
             && self.pending_turn_note().is_none()
             && self.pending_peace_accords.is_none()
+            && self.pending_directive().is_none()
             && self.pending_pillage().is_none()
             && state.fleet_violation().is_none()
             && !self.has_pending_discards()
@@ -1383,6 +1384,17 @@ impl Game {
                 .is_some_and(|p| p.blocked)
             {
                 return Err("Planet is blocked");
+            }
+            if kind == Kind::Pds
+                && !state.unlimited_pds
+                && state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == seat && u.kind == Kind::Pds && u.location == location)
+                    .count()
+                    >= 2
+            {
+                return Err("A planet can contain at most two PDS");
             }
         }
         if crate::production::limit(kind).is_some_and(|max| {
@@ -2740,7 +2752,9 @@ impl Game {
                         .values()
                         .filter(|u| u.owner == seat && u.kind == kind && u.location == location)
                         .count();
-                    if existing >= if kind == Kind::Pds { 2 } else { 1 } {
+                    if (kind == Kind::Pds && !state.unlimited_pds && existing >= 2)
+                        || (kind == Kind::SpaceDock && existing >= 1)
+                    {
                         return Err("Structure already present");
                     }
                     let id = state
@@ -3096,6 +3110,7 @@ impl Game {
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
             || self.pending_peace_accords.is_some()
+            || self.pending_directive().is_some()
             || self.pending_pillage().is_some()
             || self.pending_turn_note().is_some()
             || !self.exploration.trait_choices.is_empty()

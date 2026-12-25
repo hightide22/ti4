@@ -131,6 +131,7 @@ async fn main() {
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
     let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
     let arms_smoke = args.iter().any(|a| a == "--arms-reduction-smoke-test");
+    let defense_smoke = args.iter().any(|a| a == "--defense-act-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -222,6 +223,7 @@ async fn main() {
         || zeal_smoke
         || directive_smoke
         || arms_smoke
+        || defense_smoke
         || agent_smoke
         || winnu_smoke
         || support_smoke
@@ -3999,6 +4001,7 @@ async fn main() {
             || zeal_smoke
             || directive_smoke
             || arms_smoke
+            || defense_smoke
         {
             frames += 1;
             if frames == 3 {
@@ -4047,7 +4050,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if arms_smoke {
+                            == if defense_smoke {
+                                "defense_act"
+                            } else if arms_smoke {
                                 "arms_reduction"
                             } else if directive_smoke {
                                 "cladenstine"
@@ -4096,7 +4101,7 @@ async fn main() {
                         tactical.units.insert(id, ship.clone());
                     }
                 }
-                if directive_smoke || arms_smoke {
+                if directive_smoke || arms_smoke || defense_smoke {
                     let first = g.agenda.current(g.speaker).unwrap();
                     let planet = tactical
                         .planet_owners
@@ -4107,8 +4112,14 @@ async fn main() {
                                 .then(|| key.1.clone())
                         })
                         .unwrap();
-                    g.cast_vote(&mut tactical, &board, first, Some("for"), &[planet].into())
-                        .unwrap();
+                    g.cast_vote(
+                        &mut tactical,
+                        &board,
+                        first,
+                        Some(if defense_smoke { "against" } else { "for" }),
+                        &[planet].into(),
+                    )
+                    .unwrap();
                     while g.agenda.session.is_some() {
                         let seat = g.agenda.current(g.speaker).unwrap();
                         g.cast_vote(&mut tactical, &board, seat, None, &Default::default())
@@ -4130,6 +4141,8 @@ async fn main() {
                     &directory
                         .join(if political_smoke {
                             "rust-political-secret-smoke.png"
+                        } else if defense_smoke {
+                            "rust-defense-act-smoke.png"
                         } else if arms_smoke {
                             "rust-arms-reduction-smoke.png"
                         } else if directive_smoke {

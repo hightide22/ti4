@@ -541,6 +541,80 @@ fn articles_of_war_enacts_or_rewards_for_voters() {
     }
 }
 
+#[test]
+fn homeland_defense_repeal_removes_excess_pds_by_planet() {
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision, Law},
+        game::{Card, Component},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let pds = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Pds)
+        .unwrap()
+        .clone();
+    let Location::Planet { system, planet } = pds.location.clone() else {
+        panic!("PDS location");
+    };
+    for id in 10000..10002 {
+        let mut extra = pds.clone();
+        extra.id = id;
+        state.units.insert(id, extra);
+    }
+    let law = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "defense_act")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card: law,
+        target: "for".into(),
+    });
+    state.unlimited_pds = true;
+    game.players[active].actions.push(Card {
+        alias: "repeal".into(),
+        name: "Repeal Law".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    });
+    game.component(
+        &mut state,
+        &board,
+        Component::RepealLaw {
+            card: "repeal".into(),
+            law: "defense_act".into(),
+        },
+    )
+    .unwrap();
+    assert!(!state.unlimited_pds);
+    let Some(DirectiveChoice::DestroyPds {
+        seat,
+        planet: target,
+    }) = game.pending_directive().cloned()
+    else {
+        panic!("Expected excess PDS");
+    };
+    assert_eq!(target, Some((system, planet)));
+    assert!(!game.can_act(&state));
+    assert!(game
+        .resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(99999))
+        .is_err());
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(10000))
+        .unwrap();
+    assert!(game.pending_directive().is_none());
+    assert!(!state.units.contains_key(&10000));
+}
+
 fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

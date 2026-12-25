@@ -133,6 +133,8 @@ pub struct TacticalState {
     pub regulated_conscription: bool,
     #[serde(default)]
     pub articles_of_war: bool,
+    #[serde(default)]
+    pub unlimited_pds: bool,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -184,6 +186,7 @@ impl TacticalState {
             shared_research: false,
             regulated_conscription: false,
             articles_of_war: false,
+            unlimited_pds: false,
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,

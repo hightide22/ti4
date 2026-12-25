@@ -602,6 +602,12 @@ impl PlayUi {
                             }
                             format!("Seat {} | Arms Reduction", seat + 1)
                         }
+                        DirectiveChoice::DestroyPds { planet, .. } => {
+                            for id in game.directive_pds_targets(state, seat, planet) {
+                                rows.push(row(format!("Destroy PDS #{id}"), Op::DirectiveUnit(id)));
+                            }
+                            format!("Seat {} | Homeland Defense Act", seat + 1)
+                        }
                     }
                 } else {
                     "Agenda directive".into()
