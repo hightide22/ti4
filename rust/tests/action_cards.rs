@@ -1,3 +1,4 @@
+mod common;
 use std::path::PathBuf;
 use ti4_core::{
     board::Board,
@@ -41,6 +42,7 @@ fn plagiarize_requires_a_neighbor_and_pays_influence_without_prerequisites() {
         42,
     )
     .unwrap();
+    common::finish_starting_secrets(&mut game);
     for card in [1, 2, 3, 4, 5, 6] {
         game.pick(card).unwrap();
     }
@@ -190,6 +192,7 @@ fn activation_cards_change_routes_and_close_after_movement() {
         42,
     )
     .unwrap();
+    common::finish_starting_secrets(&mut game);
     for card in [1, 2, 3, 4, 5, 6] {
         game.pick(card).unwrap();
     }
@@ -289,6 +292,7 @@ fn invasion_cards_modify_bombardment_and_defense_only_for_this_action() {
         42,
     )
     .unwrap();
+    common::finish_starting_secrets(&mut game);
     for c in [1, 2, 3, 4, 5, 6] {
         game.pick(c).unwrap();
     }
@@ -379,6 +383,7 @@ fn war_machine_is_consumed_only_after_valid_production() {
         42,
     )
     .unwrap();
+    common::finish_starting_secrets(&mut game);
     for c in [1, 2, 3, 4, 5, 6] {
         game.pick(c).unwrap();
     }

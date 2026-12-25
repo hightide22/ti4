@@ -1,3 +1,4 @@
+mod common;
 use std::path::PathBuf;
 use ti4_core::{
     board::Board,
@@ -31,10 +32,51 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
 }
 
 fn draft(game: &mut Game) {
+    common::finish_starting_secrets(game);
     for card in [1, 2, 3, 4, 5, 6] {
         game.pick(card).unwrap();
     }
     assert_eq!(game.turns.phase(), &Phase::Action);
+}
+
+#[test]
+fn starting_secret_choices_are_private_and_return_the_other_card_to_the_deck() {
+    let Some((board, state, mut game)) = setup() else {
+        return;
+    };
+    assert!(game.pick(1).is_err());
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (loaded, _) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert_eq!(
+        loaded.starting_secret_choice().unwrap().1[0].alias,
+        game.starting_secret_choice().unwrap().1[0].alias
+    );
+    let mut offered = std::collections::BTreeSet::new();
+    let mut returned = Vec::new();
+    while let Some((seat, cards)) = game.starting_secret_choice() {
+        assert_eq!(cards.len(), 2);
+        for card in cards {
+            assert!(offered.insert(card.alias.clone()));
+        }
+        let chosen = cards[1].alias.clone();
+        let rejected = cards[0].alias.clone();
+        assert!(game
+            .choose_starting_secret((seat + 1) % game.players.len(), &chosen)
+            .is_err());
+        assert!(game.choose_starting_secret(seat, "invalid").is_err());
+        game.choose_starting_secret(seat, &chosen).unwrap();
+        assert_eq!(game.players[seat].secrets[0].alias, chosen);
+        returned.push(rejected);
+    }
+    let saved = serde_json::to_value(&game).unwrap();
+    let deck = saved["secret_deck"].as_array().unwrap();
+    for alias in returned {
+        assert!(deck.iter().any(|card| card["alias"] == alias));
+    }
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (mut loaded, _) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert!(loaded.starting_secret_choice().is_none());
+    loaded.pick(1).unwrap();
 }
 
 #[test]

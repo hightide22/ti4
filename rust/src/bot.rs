@@ -120,6 +120,14 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some((seat, cards)) = game.starting_secret_choice() {
+            if seat == human {
+                return Ok(false);
+            }
+            let alias = cards[0].alias.clone();
+            game.choose_starting_secret(seat, &alias)?;
+            return Ok(true);
+        }
         if let Some((seat, _, _)) = game.custodians {
             if seat == human {
                 return Ok(false);

@@ -92,6 +92,7 @@ async fn main() {
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
     let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
+    let starting_secret_smoke = args.iter().any(|a| a == "--starting-secret-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let component_smoke = targeted_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
@@ -138,6 +139,15 @@ async fn main() {
             .expect("Cannot start game"),
         )
     };
+    if game_smoke || agenda_smoke || secret_smoke || card_smoke || invasion_smoke || component_smoke
+    {
+        if let Some(g) = game.as_mut() {
+            while let Some((seat, cards)) = g.starting_secret_choice() {
+                let alias = cards[0].alias.clone();
+                g.choose_starting_secret(seat, &alias).unwrap();
+            }
+        }
+    }
     let mut play = play_ui::PlayUi::default();
     let mut human = setup_human.or_else(|| {
         args.iter()
@@ -2373,6 +2383,20 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-invasion-card-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if starting_secret_smoke {
+            frames += 1;
+            if frames == 12 {
+                assert!(game.as_ref().unwrap().starting_secret_choice().is_some());
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-starting-secret-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

@@ -379,6 +379,8 @@ pub struct Game {
     action_discard: Vec<Card>,
     relic_deck: Vec<Card>,
     secret_deck: Vec<Card>,
+    #[serde(default)]
+    starting_secrets: BTreeMap<Seat, Vec<Card>>,
     status_pending: Option<BTreeMap<Seat, u8>>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
@@ -458,6 +460,7 @@ impl Game {
             action_discard: Vec::new(),
             relic_deck: decks.relics,
             secret_deck: decks.secrets,
+            starting_secrets: BTreeMap::new(),
             status_pending: None,
             scored_status: BTreeSet::new(),
             scored_secret_status: BTreeSet::new(),
@@ -486,9 +489,45 @@ impl Game {
             }
         }
         for seat in 0..game.players.len() {
-            game.draw_secret(seat);
+            let mut choices = Vec::new();
+            for _ in 0..2 {
+                if let Some(card) = game.secret_deck.pop() {
+                    choices.push(card);
+                }
+            }
+            if choices.len() == 2 {
+                game.starting_secrets.insert(seat, choices);
+            } else {
+                game.players[seat].secrets.extend(choices);
+            }
         }
         Ok(game)
+    }
+
+    /// The next private starting-objective choice, in seat order.
+    pub fn starting_secret_choice(&self) -> Option<(Seat, &[Card])> {
+        self.starting_secrets
+            .iter()
+            .next()
+            .map(|(&seat, cards)| (seat, cards.as_slice()))
+    }
+
+    pub fn choose_starting_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
+        let (current, cards) = self
+            .starting_secret_choice()
+            .ok_or("No starting objective choice")?;
+        if seat != current {
+            return Err("It is not this player's choice");
+        }
+        let index = cards
+            .iter()
+            .position(|c| c.alias == alias)
+            .ok_or("Choose one of the offered objectives")?;
+        let mut cards = self.starting_secrets.remove(&seat).unwrap();
+        self.players[seat].secrets.push(cards.remove(index));
+        self.secret_deck.extend(cards);
+        Self::shuffle(&mut self.rng, &mut self.secret_deck);
+        Ok(())
     }
 
     pub(crate) fn reveal_bonus_public(&mut self, stage: u8) {
@@ -551,6 +590,9 @@ impl Game {
     }
 
     pub fn pick(&mut self, card: u8) -> Result<(), &'static str> {
+        if self.starting_secret_choice().is_some() {
+            return Err("Choose starting secret objectives first");
+        }
         self.turns.pick(card)?;
         if self.turns.phase() == &Phase::Action {
             if let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") {
