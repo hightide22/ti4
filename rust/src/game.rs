@@ -284,6 +284,7 @@ pub enum Component {
     SolHero,
     NomadHero,
     LetnevHero,
+    EmpyreanHero,
     SaarHero {
         system: Hex,
     },
@@ -2330,6 +2331,36 @@ impl Game {
                     return Err("Void Revenant unavailable");
                 }
                 next.letnev_hero_active.insert(seat);
+            }
+            Component::EmpyreanHero => {
+                if !game.can_use_empyrean_hero(&next, seat) {
+                    return Err("One with the Void unavailable");
+                }
+                for tile in board.tiles() {
+                    if next
+                        .planets
+                        .get(&tile.position)
+                        .is_none_or(|p| p.is_empty())
+                    {
+                        next.frontier.insert(tile.position);
+                    }
+                }
+                let occupied: BTreeSet<_> = next
+                    .units
+                    .values()
+                    .filter(|u| u.owner == seat && u.kind.is_ship())
+                    .filter_map(|u| match u.location {
+                        Location::Space(h) => Some(h),
+                        _ => None,
+                    })
+                    .collect();
+                let explored: Vec<_> = next.frontier.intersection(&occupied).copied().collect();
+                for system in explored {
+                    next.frontier.remove(&system);
+                    game.exploration
+                        .draw(seat, system, None, "FRONTIER", &mut game.rng);
+                }
+                game.purged_heroes.insert(seat);
             }
             Component::SaarHero { system } => {
                 if !game.can_use_saar_hero(&next, board, seat)

@@ -725,6 +725,10 @@ impl Bot {
                         return Ok(true);
                     }
                 }
+                if game.turns.actions_taken() == 0 && game.can_use_empyrean_hero(state, seat) {
+                    game.component(state, board, Component::EmpyreanHero)?;
+                    return Ok(true);
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

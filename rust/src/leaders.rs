@@ -45,6 +45,16 @@ impl Game {
             && !state.letnev_hero_active.contains(&seat)
     }
 
+    pub fn can_use_empyrean_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.faction == "empyrean")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+    }
+
     pub fn saar_hero_units(
         &self,
         state: &TacticalState,

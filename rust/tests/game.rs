@@ -3690,6 +3690,43 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn empyrean_hero_places_frontiers_and_explores_only_with_its_ships() {
+    use ti4_core::game::Component;
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "empyrean".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let mut empty = state.frontier.iter().copied();
+    let occupied = empty.next().unwrap();
+    let unoccupied = empty.next().unwrap();
+    state.frontier.clear();
+    let ship = state
+        .units
+        .values_mut()
+        .find(|u| u.owner == seat && u.kind == Kind::Carrier)
+        .unwrap();
+    ship.location = Location::Space(occupied);
+    let count = game.exploration.pending.len();
+    game.component(&mut state, &board, Component::EmpyreanHero)
+        .unwrap();
+    assert!(!state.frontier.contains(&occupied));
+    assert!(state.frontier.contains(&unoccupied));
+    assert!(state
+        .frontier
+        .iter()
+        .all(|h| state.planets.get(h).is_none_or(|p| p.is_empty())));
+    assert_eq!(game.exploration.pending.len(), count + 1);
+    assert_eq!(game.exploration.pending.back().unwrap().system, occupied);
+    assert!(!game.hero_unlocked(seat));
+}
+
+#[test]
 fn letnev_hero_ignores_fleet_limits_only_for_the_current_round() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};

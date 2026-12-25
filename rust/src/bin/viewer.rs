@@ -211,9 +211,11 @@ async fn main() {
     let saar_hero_smoke = args.iter().any(|a| a == "--saar-hero-smoke-test");
     let nomad_hero_smoke = args.iter().any(|a| a == "--nomad-hero-smoke-test");
     let letnev_hero_smoke = args.iter().any(|a| a == "--letnev-hero-smoke-test");
+    let empyrean_hero_smoke = args.iter().any(|a| a == "--empyrean-hero-smoke-test");
     let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
     let jamming_smoke = args.iter().any(|a| a == "--jamming-smoke-test");
-    let component_smoke = letnev_hero_smoke
+    let component_smoke = empyrean_hero_smoke
+        || letnev_hero_smoke
         || nomad_hero_smoke
         || saar_hero_smoke
         || sol_hero_smoke
@@ -3046,6 +3048,12 @@ async fn main() {
                 }
                 play = play_ui::PlayUi::default();
                 let owner = g.turns.active();
+                if empyrean_hero_smoke {
+                    g.players[owner].faction = "empyrean".into();
+                    g.players[owner]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                }
                 if letnev_hero_smoke {
                     g.players[owner].faction = "letnev".into();
                     g.players[owner]
@@ -4248,7 +4256,9 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(if letnev_hero_smoke {
+                play.show_component(if empyrean_hero_smoke {
+                    "empyrean_hero".into()
+                } else if letnev_hero_smoke {
                     "letnev_hero".into()
                 } else if nomad_hero_smoke {
                     "nomad_hero".into()
@@ -4267,7 +4277,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if letnev_hero_smoke {
+                let filename = if empyrean_hero_smoke {
+                    "rust-empyrean-hero-smoke.png"
+                } else if letnev_hero_smoke {
                     "rust-letnev-hero-smoke.png"
                 } else if nomad_hero_smoke {
                     "rust-nomad-hero-smoke.png"

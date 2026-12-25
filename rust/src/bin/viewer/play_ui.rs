@@ -1282,6 +1282,12 @@ impl PlayUi {
                 if game.can_use_letnev_hero(state, seat) {
                     rows.push(row("Void Revenant", Op::Component("letnev_hero".into())));
                 }
+                if game.can_use_empyrean_hero(state, seat) {
+                    rows.push(row(
+                        "One with the Void",
+                        Op::Component("empyrean_hero".into()),
+                    ));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1368,6 +1374,12 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "empyrean_hero" => {
+                        rows.push(row(
+                            "Place and explore frontier tokens, then purge the hero",
+                            Op::Submit,
+                        ));
+                    }
                     "letnev_hero" => {
                         rows.push(row("Remove fleet limits for this round", Op::Submit));
                     }
@@ -1972,6 +1984,7 @@ impl PlayUi {
                         "sol_hero" => "Federation Hero",
                         "nomad_hero" => "Sole Survivor",
                         "letnev_hero" => "Void Revenant",
+                        "empyrean_hero" => "One with the Void",
                         "saar_hero" => "Captain of the First Fleet",
                         _ => id,
                     });
@@ -2592,6 +2605,7 @@ impl PlayUi {
                     "sol_hero" => Some(Component::SolHero),
                     "nomad_hero" => Some(Component::NomadHero),
                     "letnev_hero" => Some(Component::LetnevHero),
+                    "empyrean_hero" => Some(Component::EmpyreanHero),
                     "saar_hero" => self
                         .form
                         .system
