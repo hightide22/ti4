@@ -87,11 +87,16 @@ pub struct Abilities {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct TacticalEffects {
     pub played: BTreeSet<String>,
     pub flank_speed: bool,
     pub silence_origin: Option<Hex>,
     pub solar_flare: bool,
+    pub war_machine: bool,
+    pub blitz: bool,
+    pub bunker: BTreeSet<Seat>,
+    pub disabled_pds: BTreeSet<Seat>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -123,6 +128,7 @@ pub struct Activation {
     before: TacticalState,
     moved: BTreeSet<UnitId>,
     resolving: bool,
+    invasion_cards_open: bool,
 }
 
 impl TacticalState {
@@ -175,6 +181,7 @@ impl TacticalState {
             before,
             moved: BTreeSet::new(),
             resolving: false,
+            invasion_cards_open: false,
         })
     }
 
@@ -443,6 +450,15 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub(crate) fn invasion_cards_open(&self) -> bool {
+        self.invasion_cards_open
+    }
+    pub fn begin_invasion_cards(&mut self) {
+        self.invasion_cards_open = true;
+    }
+    pub fn end_invasion_cards(&mut self) {
+        self.invasion_cards_open = false;
+    }
     pub(crate) fn can_play_activation_card(&self) -> bool {
         self.moved.is_empty() && !self.resolving
     }

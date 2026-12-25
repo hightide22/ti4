@@ -542,6 +542,140 @@ impl Game {
         Ok(())
     }
 
+    pub fn invasion_cards(
+        &self,
+        state: &TacticalState,
+        activation: &Activation,
+        seat: Seat,
+    ) -> Vec<Card> {
+        let active = self.turns.active();
+        let target = activation.target();
+        if !activation.invasion_cards_open()
+            || !state.active_at(active, target)
+            || seat >= self.players.len()
+            || state.units.values().any(|u| {
+                u.owner != active && u.kind.is_ship() && u.location == Location::Space(target)
+            })
+        {
+            return Vec::new();
+        }
+        let blitz = seat == active
+            && state.units.values().any(|u| {
+                u.owner == active
+                    && u.kind.is_ship()
+                    && u.kind != Kind::Fighter
+                    && u.location == Location::Space(target)
+                    && state
+                        .production
+                        .profiles
+                        .get(&(active, u.kind))
+                        .is_some_and(|p| p.bombardment.is_none())
+            });
+        let bunker = state
+            .planet_owners
+            .iter()
+            .any(|((h, _), &owner)| *h == target && owner == seat);
+        let disable = state.units.values().any(|u| {
+            u.owner != seat
+                && u.kind == Kind::Pds
+                && matches!(u.location, Location::Planet { system, .. } if system == target)
+        });
+        self.players[seat]
+            .actions
+            .iter()
+            .filter(|c| {
+                let key = format!("{seat}:{}", c.name);
+                !state.effects.played.contains(&key)
+                    && match c.name.as_str() {
+                        "Blitz" => blitz,
+                        "Bunker" => bunker,
+                        "Disable" => disable,
+                        _ => false,
+                    }
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn play_invasion_card(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &Activation,
+        seat: Seat,
+        alias: &str,
+    ) -> Result<(), &'static str> {
+        let card = self
+            .invasion_cards(state, activation, seat)
+            .into_iter()
+            .find(|c| c.alias == alias)
+            .ok_or("Card unavailable at start of invasion")?;
+        match card.name.as_str() {
+            "Blitz" => state.effects.blitz = true,
+            "Bunker" => {
+                state.effects.bunker.insert(seat);
+            }
+            "Disable" => {
+                state
+                    .effects
+                    .disabled_pds
+                    .extend((0..self.players.len()).filter(|s| *s != seat));
+            }
+            _ => return Err("Unsupported invasion card"),
+        }
+        state.effects.played.insert(format!("{seat}:{}", card.name));
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias)
+            .unwrap();
+        self.action_discard
+            .push(self.players[seat].actions.remove(index));
+        Ok(())
+    }
+
+    pub fn war_machine_card(&self, seat: Seat) -> Option<&str> {
+        self.players
+            .get(seat)?
+            .actions
+            .iter()
+            .find(|c| c.name == "War Machine")
+            .map(|c| c.alias.as_str())
+    }
+
+    /// Resolve War Machine with the order so failed orders leave the card in hand.
+    pub fn produce_tactical(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &Activation,
+        order: &Order,
+        war_machine: Option<&str>,
+    ) -> Result<Vec<u64>, &'static str> {
+        let seat = self.turns.active();
+        if !state.active_at(seat, activation.target()) {
+            return Err("No active tactical action");
+        }
+        let card_index = if let Some(alias) = war_machine {
+            Some(
+                self.players[seat]
+                    .actions
+                    .iter()
+                    .position(|c| c.alias == alias && c.name == "War Machine")
+                    .ok_or("War Machine not in hand")?,
+            )
+        } else {
+            None
+        };
+        let mut next = state.clone();
+        next.effects.war_machine = card_index.is_some();
+        let units = next.produce(seat, activation.target(), order)?;
+        if let Some(index) = card_index {
+            self.action_discard
+                .push(self.players[seat].actions.remove(index));
+        }
+        *state = next;
+        Ok(units)
+    }
+
     pub fn finish_tactical(
         &mut self,
         state: &mut TacticalState,

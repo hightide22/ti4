@@ -30,6 +30,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Before each space combat roll, the defender can announce a retreat first. Press **T** to choose a destination, or **D** to decline. Retreats resolve after hits are assigned. Excess ships and cargo are selected automatically when limits require removal.
 - After space combat, the bombardment form assigns each ship to a planet. Use **Up/Down** to select a ship, **Left/Right** to change its target, and **Space** to toggle it. **Enter** confirms and **D** declines. Planetary Shield and War Suns are accounted for. Plasma Scoring is assigned automatically to the first eligible roll.
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
+- If War Machine is in hand, press **W** in tactical production to apply it. At the start of an invasion, players may play Blitz, Bunker or Disable when eligible.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Press **E** to end the turn or pass when eligible. Press **F5** between actions to save and **F9** to load. Loading replaces the current game. The local save is `saves/rust-game.json` and includes hidden decks and random state. Keep it private.
 - After the custodians token is removed, two agendas are resolved after each status phase. Select an outcome and ready planets to exhaust for votes. Press **Enter** to vote or **D** to abstain. The speaker breaks ties.
@@ -62,6 +63,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --bombard-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --retreat-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --activation-card-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --invasion-card-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

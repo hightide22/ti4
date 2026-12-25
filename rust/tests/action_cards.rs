@@ -7,6 +7,17 @@ use ti4_core::{
     tactical::{Abilities, Kind, Location},
 };
 
+fn card(alias: &str, name: &str) -> Card {
+    Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    }
+}
+
 #[test]
 fn activation_cards_change_routes_and_close_after_movement() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -88,4 +99,151 @@ fn activation_cards_change_routes_and_close_after_movement() {
     assert!(game.players[0].actions.is_empty());
     activation.finish(&mut state);
     assert!(state.route(&board, 1, h(0), &abilities, false).is_none());
+}
+
+#[test]
+fn invasion_cards_modify_bombardment_and_defense_only_for_this_action() {
+    use ti4_core::fire::FireWindow;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let board =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let mut state = load_tactical(&board, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&board, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    for c in [1, 2, 3, 4, 5, 6] {
+        game.pick(c).unwrap();
+    }
+    let h = Hex { q: 0, r: 0 };
+    let mut cruiser = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    cruiser.id = 1;
+    cruiser.owner = 0;
+    cruiser.location = Location::Space(h);
+    let mut pds = cruiser.clone();
+    pds.id = 2;
+    pds.owner = 1;
+    pds.kind = Kind::Pds;
+    pds.location = Location::Planet {
+        system: h,
+        planet: "a".into(),
+    };
+    let mut ground = pds.clone();
+    ground.id = 3;
+    ground.kind = Kind::Infantry;
+    state.units.clear();
+    state.units.insert(1, cruiser);
+    state.units.insert(2, pds);
+    state.units.insert(3, ground);
+    state.tokens.clear();
+    state.terrain.clear();
+    state.planet_owners.clear();
+    state.planet_owners.insert((h, "a".into()), 1);
+    state
+        .production
+        .profiles
+        .get_mut(&(0, Kind::Cruiser))
+        .unwrap()
+        .bombardment = None;
+    state
+        .production
+        .profiles
+        .get_mut(&(1, Kind::Pds))
+        .unwrap()
+        .planetary_shield = true;
+    game.players[0].actions = vec![card("blitz", "Blitz"), card("disable", "Disable")];
+    game.players[1].actions = vec![card("bunker", "Bunker")];
+    let mut activation = game.activate(&mut state, &board, h).unwrap();
+    activation.begin_resolution();
+    activation.begin_invasion_cards();
+    assert!(FireWindow::bombard_targets(&state, h, 0).is_empty());
+    game.play_invasion_card(&mut state, &activation, 1, "bunker")
+        .unwrap();
+    game.play_invasion_card(&mut state, &activation, 0, "blitz")
+        .unwrap();
+    game.play_invasion_card(&mut state, &activation, 0, "disable")
+        .unwrap();
+    activation.end_invasion_cards();
+    assert!(game.invasion_cards(&state, &activation, 0).is_empty());
+    assert_eq!(FireWindow::bombard_targets(&state, h, 0), vec!["a"]);
+    let mut fire = FireWindow::bombardment(&state, h, 0, &[(1, "a".into())].into())
+        .unwrap()
+        .unwrap();
+    assert_eq!(fire.roll(&state, &[9]).unwrap(), 0);
+    assert!(FireWindow::defense(&state, h, "a", 0).is_none());
+    activation.finish(&mut state);
+    assert!(FireWindow::bombard_targets(&state, h, 0).is_empty());
+}
+
+#[test]
+fn war_machine_is_consumed_only_after_valid_production() {
+    use ti4_core::production::Order;
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let board =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let mut state = load_tactical(&board, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&board, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    for c in [1, 2, 3, 4, 5, 6] {
+        game.pick(c).unwrap();
+    }
+    let (&(home, ref planet), _) = state
+        .planet_owners
+        .iter()
+        .find(|((h, _), owner)| **owner == 0 && state.production_capacity(0, *h) > 0)
+        .unwrap();
+    let planet = planet.clone();
+    game.players[0].actions = vec![card("war_machine1", "War Machine")];
+    let activation = game.activate(&mut state, &board, home).unwrap();
+    assert!(game
+        .produce_tactical(
+            &mut state,
+            &activation,
+            &Order::default(),
+            Some("war_machine1")
+        )
+        .is_err());
+    assert!(game.war_machine_card(0).is_some());
+    let order = Order {
+        units: [(Kind::Infantry, 2)].into(),
+        planet: Some(planet),
+        ..Default::default()
+    };
+    assert_eq!(
+        game.produce_tactical(&mut state, &activation, &order, Some("war_machine1"))
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(game.war_machine_card(0).is_none());
+    game.finish_tactical(&mut state, activation).unwrap();
 }

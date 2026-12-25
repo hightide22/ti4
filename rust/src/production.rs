@@ -90,7 +90,8 @@ pub(crate) fn limit(kind: Kind) -> Option<usize> {
 
 impl TacticalState {
     pub fn production_capacity(&self, owner: Seat, target: Hex) -> u16 {
-        self.units
+        let base: u16 = self
+            .units
             .values()
             .filter(|u| u.owner == owner)
             .filter_map(|u| {
@@ -119,7 +120,12 @@ impl TacticalState {
                         .map(|r| r + n),
                 }
             })
-            .sum()
+            .sum();
+        if base > 0 && self.active_at(owner, target) && self.effects.war_machine {
+            base.saturating_add(4)
+        } else {
+            base
+        }
     }
 
     pub fn quote_production(
@@ -257,8 +263,9 @@ impl TacticalState {
                 return Err("Fighter anchors exceeded");
             }
         }
-        let cost =
-            ((halves + 1) / 2).saturating_sub(u32::from(self.production.sarween.contains(&owner)));
+        let cost = ((halves + 1) / 2)
+            .saturating_sub(u32::from(self.production.sarween.contains(&owner)))
+            .saturating_sub(u32::from(self.effects.war_machine));
         if order.trade_goods
             > self
                 .production

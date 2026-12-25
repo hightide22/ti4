@@ -60,6 +60,7 @@ pub struct FireWindow {
     pending: u32,
     rolled: bool,
     plasma_used: BTreeSet<Seat>,
+    bombardment: bool,
 }
 
 impl FireWindow {
@@ -83,7 +84,10 @@ impl FireWindow {
                         .production
                         .profiles
                         .get(&(u.owner, u.kind))
-                        .is_some_and(|p| p.bombardment.is_some())
+                        .is_some_and(|p| {
+                            p.bombardment.is_some()
+                                || (state.effects.blitz && u.kind != Kind::Fighter)
+                        })
             })
             .map(|u| u.id)
             .collect()
@@ -117,6 +121,8 @@ impl FireWindow {
                                 system,
                                 planet: planet.clone(),
                             })
+                            && !(v.kind == Kind::Pds
+                                && state.effects.disabled_pds.contains(&v.owner))
                             && state
                                 .production
                                 .profiles
@@ -162,6 +168,12 @@ impl FireWindow {
             let unit = &state.units[&id];
             let ability = state.production.profiles[&(active, unit.kind)]
                 .bombardment
+                .or_else(|| {
+                    (state.effects.blitz && unit.kind != Kind::Fighter).then_some(Ability {
+                        hits_on: 6,
+                        dice: 1,
+                    })
+                })
                 .ok_or("No bombardment ability")?;
             groups
                 .entry((planet.clone(), defender))
@@ -180,7 +192,11 @@ impl FireWindow {
                 weapons,
             })
             .collect();
-        Ok(Self::from_groups(groups, state))
+        let mut window = Self::from_groups(groups, state);
+        if let Some(w) = window.as_mut() {
+            w.bombardment = true;
+        }
+        Ok(window)
     }
 
     /// Collect local and deep-space cannon abilities in player order.
@@ -267,6 +283,7 @@ impl FireWindow {
         let mut groups: BTreeMap<Seat, Vec<(UnitId, Ability)>> = BTreeMap::new();
         for unit in state.units.values().filter(|u| {
             u.owner != active
+                && !(u.kind == Kind::Pds && state.effects.disabled_pds.contains(&u.owner))
                 && u.location
                     == (Location::Planet {
                         system,
@@ -380,10 +397,14 @@ impl FireWindow {
         if dice.len() != self.dice_count(state) || dice.iter().any(|d| !(1..=10).contains(d)) {
             return Err("Invalid cannon dice");
         }
-        let penalty = u8::from(
-            matches!(g.target, Target::Ships { .. })
-                && state.technology.has(g.target.seat(), "amd"),
-        );
+        let penalty = if self.bombardment && state.effects.bunker.contains(&g.target.seat()) {
+            4
+        } else {
+            u8::from(
+                matches!(g.target, Target::Ships { .. })
+                    && state.technology.has(g.target.seat(), "amd"),
+            )
+        };
         let mut rolls = dice.iter();
         let mut hits = 0;
         for a in weapons {

@@ -87,6 +87,7 @@ async fn main() {
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
+    let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
     let setup_result = if setup_smoke || args.iter().any(|a| a == "--setup") {
@@ -197,6 +198,12 @@ async fn main() {
     let mut activation_cards_open = false;
     let mut activation_card_index = 0usize;
     let mut activation_origin_index = 0usize;
+    let mut war_machine_selected = false;
+    let mut invasion_started = false;
+    let mut invasion_done = false;
+    let mut invasion_form = false;
+    let mut invasion_offset = 0usize;
+    let mut invasion_card_index = 0usize;
     let mut production_open = false;
     let mut order = Order::default();
     let mut rng = 0x71_04_2026_u64;
@@ -320,6 +327,7 @@ async fn main() {
             || cannon.is_some()
             || bombard_form
             || activation_cards_open
+            || invasion_form
             || game.as_mut().is_some_and(|g| {
                 play.update(
                     g,
@@ -415,6 +423,10 @@ async fn main() {
                         bombardment_active = false;
                         bombard_form = false;
                         bombard_orders.clear();
+                        invasion_started = false;
+                        invasion_done = false;
+                        invasion_form = false;
+                        invasion_offset = 0;
                         space_ready = false;
                         notice = "Activation started".into();
                     }
@@ -567,6 +579,7 @@ async fn main() {
                 .is_some_and(|a| tactical.production_capacity(seat, a.target()) > 0)
             {
                 production_open = true;
+                war_machine_selected = false;
                 order = Order::default();
             } else {
                 notice = "No production site".into();
@@ -574,6 +587,15 @@ async fn main() {
         }
         if production_open && is_key_pressed(KeyCode::Escape) {
             production_open = false;
+        }
+        if production_open && is_key_pressed(KeyCode::W) {
+            if game
+                .as_ref()
+                .and_then(|g| g.war_machine_card(seat))
+                .is_some()
+            {
+                war_machine_selected = !war_machine_selected;
+            }
         }
         let build_kinds = [
             Kind::Carrier,
@@ -642,12 +664,31 @@ async fn main() {
             }
             if is_key_pressed(KeyCode::Enter) {
                 if let Some(a) = activation.as_ref() {
-                    match tactical.produce(seat, a.target(), &order) {
+                    let result = if let Some(g) = game.as_mut() {
+                        let card = if war_machine_selected {
+                            g.war_machine_card(seat).map(str::to_owned)
+                        } else {
+                            None
+                        };
+                        g.produce_tactical(&mut tactical, a, &order, card.as_deref())
+                    } else {
+                        tactical.produce(seat, a.target(), &order)
+                    };
+                    match result {
                         Ok(_) => {
                             production_open = false;
-                            activation.take().unwrap().finish(&mut tactical);
+                            let a = activation.take().unwrap();
+                            let finished = if let Some(g) = game.as_mut() {
+                                g.finish_tactical(&mut tactical, a)
+                            } else {
+                                a.finish(&mut tactical);
+                                Ok(())
+                            };
                             space_ready = false;
-                            notice = "Units produced".into();
+                            notice = match finished {
+                                Ok(()) => "Units produced".into(),
+                                Err(e) => e.into(),
+                            };
                         }
                         Err(e) => notice = e.into(),
                     }
@@ -1120,7 +1161,76 @@ async fn main() {
                 }
             }
         }
-        if space_ready && !bombard_done && !bombard_form && battle.is_none() && cannon.is_none() {
+        if invasion_form {
+            if let (Some(g), Some(a)) = (game.as_mut(), activation.as_ref()) {
+                let player = (seat + invasion_offset) % g.players.len();
+                let cards = g.invasion_cards(&tactical, a, player);
+                if macroquad::prelude::is_key_pressed(KeyCode::Down) && !cards.is_empty() {
+                    invasion_card_index = (invasion_card_index + 1) % cards.len();
+                }
+                if macroquad::prelude::is_key_pressed(KeyCode::Up) && !cards.is_empty() {
+                    invasion_card_index = (invasion_card_index + cards.len() - 1) % cards.len();
+                }
+                if macroquad::prelude::is_key_pressed(KeyCode::D)
+                    || macroquad::prelude::is_key_pressed(KeyCode::Escape)
+                {
+                    invasion_offset += 1;
+                    invasion_form = false;
+                    invasion_card_index = 0;
+                } else if macroquad::prelude::is_key_pressed(KeyCode::Enter) {
+                    if let Some(card) = cards.get(invasion_card_index) {
+                        match g.play_invasion_card(&mut tactical, a, player, &card.alias) {
+                            Ok(()) => {
+                                notice = format!("Played {}", card.name);
+                                invasion_form = false;
+                                invasion_card_index = 0;
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
+        }
+        if space_ready && !invasion_done && !invasion_form && battle.is_none() && cannon.is_none() {
+            if let Some(a) = activation.as_mut() {
+                if !invasion_started {
+                    a.begin_invasion_cards();
+                    invasion_started = true;
+                }
+                if let Some(g) = game.as_mut() {
+                    while invasion_offset < g.players.len() {
+                        let player = (seat + invasion_offset) % g.players.len();
+                        let cards = g.invasion_cards(&tactical, a, player);
+                        if cards.is_empty() {
+                            invasion_offset += 1;
+                            continue;
+                        }
+                        if human.is_some_and(|h| h != player) {
+                            if g.play_invasion_card(&mut tactical, a, player, &cards[0].alias)
+                                .is_err()
+                            {
+                                invasion_offset += 1;
+                            }
+                            continue;
+                        }
+                        invasion_card_index = 0;
+                        invasion_form = true;
+                        break;
+                    }
+                }
+                if !invasion_form {
+                    a.end_invasion_cards();
+                    invasion_done = true;
+                }
+            }
+        }
+        if space_ready
+            && invasion_done
+            && !bombard_done
+            && !bombard_form
+            && battle.is_none()
+            && cannon.is_none()
+        {
             if let Some(a) = activation.as_ref() {
                 let ships = FireWindow::bombard_ships(&tactical, a.target(), seat);
                 let planets = FireWindow::bombard_targets(&tactical, a.target(), seat);
@@ -1327,6 +1437,46 @@ async fn main() {
                 size.y - 114.0 + i as f32 * 22.0,
                 16.0,
                 LIGHTGRAY,
+            );
+        }
+        if invasion_form {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            let player = game
+                .as_ref()
+                .map(|g| (seat + invasion_offset) % g.players.len())
+                .unwrap_or(seat);
+            draw_text(
+                &format!("START OF INVASION | PLAYER {}", player + 1),
+                32.0,
+                42.0,
+                28.0,
+                SKYBLUE,
+            );
+            if let (Some(g), Some(a)) = (game.as_ref(), activation.as_ref()) {
+                for (i, card) in g.invasion_cards(&tactical, a, player).iter().enumerate() {
+                    draw_text(
+                        &format!(
+                            "{} {}",
+                            if i == invasion_card_index { ">" } else { " " },
+                            card.name
+                        ),
+                        32.0,
+                        120.0 + i as f32 * 28.0,
+                        20.0,
+                        if i == invasion_card_index {
+                            GOLD
+                        } else {
+                            WHITE
+                        },
+                    );
+                }
+            }
+            draw_text(
+                "Up/Down: card | Enter: play | D: decline",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
             );
         }
         if activation_cards_open {
@@ -1681,7 +1831,8 @@ async fn main() {
             let target = activation.as_ref().map(|a| a.target());
             let capacity = target
                 .map(|h| tactical.production_capacity(seat, h))
-                .unwrap_or(0);
+                .unwrap_or(0)
+                + if war_machine_selected { 4 } else { 0 };
             let count: u32 = order.units.values().map(|&n| u32::from(n)).sum();
             let halves: u32 = order
                 .units
@@ -1696,7 +1847,8 @@ async fn main() {
                 })
                 .sum();
             let cost = ((halves + 1) / 2)
-                .saturating_sub(u32::from(tactical.production.sarween.contains(&seat)));
+                .saturating_sub(u32::from(tactical.production.sarween.contains(&seat)))
+                .saturating_sub(u32::from(war_machine_selected));
             draw_text(
                 &format!(
                     "Units {count}/{capacity} | Cost {cost} | Goods {}",
@@ -1767,7 +1919,19 @@ async fn main() {
             }
             draw_text(&notice, 32.0, size.y - 58.0, 18.0, GOLD);
             draw_text(
-                "Up/Down: trade goods | Enter: produce | Escape: close",
+                if game
+                    .as_ref()
+                    .and_then(|g| g.war_machine_card(seat))
+                    .is_some()
+                {
+                    if war_machine_selected {
+                        "W: War Machine [ON] | Up/Down: goods | Enter: produce"
+                    } else {
+                        "W: War Machine [OFF] | Up/Down: goods | Enter: produce"
+                    }
+                } else {
+                    "Up/Down: trade goods | Enter: produce | Escape: close"
+                },
                 32.0,
                 size.y - 30.0,
                 20.0,
@@ -1779,6 +1943,52 @@ async fn main() {
         }
         if feedback_frames > 0 {
             draw_text(&save_feedback, 32.0, 92.0, 20.0, GOLD);
+        }
+        if invasion_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Invasion smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                let owner = g.turns.active();
+                let target = tactical
+                    .units
+                    .values()
+                    .find_map(|u| match u.location {
+                        Location::Space(h) if u.owner == owner && u.kind.is_ship() => Some(h),
+                        _ => None,
+                    })
+                    .unwrap();
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: "blitz".into(),
+                    name: "Blitz".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: String::new(),
+                    source: "base".into(),
+                });
+                let mut a = g.activate(&mut tactical, &board, target).unwrap();
+                a.begin_resolution();
+                activation = Some(a);
+                seat = owner;
+                space_ready = true;
+                activation_locked = true;
+            }
+            if frames == 3 {
+                assert!(invasion_form, "Invasion card form must be visible");
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-invasion-card-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
         }
         if card_smoke {
             frames += 1;
