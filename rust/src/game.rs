@@ -200,6 +200,10 @@ pub struct TradeOffer {
     pub take_commodities: u8,
     pub give_cards: BTreeSet<usize>,
     pub take_cards: BTreeSet<usize>,
+    #[serde(default)]
+    pub give_notes: BTreeSet<usize>,
+    #[serde(default)]
+    pub take_notes: BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -432,6 +436,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) exhausted_agents: BTreeSet<Seat>,
     #[serde(default)]
+    pub notes: Vec<crate::promissory::Note>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -466,6 +472,9 @@ pub struct Game {
 impl Game {
     /// Populate the agenda deck when loading a save from before agendas existed.
     pub fn migrate_agendas(&mut self, resources: &Path) -> Result<(), String> {
+        if self.notes.is_empty() {
+            self.notes = crate::promissory::starting_notes(self.players.len());
+        }
         if !self.public_reserve_initialized {
             let path = resources.join("data/public_objectives/public_objectives.json");
             let data = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -502,6 +511,7 @@ impl Game {
         seed: u64,
     ) -> Result<Self, &'static str> {
         let turns = TurnOrder::new(players.len(), speaker)?;
+        let notes = crate::promissory::starting_notes(players.len());
         let mut game = Self {
             turns,
             players: players
@@ -528,6 +538,7 @@ impl Game {
             custodians_removed: false,
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
+            notes,
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -1184,6 +1195,7 @@ impl Game {
         let activation_target = activation.target();
         let new_planets = activation.newly_controlled(state);
         let seat = self.turns.active();
+        self.return_support_on_activation(seat, &activation);
         activation.finish(state);
         for (system, planet) in new_planets {
             if self.agenda.owned_by("minister_exploration", seat) {

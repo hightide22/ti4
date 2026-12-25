@@ -110,6 +110,19 @@ impl Game {
         {
             return Err("An action card is unavailable");
         }
+        if offer.give_notes.len() > 1 || offer.take_notes.len() > 1 {
+            return Err("Each player may exchange at most one promissory note");
+        }
+        for (indices, holder) in [(&offer.give_notes, a), (&offer.take_notes, b)] {
+            if indices.iter().any(|&i| {
+                !self
+                    .notes
+                    .get(i)
+                    .is_some_and(|n| n.holder == holder && !n.in_play)
+            }) {
+                return Err("A promissory note is unavailable");
+            }
+        }
         let ga = *state.production.trade_goods.get(&a).unwrap_or(&0);
         let gb = *state.production.trade_goods.get(&b).unwrap_or(&0);
         if ga < offer.give_goods
@@ -120,6 +133,8 @@ impl Game {
             return Err("Offer exceeds available items");
         }
         if !cards
+            && offer.give_notes.is_empty()
+            && offer.take_notes.is_empty()
             && offer.give_goods == 0
             && offer.take_goods == 0
             && offer.give_commodities == 0
@@ -162,6 +177,12 @@ impl Game {
         self.players[b].actions.extend(received_b);
         self.queue_action_limit(a);
         self.queue_action_limit(b);
+        for &index in &offer.give_notes {
+            self.receive_note(index, b);
+        }
+        for &index in &offer.take_notes {
+            self.receive_note(index, a);
+        }
         self.players[a].commodities -= offer.give_commodities;
         self.players[b].commodities -= offer.take_commodities;
         state.production.trade_goods.insert(a, new_a);

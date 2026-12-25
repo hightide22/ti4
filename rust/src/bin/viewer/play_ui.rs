@@ -82,6 +82,7 @@ enum Op {
     TradePartner(Seat),
     TradeAmount(u8, i8),
     TradeCard(bool, usize),
+    TradeNote(bool, usize),
     AgendaOption(String),
     AgentTarget(Seat),
     UnitId(u64),
@@ -187,6 +188,11 @@ impl PlayUi {
 
     pub fn show_hacan_agent(&mut self, seat: Seat) {
         self.mode(Mode::HacanAgent(seat));
+    }
+
+    pub fn show_trade(&mut self, partner: Seat) {
+        self.mode(Mode::Trade);
+        self.form.trade.partner = partner;
     }
 
     pub fn is_idle(&self) -> bool {
@@ -541,6 +547,24 @@ impl PlayUi {
                                     card.name
                                 ),
                                 Op::TradeCard(give, i),
+                            ));
+                        }
+                    }
+                }
+                for (give, seat, selected) in
+                    [(true, a, &offer.give_notes), (false, b, &offer.take_notes)]
+                {
+                    for (i, note) in game.notes.iter().enumerate() {
+                        if note.holder == seat && !note.in_play {
+                            rows.push(row(
+                                format!(
+                                    "{} {}: {} ({})",
+                                    mark(selected.contains(&i)),
+                                    if give { "Give" } else { "Receive" },
+                                    note.kind.name(),
+                                    game.players[note.owner].faction
+                                ),
+                                Op::TradeNote(give, i),
                             ));
                         }
                     }
@@ -1978,6 +2002,18 @@ impl PlayUi {
                 };
                 if !cards.remove(&index) {
                     cards.insert(index);
+                }
+            }
+            Op::TradeNote(give, index) => {
+                let notes = if give {
+                    &mut self.form.trade.give_notes
+                } else {
+                    &mut self.form.trade.take_notes
+                };
+                let was_selected = notes.contains(&index);
+                notes.clear();
+                if !was_selected {
+                    notes.insert(index);
                 }
             }
             Op::AgendaOption(id) => self.form.public = Some(id),

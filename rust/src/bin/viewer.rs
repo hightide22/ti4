@@ -130,6 +130,7 @@ async fn main() {
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
+    let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -206,6 +207,7 @@ async fn main() {
         || commander_vote_smoke
         || agent_smoke
         || winnu_smoke
+        || support_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2817,6 +2819,26 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if support_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Support smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let active = g.turns.active();
+                let partner = (active + 1) % g.players.len();
+                g.players[active].faction = "hacan".into();
+                play.show_trade(partner);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-support-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

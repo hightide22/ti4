@@ -146,6 +146,20 @@ pub struct Activation {
 }
 
 impl TacticalState {
+    /// Whether a player's units occupy a system, including transported units.
+    pub fn has_units_in(&self, seat: Seat, system: Hex) -> bool {
+        self.units.values().any(|unit| {
+            if unit.owner != seat {
+                return false;
+            }
+            let location = match unit.location {
+                Location::Cargo { carrier } => self.units.get(&carrier).map(|u| &u.location),
+                _ => Some(&unit.location),
+            };
+            matches!(location, Some(Location::Space(h) | Location::Planet { system: h, .. }) if *h == system)
+        })
+    }
+
     pub fn new(reserves: BTreeMap<Seat, u8>) -> Self {
         Self {
             units: BTreeMap::new(),
@@ -519,6 +533,9 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub(crate) fn had_units(&self, seat: Seat) -> bool {
+        self.before.has_units_in(seat, self.target)
+    }
     pub(crate) fn invasion_cards_open(&self) -> bool {
         self.invasion_cards_open
     }
