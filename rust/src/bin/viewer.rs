@@ -93,7 +93,8 @@ async fn main() {
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
     let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
-    let component_smoke = args.iter().any(|a| a == "--component-card-smoke-test");
+    let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
+    let component_smoke = targeted_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
@@ -2385,9 +2386,28 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let owner = g.turns.active();
+                let (alias, name) = if targeted_smoke {
+                    ("uprising", "Uprising")
+                } else {
+                    ("f_deployment", "Frontline Deployment")
+                };
+                if targeted_smoke {
+                    let (system, planet) = tactical
+                        .planets
+                        .iter()
+                        .find_map(|(&h, planets)| {
+                            (!board.is_home_system(h))
+                                .then(|| planets.iter().next().map(|p| (h, p.clone())))
+                                .flatten()
+                        })
+                        .expect("Targeted smoke test needs a non-home planet");
+                    tactical
+                        .planet_owners
+                        .insert((system, planet), (owner + 1) % g.players.len());
+                }
                 g.players[owner].actions.push(ti4_core::game::Card {
-                    alias: "f_deployment".into(),
-                    name: "Frontline Deployment".into(),
+                    alias: alias.into(),
+                    name: name.into(),
                     text: String::new(),
                     points: 0,
                     phase: "Action".into(),
@@ -2396,16 +2416,17 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component("f_deployment".into());
+                play.show_component(alias.into());
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                get_screen_data().export_png(
-                    &directory
-                        .join("rust-component-card-smoke.png")
-                        .to_string_lossy(),
-                );
+                let filename = if targeted_smoke {
+                    "rust-targeted-card-smoke.png"
+                } else {
+                    "rust-component-card-smoke.png"
+                };
+                get_screen_data().export_png(&directory.join(filename).to_string_lossy());
                 std::process::exit(0);
             }
         }

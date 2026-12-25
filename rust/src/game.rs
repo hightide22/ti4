@@ -8,7 +8,7 @@ use crate::{
     objectives::{self, Cost},
     production::Order,
     secrets,
-    tactical::{Activation, Kind, Location, Seat, TacticalState, Unit},
+    tactical::{Activation, Kind, Location, Seat, TacticalState, Unit, UnitId},
     turns::{Phase, TurnOrder},
 };
 use serde::{Deserialize, Serialize};
@@ -144,6 +144,12 @@ const ACTION_DECK: &[&str] = &[
     "unexpected",
     "ghost_ship",
     "cripple",
+    "abs",
+    "insub",
+    "uprising",
+    "unstable",
+    "tactical",
+    "meltdown",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -249,6 +255,33 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    AncientBurialSites {
+        card: String,
+        target: Seat,
+    },
+    Insubordination {
+        card: String,
+        target: Seat,
+    },
+    Uprising {
+        card: String,
+        system: Hex,
+        planet: String,
+    },
+    UnstablePlanet {
+        card: String,
+        system: Hex,
+        planet: String,
+        infantry: Vec<UnitId>,
+    },
+    TacticalBombardment {
+        card: String,
+        system: Hex,
+    },
+    ReactorMeltdown {
+        card: String,
+        dock: UnitId,
+    },
     FrontlineDeployment {
         card: String,
         system: Hex,
@@ -1019,7 +1052,13 @@ impl Game {
         let mut next = state.clone();
         let seat = game.turns.active();
         let card = match &choice {
-            Component::FrontlineDeployment { card, .. }
+            Component::AncientBurialSites { card, .. }
+            | Component::Insubordination { card, .. }
+            | Component::Uprising { card, .. }
+            | Component::UnstablePlanet { card, .. }
+            | Component::TacticalBombardment { card, .. }
+            | Component::ReactorMeltdown { card, .. }
+            | Component::FrontlineDeployment { card, .. }
             | Component::RiseOfAMessiah { card }
             | Component::IndustrialInitiative { card }
             | Component::MiningInitiative { card, .. }
@@ -1036,6 +1075,12 @@ impl Game {
         };
         if let Some(alias) = &card {
             let expected = match &choice {
+                Component::AncientBurialSites { .. } => "Ancient Burial Sites",
+                Component::Insubordination { .. } => "Insubordination",
+                Component::Uprising { .. } => "Uprising",
+                Component::UnstablePlanet { .. } => "Unstable Planet",
+                Component::TacticalBombardment { .. } => "Tactical Bombardment",
+                Component::ReactorMeltdown { .. } => "Reactor Meltdown",
                 Component::FrontlineDeployment { .. } => "Frontline Deployment",
                 Component::RiseOfAMessiah { .. } => "Rise of a Messiah",
                 Component::IndustrialInitiative { .. } => "Industrial Initiative",
@@ -1059,6 +1104,123 @@ impl Game {
             }
         }
         match choice {
+            Component::AncientBurialSites { target, .. } => {
+                if target >= game.players.len() {
+                    return Err("Choose a player");
+                }
+                for (key, &owner) in &next.planet_owners {
+                    if owner == target
+                        && next
+                            .planet_info
+                            .get(key)
+                            .and_then(|p| p.trait_name.as_deref())
+                            .is_some_and(|t| t.split(',').any(|v| v.trim() == "CULTURAL"))
+                    {
+                        next.production.exhausted.insert((target, key.1.clone()));
+                    }
+                }
+            }
+            Component::Insubordination { target, .. } => {
+                if target == seat
+                    || target >= game.players.len()
+                    || next.reserves.get(&target).copied().unwrap_or(0) == 0
+                {
+                    return Err("Choose another player with a tactic token");
+                }
+                *next.reserves.get_mut(&target).unwrap() -= 1;
+            }
+            Component::Uprising { system, planet, .. } => {
+                let key = (system, planet.clone());
+                let owner = *next
+                    .planet_owners
+                    .get(&key)
+                    .ok_or("Choose a controlled planet")?;
+                if owner == seat
+                    || board.is_home_system(system)
+                    || next.production.exhausted.contains(&(owner, planet.clone()))
+                {
+                    return Err("Choose a ready non-home planet controlled by another player");
+                }
+                let resources = *next
+                    .production
+                    .resources
+                    .get(&key)
+                    .ok_or("Missing resources")?;
+                next.production.exhausted.insert((owner, planet));
+                *next.production.trade_goods.entry(seat).or_default() += resources;
+            }
+            Component::UnstablePlanet {
+                system,
+                planet,
+                infantry,
+                ..
+            } => {
+                if !next
+                    .planets
+                    .get(&system)
+                    .is_some_and(|p| p.contains(&planet))
+                    || !next
+                        .planet_info
+                        .get(&(system, planet.clone()))
+                        .and_then(|p| p.trait_name.as_deref())
+                        .is_some_and(|t| t.split(',').any(|v| v.trim() == "HAZARDOUS"))
+                {
+                    return Err("Choose a hazardous planet");
+                }
+                let owner = *next
+                    .planet_owners
+                    .get(&(system, planet.clone()))
+                    .ok_or("Planet is not controlled")?;
+                if infantry.len() > 3
+                    || infantry.iter().collect::<BTreeSet<_>>().len() != infantry.len()
+                    || infantry.iter().any(|id| {
+                        !next.units.get(id).is_some_and(|u| {
+                            u.kind == Kind::Infantry
+                                && u.location
+                                    == (Location::Planet {
+                                        system,
+                                        planet: planet.clone(),
+                                    })
+                        })
+                    })
+                {
+                    return Err("Choose up to three infantry on that planet");
+                }
+                next.production.exhausted.insert((owner, planet));
+                for id in infantry {
+                    next.units.remove(&id);
+                }
+            }
+            Component::TacticalBombardment { system, .. } => {
+                if !next.units.values().any(|u| {
+                    u.owner == seat
+                        && u.location == Location::Space(system)
+                        && next
+                            .production
+                            .profiles
+                            .get(&(seat, u.kind))
+                            .is_some_and(|p| p.bombardment.is_some())
+                }) {
+                    return Err("Choose a system with your bombardment units");
+                }
+                for ((h, p), &owner) in &next.planet_owners {
+                    if *h == system && owner != seat {
+                        next.production.exhausted.insert((owner, p.clone()));
+                    }
+                }
+            }
+            Component::ReactorMeltdown { dock, .. } => {
+                let unit = next
+                    .units
+                    .get(&dock)
+                    .filter(|u| u.kind == Kind::SpaceDock)
+                    .ok_or("Choose a space dock")?;
+                let system = objectives::system(&next, unit).ok_or("Space dock has no system")?;
+                if board.is_home_system(system) {
+                    return Err("Choose a space dock in a non-home system");
+                }
+                next.units.remove(&dock);
+            }
             Component::FrontlineDeployment { system, planet, .. } => {
                 if next.planet_owners.get(&(system, planet.clone())) != Some(&seat) {
                     return Err("Choose a planet you control");

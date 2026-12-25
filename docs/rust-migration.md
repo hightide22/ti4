@@ -39,6 +39,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Component actions also support Frontline Deployment, Rise of a Messiah, Industrial Initiative, Mining Initiative, Economic Initiative, Forward Supply Base, Unexpected Action, Ghost Ship, and Cripple Defenses. Select any required target and press **Enter** to resolve the card.
+- Further component cards include Ancient Burial Sites, Insubordination, Uprising, Unstable Planet, Tactical Bombardment, and Reactor Meltdown.
 - Press **E** to end the turn or pass when eligible. Press **F5** between actions to save and **F9** to load. Loading replaces the current game. The local save is `saves/rust-game.json` and includes hidden decks and random state. Keep it private.
 - When an action secret objective becomes eligible, use **Up/Down** to choose one, then **Enter** to score or **D** to decline. Supported events include the last pass and several combat victories.
 - After the custodians token is removed, two agendas are resolved after each status phase. Select an outcome and ready planets to exhaust for votes. Press **Enter** to vote or **D** to abstain. The speaker breaks ties.

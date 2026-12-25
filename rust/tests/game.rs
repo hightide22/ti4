@@ -829,6 +829,161 @@ fn component_cards_resolve_atomically_and_consume_their_cards() {
 }
 
 #[test]
+fn targeted_component_cards_apply_to_the_selected_player_planet_or_unit() {
+    use ti4_core::{
+        game::{Card, Component},
+        production::Ability,
+        tactical::{Kind, Location},
+    };
+    let Some((board, state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let other = (seat + 1) % game.players.len();
+    let system = board
+        .tiles()
+        .find(|t| !board.is_home_system(t.position))
+        .unwrap()
+        .position;
+    let planet = "test planet".to_owned();
+    let location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    for (name, choice) in [
+        (
+            "Ancient Burial Sites",
+            Component::AncientBurialSites {
+                card: "test".into(),
+                target: other,
+            },
+        ),
+        (
+            "Insubordination",
+            Component::Insubordination {
+                card: "test".into(),
+                target: other,
+            },
+        ),
+        (
+            "Uprising",
+            Component::Uprising {
+                card: "test".into(),
+                system,
+                planet: planet.clone(),
+            },
+        ),
+        (
+            "Unstable Planet",
+            Component::UnstablePlanet {
+                card: "test".into(),
+                system,
+                planet: planet.clone(),
+                infantry: vec![10000],
+            },
+        ),
+        (
+            "Tactical Bombardment",
+            Component::TacticalBombardment {
+                card: "test".into(),
+                system,
+            },
+        ),
+        (
+            "Reactor Meltdown",
+            Component::ReactorMeltdown {
+                card: "test".into(),
+                dock: 10001,
+            },
+        ),
+    ] {
+        let mut game = game.clone();
+        let mut state = state.clone();
+        game.players[seat].actions = vec![Card {
+            alias: "test".into(),
+            name: name.into(),
+            text: String::new(),
+            points: 0,
+            phase: "Action".into(),
+            source: "base".into(),
+        }];
+        state
+            .planets
+            .entry(system)
+            .or_default()
+            .insert(planet.clone());
+        state.planet_owners.insert((system, planet.clone()), other);
+        state
+            .planet_info
+            .entry((system, planet.clone()))
+            .or_default()
+            .trait_name = Some(
+            if name == "Unstable Planet" {
+                "HAZARDOUS"
+            } else {
+                "CULTURAL"
+            }
+            .into(),
+        );
+        state
+            .production
+            .resources
+            .insert((system, planet.clone()), 2);
+        let template = state.units.values().next().unwrap().clone();
+        for (id, kind, owner, loc) in [
+            (10000, Kind::Infantry, other, location.clone()),
+            (10001, Kind::SpaceDock, other, location.clone()),
+            (10002, Kind::Dreadnought, seat, Location::Space(system)),
+        ] {
+            let mut unit = template.clone();
+            unit.id = id;
+            unit.kind = kind;
+            unit.owner = owner;
+            unit.location = loc;
+            state.units.insert(id, unit);
+        }
+        state
+            .production
+            .profiles
+            .entry((seat, Kind::Dreadnought))
+            .or_default()
+            .bombardment = Some(Ability {
+            hits_on: 5,
+            dice: 1,
+        });
+        let tactics = state.reserves[&other];
+        let goods = state
+            .production
+            .trade_goods
+            .get(&seat)
+            .copied()
+            .unwrap_or(0);
+        game.component(&mut state, &board, choice).unwrap();
+        assert!(game.players[seat].actions.is_empty());
+        match name {
+            "Ancient Burial Sites" | "Tactical Bombardment" | "Unstable Planet" => assert!(state
+                .production
+                .exhausted
+                .contains(&(other, planet.clone()))),
+            "Insubordination" => assert_eq!(state.reserves[&other], tactics - 1),
+            "Uprising" => {
+                assert!(state
+                    .production
+                    .exhausted
+                    .contains(&(other, planet.clone())));
+                assert_eq!(state.production.trade_goods[&seat], goods + 2);
+            }
+            "Reactor Meltdown" => assert!(!state.units.contains_key(&10001)),
+            _ => (),
+        }
+        if name == "Unstable Planet" {
+            assert!(!state.units.contains_key(&10000));
+        }
+    }
+}
+
+#[test]
 fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

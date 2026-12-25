@@ -420,6 +420,12 @@ impl PlayUi {
                             | "Unexpected Action"
                             | "Ghost Ship"
                             | "Cripple Defenses"
+                            | "Ancient Burial Sites"
+                            | "Insubordination"
+                            | "Uprising"
+                            | "Unstable Planet"
+                            | "Tactical Bombardment"
+                            | "Reactor Meltdown"
                     ) {
                         rows.push(row(card.name.clone(), Op::Component(card.alias.clone())));
                     }
@@ -476,7 +482,108 @@ impl PlayUi {
                             .iter()
                             .find(|c| &c.alias == id)
                             .map(|c| c.name.as_str());
-                        if matches!(
+                        if matches!(name, Some("Ancient Burial Sites" | "Insubordination")) {
+                            for (other, player) in game.players.iter().enumerate() {
+                                if name == Some("Insubordination") && other == seat {
+                                    continue;
+                                }
+                                rows.push(row(
+                                    format!(
+                                        "{} {}",
+                                        mark(self.form.speaker == Some(other)),
+                                        player.faction
+                                    ),
+                                    Op::Speaker(other),
+                                ));
+                            }
+                        } else if name == Some("Reactor Meltdown") {
+                            for u in state.units.values().filter(|u| u.kind == Kind::SpaceDock) {
+                                let system = match u.location {
+                                    ti4_core::tactical::Location::Space(h)
+                                    | ti4_core::tactical::Location::Planet { system: h, .. } => {
+                                        Some(h)
+                                    }
+                                    _ => None,
+                                };
+                                if system.is_some_and(|h| !board.is_home_system(h)) {
+                                    rows.push(row(
+                                        format!(
+                                            "{} {} space dock #{}",
+                                            mark(self.form.units.contains(&u.id)),
+                                            game.players[u.owner].faction,
+                                            u.id
+                                        ),
+                                        Op::UnitId(u.id),
+                                    ));
+                                }
+                            }
+                        } else if name == Some("Tactical Bombardment") {
+                            let systems: std::collections::BTreeSet<_> = state
+                                .units
+                                .values()
+                                .filter(|u| {
+                                    u.owner == seat
+                                        && state
+                                            .production
+                                            .profiles
+                                            .get(&(seat, u.kind))
+                                            .is_some_and(|p| p.bombardment.is_some())
+                                })
+                                .filter_map(|u| match u.location {
+                                    ti4_core::tactical::Location::Space(h) => Some(h),
+                                    _ => None,
+                                })
+                                .collect();
+                            for h in systems {
+                                rows.push(row(
+                                    format!(
+                                        "{} System {},{}",
+                                        mark(self.form.system == Some(h)),
+                                        h.q,
+                                        h.r
+                                    ),
+                                    Op::System(h),
+                                ));
+                            }
+                        } else if matches!(name, Some("Uprising" | "Unstable Planet")) {
+                            for (key, &owner) in &state.planet_owners {
+                                let eligible = if name == Some("Uprising") {
+                                    owner != seat
+                                        && !board.is_home_system(key.0)
+                                        && !state
+                                            .production
+                                            .exhausted
+                                            .contains(&(owner, key.1.clone()))
+                                } else {
+                                    state
+                                        .planet_info
+                                        .get(key)
+                                        .and_then(|p| p.trait_name.as_deref())
+                                        .is_some_and(|t| {
+                                            t.split(',').any(|v| v.trim() == "HAZARDOUS")
+                                        })
+                                };
+                                if eligible {
+                                    rows.push(row(
+                                        format!(
+                                            "{} {}",
+                                            mark(
+                                                self.form.system == Some(key.0)
+                                                    && self.form.production.planet.as_ref()
+                                                        == Some(&key.1)
+                                            ),
+                                            key.1
+                                        ),
+                                        Op::GroundAt(key.0, key.1.clone()),
+                                    ));
+                                }
+                            }
+                            if name == Some("Unstable Planet") {
+                                for u in state.units.values().filter(|u| u.kind == Kind::Infantry && matches!(&u.location, ti4_core::tactical::Location::Planet { system, planet } if Some(*system) == self.form.system && Some(planet) == self.form.production.planet.as_ref())) {
+                                    rows.push(row(format!("{} Infantry #{}", mark(self.form.units.contains(&u.id)), u.id), Op::UnitId(u.id)));
+                                }
+                            }
+                        } else if matches!(
                             name,
                             Some("Frontline Deployment" | "Mining Initiative" | "Cripple Defenses")
                         ) {
@@ -1120,6 +1227,44 @@ impl PlayUi {
                         .form
                         .system
                         .map(|system| Component::WarEffort { card: id, system }),
+                    _ if card_name == Some("Ancient Burial Sites") => self
+                        .form
+                        .speaker
+                        .map(|target| Component::AncientBurialSites { card: id, target }),
+                    _ if card_name == Some("Insubordination") => self
+                        .form
+                        .speaker
+                        .map(|target| Component::Insubordination { card: id, target }),
+                    _ if card_name == Some("Uprising") => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::Uprising {
+                            card: id,
+                            system,
+                            planet,
+                        }),
+                    _ if card_name == Some("Unstable Planet") => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::UnstablePlanet {
+                            card: id,
+                            system,
+                            planet,
+                            infantry: self.form.units.clone(),
+                        }),
+                    _ if card_name == Some("Tactical Bombardment") => self
+                        .form
+                        .system
+                        .map(|system| Component::TacticalBombardment { card: id, system }),
+                    _ if card_name == Some("Reactor Meltdown") => self
+                        .form
+                        .units
+                        .first()
+                        .copied()
+                        .filter(|_| self.form.units.len() == 1)
+                        .map(|dock| Component::ReactorMeltdown { card: id, dock }),
                     _ if card_name == Some("Frontline Deployment") => self
                         .form
                         .system
@@ -1270,6 +1415,9 @@ impl PlayUi {
             Op::Component(id) => self.mode(Mode::Component(id)),
             Op::UnitId(id) => toggle(&mut self.form.units, id),
             Op::GroundAt(h, p) => {
+                if self.form.system != Some(h) || self.form.production.planet.as_ref() != Some(&p) {
+                    self.form.units.clear();
+                }
                 self.form.system = Some(h);
                 self.form.production.planet = Some(p);
             }
