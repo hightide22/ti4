@@ -601,23 +601,29 @@ impl Game {
     }
 
     pub(crate) fn draw_actions(&mut self, seat: Seat, count: usize) {
-        for _ in 0..count {
+        let scheming = count > 0 && self.players[seat].faction == "yssaril";
+        let mut drawn = 0;
+        for _ in 0..count + usize::from(scheming) {
             if self.action_deck.is_empty() {
                 self.action_deck.append(&mut self.action_discard);
                 Self::shuffle(&mut self.rng, &mut self.action_deck);
             }
             if let Some(card) = self.action_deck.pop() {
                 self.players[seat].actions.push(card);
+                drawn += 1;
             }
+        }
+        if scheming && drawn > 0 {
+            self.action_card_discards.push(seat);
         }
         self.queue_action_limit(seat);
     }
 
     pub fn action_hand_limit(&self, seat: Seat) -> usize {
-        if self.agenda.has_law("sanctions") {
-            3
-        } else if self.players[seat].faction == "yssaril" {
+        if self.players[seat].faction == "yssaril" {
             usize::MAX
+        } else if self.agenda.has_law("sanctions") {
+            3
         } else {
             7
         }

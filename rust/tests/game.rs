@@ -192,6 +192,75 @@ fn action_cards_are_drawn_before_the_hand_limit_discard() {
 }
 
 #[test]
+fn yssaril_schemes_on_draw_and_ignores_sanctions_hand_limit() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let agenda = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "unconventional")
+        .unwrap()
+        .clone();
+    let sanctions = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "sanctions")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![sanctions, agenda];
+    enter_agenda(&board, &mut state, &mut game);
+    let voter = game.agenda.current(game.speaker).unwrap();
+    game.players[voter].faction = "yssaril".into();
+    let before = game.players[voter].actions.len();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == voter && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(&mut state, &board, voter, Some("for"), &[planet].into())
+        .unwrap();
+    for _ in 1..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    assert_eq!(game.players[voter].actions.len(), before + 3);
+    assert_eq!(game.pending_action_discard(), Some(voter));
+    game.discard_action_card(voter, 0).unwrap();
+    assert_eq!(game.players[voter].actions.len(), before + 2);
+    assert_eq!(game.pending_action_discard(), None);
+    let first_seat = game.agenda.current(game.speaker).unwrap();
+    game.cast_vote(&mut state, &board, first_seat, None, &BTreeSet::new())
+        .unwrap();
+    let seat = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == seat && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(&mut state, &board, seat, Some("for"), &[planet].into())
+        .unwrap();
+    for _ in 2..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    assert!(game.agenda.has_law("sanctions"));
+    assert_eq!(game.action_hand_limit(voter), usize::MAX);
+    assert_eq!(game.pending_action_discard(), None);
+}
+
+#[test]
 fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
     use std::collections::BTreeSet;
     use ti4_core::game::Card;
