@@ -130,6 +130,7 @@ async fn main() {
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
     let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
+    let arms_smoke = args.iter().any(|a| a == "--arms-reduction-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -220,6 +221,7 @@ async fn main() {
         || commander_vote_smoke
         || zeal_smoke
         || directive_smoke
+        || arms_smoke
         || agent_smoke
         || winnu_smoke
         || support_smoke
@@ -3991,7 +3993,12 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if agenda_smoke || commander_vote_smoke || political_smoke || zeal_smoke || directive_smoke
+        if agenda_smoke
+            || commander_vote_smoke
+            || political_smoke
+            || zeal_smoke
+            || directive_smoke
+            || arms_smoke
         {
             frames += 1;
             if frames == 3 {
@@ -4040,7 +4047,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if directive_smoke {
+                            == if arms_smoke {
+                                "arms_reduction"
+                            } else if directive_smoke {
                                 "cladenstine"
                             } else {
                                 "economic_equality"
@@ -4060,7 +4069,34 @@ async fn main() {
                     note.holder = 1;
                 }
                 g.next_round(&board).unwrap();
-                if directive_smoke {
+                if arms_smoke {
+                    use ti4_core::tactical::{Kind, Location};
+                    let mut ship = tactical
+                        .units
+                        .values()
+                        .find(|u| u.owner == 0 && u.kind.is_ship())
+                        .unwrap()
+                        .clone();
+                    ship.kind = Kind::Dreadnought;
+                    let systems: Vec<_> = board
+                        .tiles()
+                        .map(|t| t.position)
+                        .filter(|h| {
+                            !tactical.units.values().any(|u| {
+                                u.owner == 0
+                                    && u.kind.is_ship()
+                                    && u.location == Location::Space(*h)
+                            })
+                        })
+                        .take(4)
+                        .collect();
+                    for (id, system) in (10000..10004).zip(systems) {
+                        ship.location = Location::Space(system);
+                        ship.id = id;
+                        tactical.units.insert(id, ship.clone());
+                    }
+                }
+                if directive_smoke || arms_smoke {
                     let first = g.agenda.current(g.speaker).unwrap();
                     let planet = tactical
                         .planet_owners
@@ -4094,6 +4130,8 @@ async fn main() {
                     &directory
                         .join(if political_smoke {
                             "rust-political-secret-smoke.png"
+                        } else if arms_smoke {
+                            "rust-arms-reduction-smoke.png"
                         } else if directive_smoke {
                             "rust-directive-smoke.png"
                         } else if zeal_smoke {

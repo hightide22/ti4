@@ -178,6 +178,14 @@ impl Bot {
                         .ok_or("No mech destination")?;
                     DirectiveDecision::Planet(h, p)
                 }
+                DirectiveChoice::DestroyShip { kind, .. } => {
+                    let id = game
+                        .directive_ship_targets(state, seat, *kind)
+                        .into_iter()
+                        .next()
+                        .ok_or("No ship for directive")?;
+                    DirectiveDecision::Unit(id)
+                }
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);

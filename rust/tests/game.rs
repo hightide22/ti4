@@ -334,6 +334,112 @@ fn agenda_directives_wait_for_each_player_before_advancing() {
     assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
 }
 
+#[test]
+fn arms_reduction_selects_ships_and_exhausts_specialties_after_reading() {
+    use std::collections::BTreeSet;
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        tactical::{Kind, Location},
+    };
+    for outcome in ["for", "against"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let arms = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "arms_reduction")
+            .unwrap()
+            .clone();
+        let other = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "economic_equality")
+            .unwrap()
+            .clone();
+        game.agenda.deck = vec![other, arms];
+        enter_agenda(&board, &mut state, &mut game);
+        let mut ship = state
+            .units
+            .values()
+            .find(|u| u.owner == 0 && u.kind.is_ship())
+            .unwrap()
+            .clone();
+        ship.location = Location::Space(ti4_core::hex::Hex { q: 0, r: 0 });
+        let original_dreads = state
+            .units
+            .values()
+            .filter(|u| u.owner == 0 && u.kind == Kind::Dreadnought)
+            .count();
+        for i in original_dreads..4 {
+            ship.id = 10000 + i as u64;
+            ship.kind = Kind::Dreadnought;
+            state.units.insert(ship.id, ship.clone());
+        }
+        let voter = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find_map(|(k, &s)| {
+                (s == voter && state.production.influence.get(k).copied().unwrap_or(0) > 0)
+                    .then(|| k.1.clone())
+            })
+            .unwrap();
+        game.cast_vote(&mut state, &board, voter, Some(outcome), &[planet].into())
+            .unwrap();
+        while game.agenda.session.as_ref().is_some_and(|s| s.number == 1) {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        if outcome == "for" {
+            while let Some(DirectiveChoice::DestroyShip { seat, kind }) =
+                game.pending_directive().cloned()
+            {
+                let id = game.directive_ship_targets(&state, seat, kind)[0];
+                game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(id))
+                    .unwrap();
+            }
+            assert_eq!(
+                state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == 0 && u.kind == Kind::Dreadnought)
+                    .count(),
+                2
+            );
+        } else {
+            assert!(game.agenda.exhaust_specialties);
+            while game.agenda.session.is_some() {
+                let seat = game.agenda.current(game.speaker).unwrap();
+                game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                    .unwrap();
+                if game
+                    .agenda
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| !s.tied.is_empty())
+                {
+                    game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+                        .unwrap();
+                }
+            }
+            for (key, &owner) in &state.planet_owners {
+                if state
+                    .technology
+                    .specialties
+                    .get(key)
+                    .is_some_and(|s| !s.is_empty())
+                {
+                    assert!(state.production.exhausted.contains(&(owner, key.1.clone())));
+                }
+            }
+        }
+    }
+}
+
 fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

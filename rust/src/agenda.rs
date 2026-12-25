@@ -60,6 +60,7 @@ const SUPPORTED: &[&str] = &[
     "abolishment",
     "cladenstine",
     "rearmament",
+    "arms_reduction",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -117,12 +118,15 @@ pub enum TokenPool {
 pub enum DirectiveChoice {
     RemoveTokens { seat: Seat, remaining: u8 },
     PlaceMech { seat: Seat },
+    DestroyShip { seat: Seat, kind: Kind },
 }
 
 impl DirectiveChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::RemoveTokens { seat, .. } | Self::PlaceMech { seat } => seat,
+            Self::RemoveTokens { seat, .. }
+            | Self::PlaceMech { seat }
+            | Self::DestroyShip { seat, .. } => seat,
         }
     }
 }
@@ -130,6 +134,7 @@ impl DirectiveChoice {
 pub enum DirectiveDecision {
     Token(TokenPool),
     Planet(Hex, String),
+    Unit(u64),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -159,6 +164,8 @@ pub struct State {
     pub directives: VecDeque<DirectiveChoice>,
     #[serde(default)]
     pub advance_after_directives: Option<u8>,
+    #[serde(default)]
+    pub exhaust_specialties: bool,
 }
 
 impl State {
@@ -234,6 +241,22 @@ impl State {
 impl Game {
     pub fn pending_directive(&self) -> Option<&DirectiveChoice> {
         self.agenda.directives.front()
+    }
+
+    pub fn directive_ship_targets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        kind: Kind,
+    ) -> Vec<u64> {
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat && u.kind == kind && matches!(u.location, Location::Space(_))
+            })
+            .map(|u| u.id)
+            .collect()
     }
 
     pub fn directive_mech_targets(
@@ -328,6 +351,13 @@ impl Game {
                     Kind::Mech,
                     Location::Planet { system, planet },
                 )?;
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::DestroyShip { kind, .. }, DirectiveDecision::Unit(id)) => {
+                if !game.directive_ship_targets(&next, seat, kind).contains(&id) {
+                    return Err("Invalid ship for this directive");
+                }
+                next.return_ships(seat, &[id])?;
                 game.agenda.directives.pop_front();
             }
             _ => return Err("Invalid directive choice"),
@@ -676,6 +706,22 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "arms_reduction" => {
+                if outcome == "for" {
+                    for seat in 0..self.players.len() {
+                        for (kind, limit) in [(Kind::Dreadnought, 2), (Kind::Cruiser, 4)] {
+                            let count = self.directive_ship_targets(state, seat, kind).len();
+                            for _ in 0..count.saturating_sub(limit) {
+                                self.agenda
+                                    .directives
+                                    .push_back(DirectiveChoice::DestroyShip { seat, kind });
+                            }
+                        }
+                    }
+                } else {
+                    self.agenda.exhaust_specialties = true;
+                }
+            }
             "cladenstine" => {
                 for seat in 0..self.players.len() {
                     if outcome == "for" {
@@ -1106,6 +1152,15 @@ impl Game {
                 {
                     state.production.exhausted.insert((seat, key.1.clone()));
                 }
+                if self.agenda.exhaust_specialties
+                    && state
+                        .technology
+                        .specialties
+                        .get(key)
+                        .is_some_and(|s| !s.is_empty())
+                {
+                    state.production.exhausted.insert((seat, key.1.clone()));
+                }
                 if self.agenda.exhaust_cultural.contains(&seat)
                     && state
                         .planet_info
@@ -1119,6 +1174,7 @@ impl Game {
             self.agenda.exhaust_cultural.clear();
             self.agenda.cannot_vote.clear();
             self.agenda.exhaust_homes = false;
+            self.agenda.exhaust_specialties = false;
             self.begin_draft()?;
         }
         Ok(())

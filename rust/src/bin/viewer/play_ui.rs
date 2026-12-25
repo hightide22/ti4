@@ -101,6 +101,7 @@ enum Op {
     PeaceAccords(Option<(Hex, String)>),
     DirectiveToken(ti4_core::agenda::TokenPool),
     DirectivePlanet(Hex, String),
+    DirectiveUnit(u64),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
@@ -590,6 +591,15 @@ impl PlayUi {
                                 ));
                             }
                             format!("Seat {} | Rearmament Agreement", seat + 1)
+                        }
+                        DirectiveChoice::DestroyShip { kind, .. } => {
+                            for id in game.directive_ship_targets(state, seat, *kind) {
+                                rows.push(row(
+                                    format!("Destroy {kind:?} #{id}"),
+                                    Op::DirectiveUnit(id),
+                                ));
+                            }
+                            format!("Seat {} | Arms Reduction", seat + 1)
                         }
                     }
                 } else {
@@ -2320,6 +2330,19 @@ impl PlayUi {
                         board,
                         seat,
                         ti4_core::agenda::DirectiveDecision::Planet(system, planet),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveUnit(id) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Unit(id),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
