@@ -57,6 +57,12 @@ pub struct Battle {
     pending: [u32; 2],
     round: u32,
     bonus: [i8; 2],
+    faction_bonus: [i8; 2],
+    unit_bonus: BTreeMap<UnitId, i8>,
+    flagship_ids: [Option<UnitId>; 2],
+    mentak_suppression: [bool; 2],
+    extra_hits_on_nine: BTreeSet<UnitId>,
+    repair_at_round_start: BTreeSet<UnitId>,
     fighter_bonus: [i8; 2],
     fighters: std::collections::BTreeSet<UnitId>,
     barrage: [Vec<Ability>; 2],
@@ -100,6 +106,8 @@ impl Battle {
         }
         let mut battle = Self::new(sides)?;
         battle.owners = [Some(attacker), defender];
+        battle.set_faction_bonuses(state);
+        battle.set_unit_modifiers(state, target);
         Ok(Some(battle))
     }
     pub fn space(
@@ -133,6 +141,9 @@ impl Battle {
         let mut battle = Self::new(sides)?;
         battle.space = true;
         battle.owners = [Some(attacker), defender];
+        battle.set_faction_bonuses(state);
+        battle.set_unit_modifiers(state, target);
+        battle.repair_round_start();
         battle.system = Some(target);
         battle.retreat_stage = Some(1);
         battle.fighters = state
@@ -195,6 +206,12 @@ impl Battle {
             pending: [0, 0],
             round: 0,
             bonus: [0; 2],
+            faction_bonus: [0; 2],
+            unit_bonus: BTreeMap::new(),
+            flagship_ids: [None; 2],
+            mentak_suppression: [false; 2],
+            extra_hits_on_nine: BTreeSet::new(),
+            repair_at_round_start: BTreeSet::new(),
             fighter_bonus: [0; 2],
             fighters: Default::default(),
             barrage: Default::default(),
@@ -217,6 +234,93 @@ impl Battle {
 
     pub fn owner(&self, side: usize) -> Option<Seat> {
         self.owners.get(side).copied().flatten()
+    }
+
+    fn set_faction_bonuses(&mut self, state: &TacticalState) {
+        for side in 0..2 {
+            self.faction_bonus[side] = match self.owners[side]
+                .and_then(|owner| state.technology.factions.get(&owner))
+                .map(String::as_str)
+            {
+                Some("sardakk") => 1,
+                Some("jolnar") => -1,
+                _ => 0,
+            };
+        }
+    }
+
+    fn set_unit_modifiers(&mut self, state: &TacticalState, system: Hex) {
+        use crate::tactical::Kind;
+        self.flagship_ids = self.owners.map(|owner| {
+            owner.and_then(|seat| {
+                state
+                    .units
+                    .values()
+                    .find(|u| {
+                        u.owner == seat
+                            && u.kind == Kind::Flagship
+                            && u.location == Location::Space(system)
+                    })
+                    .map(|u| u.id)
+            })
+        });
+        for side in 0..2 {
+            let faction = self.owners[side]
+                .and_then(|s| state.technology.factions.get(&s))
+                .map(String::as_str);
+            self.mentak_suppression[side] = self.space && faction == Some("mentak");
+            for (id, unit) in &mut self.sides[side] {
+                let kind = state.units[id].kind;
+                match (faction, kind) {
+                    (Some("sardakk"), k)
+                        if self.space
+                            && self.flagship_ids[side].is_some()
+                            && k != Kind::Flagship =>
+                    {
+                        self.unit_bonus.insert(*id, 1);
+                    }
+                    (Some("jolnar"), Kind::Flagship) if self.space => {
+                        self.extra_hits_on_nine.insert(*id);
+                    }
+                    (Some("letnev"), Kind::Flagship) if self.space => {
+                        self.repair_at_round_start.insert(*id);
+                    }
+                    (Some("naaz"), Kind::Mech)
+                        if !self.space && self.flagship_ids[side].is_some() =>
+                    {
+                        unit.dice = unit.dice.saturating_add(1);
+                    }
+                    _ => (),
+                }
+            }
+        }
+    }
+
+    fn flagship_present(&self, side: usize) -> bool {
+        self.flagship_ids[side].is_some_and(|id| self.sides[side].contains_key(&id))
+    }
+
+    fn sustain_allowed(&self, side: usize, unit: &Combatant) -> bool {
+        unit.sustain
+            && !unit.damaged
+            && !(self.mentak_suppression[1 - side] && self.flagship_present(1 - side))
+    }
+
+    fn hit_points(&self, side: usize) -> u32 {
+        self.sides[side]
+            .values()
+            .map(|u| 1 + u32::from(self.sustain_allowed(side, u)))
+            .sum()
+    }
+
+    fn repair_round_start(&mut self) {
+        for id in &self.repair_at_round_start {
+            for side in &mut self.sides {
+                if let Some(unit) = side.get_mut(id) {
+                    unit.damaged = false;
+                }
+            }
+        }
     }
 
     pub fn salvage_opponent(&self, side: usize) -> Option<Seat> {
@@ -284,10 +388,7 @@ impl Battle {
             .each_ref()
             .map(|r| r.iter().filter(|d| d.hit()).count() as u32);
         for side in 0..2 {
-            let hp: u32 = self.sides[side]
-                .values()
-                .map(|u| 1 + u32::from(u.sustain && !u.damaged))
-                .sum();
+            let hp = self.hit_points(side);
             self.pending[side] = hits[1 - side].min(hp);
         }
         self.played_cards.insert((side, "Fire Team".into()));
@@ -572,6 +673,7 @@ impl Battle {
                 return Ok(moved.then_some((owner, destination)));
             }
         }
+        self.repair_round_start();
         self.retreat_stage = Some(1);
         Ok(None)
     }
@@ -613,10 +715,7 @@ impl Battle {
             "Direct Hit" if self.space && self.last_sustain.is_some_and(|(s, _)| s != side) => {
                 let (target_side, id) = self.last_sustain.take().unwrap();
                 self.sides[target_side].remove(&id);
-                let hp: u32 = self.sides[target_side]
-                    .values()
-                    .map(|u| 1 + u32::from(u.sustain && !u.damaged))
-                    .sum();
+                let hp = self.hit_points(target_side);
                 self.pending[target_side] = self.pending[target_side].min(hp);
             }
             _ => return Err("Card cannot be played in this combat window"),
@@ -753,6 +852,12 @@ impl Battle {
                         threshold: i16::from(unit.hits_on)
                             - i16::from(modifiers[side])
                             - i16::from(self.bonus[side])
+                            - i16::from(self.faction_bonus[side])
+                            - i16::from(if self.flagship_present(side) {
+                                *self.unit_bonus.get(id).unwrap_or(&0)
+                            } else {
+                                0
+                            })
                             - i16::from(fighter_bonus),
                     };
                     if !self.space {
@@ -761,6 +866,9 @@ impl Battle {
                     if die.hit() {
                         hits[side] += 1;
                     }
+                    if die.value >= 9 && self.extra_hits_on_nine.contains(id) {
+                        hits[side] += 2;
+                    }
                 }
             }
         }
@@ -768,10 +876,7 @@ impl Battle {
         self.fighter_bonus = [0; 2];
         // Excess hits cannot be assigned beyond available hit points.
         for side in 0..2 {
-            let hp: u32 = self.sides[side]
-                .values()
-                .map(|u| 1 + u32::from(u.sustain && !u.damaged))
-                .sum();
+            let hp = self.hit_points(side);
             self.pending[side] = hits[1 - side].min(hp);
         }
         self.round += 1;
@@ -790,12 +895,13 @@ impl Battle {
         if side > 1 || self.pending[side] == 0 || self.last_sustain.is_some() {
             return Err("No hit to assign");
         }
-        let unit = self.sides[side].get_mut(&id).ok_or("Unknown combatant")?;
+        let unit = self.sides[side].get(&id).ok_or("Unknown combatant")?;
+        let can_sustain = self.sustain_allowed(side, unit);
         if sustain {
-            if !unit.sustain || unit.damaged {
+            if !can_sustain {
                 return Err("Cannot sustain damage");
             }
-            unit.damaged = true;
+            self.sides[side].get_mut(&id).unwrap().damaged = true;
             if self.space && !self.direct_hit_immune.contains(&id) {
                 self.last_sustain = Some((side, id));
             }

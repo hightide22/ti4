@@ -109,6 +109,69 @@ fn skilled_retreat_cannot_enter_hostile_ships_or_nebula() {
 }
 
 #[test]
+fn faction_combat_modifiers_apply_to_every_space_and_ground_round() {
+    let (_, mut state, h, _) = setup();
+    state.technology.factions.insert(0, "sardakk".into());
+    state.technology.factions.insert(1, "jolnar".into());
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[7], &[8]], [0, 0]).unwrap();
+    assert_eq!(battle.pending(1), Some(1));
+    assert_eq!(battle.pending(0), Some(0));
+
+    state.units.remove(&3);
+    for id in [1, 2] {
+        let unit = state.units.get_mut(&id).unwrap();
+        unit.kind = Kind::Infantry;
+        unit.location = Location::Planet {
+            system: h,
+            planet: "test".into(),
+        };
+    }
+    let mut ground = Battle::ground(&state, h, "test", 0).unwrap().unwrap();
+    ground.roll([&[7], &[8]], [0, 0]).unwrap();
+    assert_eq!(ground.pending(1), Some(1));
+    assert_eq!(ground.pending(0), Some(0));
+    assert_eq!(ground.fire_team_dice(0).unwrap()[0].threshold, 7);
+}
+
+#[test]
+fn flagship_combat_abilities_modify_only_eligible_units() {
+    let (_, mut state, h, _) = setup();
+    state.units.remove(&3);
+    state.technology.factions.insert(0, "sardakk".into());
+    state.technology.factions.insert(1, "mentak".into());
+    state.units.get_mut(&1).unwrap().kind = Kind::Flagship;
+    state.units.get_mut(&2).unwrap().kind = Kind::Flagship;
+    state.units.get_mut(&1).unwrap().sustain = true;
+    state.units.get_mut(&2).unwrap().sustain = true;
+    state
+        .units
+        .insert(4, ship(4, 0, Kind::Cruiser, Location::Space(h), 0));
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1, 6], &[10]], [0, 0]).unwrap();
+    assert_eq!(battle.pending(1), Some(1));
+    assert!(battle.assign_hit(0, 1, true).is_err());
+    battle.assign_hit(0, 1, false).unwrap();
+    battle.assign_hit(1, 2, true).unwrap();
+    battle.close_sustain_reaction();
+
+    state.technology.factions.insert(0, "jolnar".into());
+    state.technology.factions.insert(1, "sol".into());
+    state
+        .units
+        .insert(5, ship(5, 1, Kind::Cruiser, Location::Space(h), 0));
+    let mut jolnar = Battle::space(&state, h, 0).unwrap().unwrap();
+    jolnar.decline_retreat(1).unwrap();
+    jolnar.decline_retreat(0).unwrap();
+    jolnar.roll([&[9, 1], &[1, 1]], [0, 0]).unwrap();
+    assert_eq!(jolnar.pending(1), Some(3));
+}
+
+#[test]
 fn retreat_does_not_happen_if_opponent_is_destroyed() {
     let (board, mut state, h, dest) = setup();
     let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
