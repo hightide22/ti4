@@ -52,6 +52,7 @@ const SUPPORTED: &[&str] = &[
     "seed_empire",
     "minister_commerce",
     "regulations",
+    "censure",
 ];
 
 pub fn load(resources: &Path) -> Result<Vec<Card>, String> {
@@ -183,6 +184,17 @@ impl Game {
             .ok_or("Law is not in play")?;
         let law = self.agenda.laws.remove(index);
         match alias {
+            "censure" => {
+                if let Some(seat) = law
+                    .target
+                    .strip_prefix("player:")
+                    .and_then(|s| s.parse::<usize>().ok())
+                {
+                    if let Some(player) = self.players.get_mut(seat) {
+                        player.points = player.points.saturating_sub(1);
+                    }
+                }
+            }
             "conventions" => state.conventions_of_war = false,
             "travel_ban" => state.enforced_travel_ban = false,
             "shared_research" => state.shared_research = false,
@@ -433,6 +445,10 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "censure" => {
+                let seat = elected.ok_or("Missing elected player")?;
+                self.players[seat].points = self.players[seat].points.saturating_add(1);
+            }
             "sanctions" => {
                 if outcome == "against" {
                     for seat in 0..self.players.len() {

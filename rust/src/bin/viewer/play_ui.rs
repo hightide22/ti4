@@ -170,6 +170,10 @@ impl Default for PlayUi {
 }
 
 impl PlayUi {
+    pub fn show_components(&mut self) {
+        self.mode(Mode::Components);
+    }
+
     pub fn show_component(&mut self, alias: String) {
         self.mode(Mode::Component(alias));
     }
@@ -534,7 +538,11 @@ impl PlayUi {
                 {
                     rows.push(row("Fabrication", Op::Component("fabrication".into())));
                 }
-                for card in &game.players[seat].actions {
+                for card in game.players[seat]
+                    .actions
+                    .iter()
+                    .filter(|_| game.can_play_actions(seat))
+                {
                     if matches!(
                         card.name.as_str(),
                         "War Effort"

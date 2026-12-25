@@ -107,6 +107,7 @@ async fn main() {
     let plague_smoke = args.iter().any(|a| a == "--plague-smoke-test");
     let repeal_smoke = args.iter().any(|a| a == "--repeal-smoke-test");
     let expedition_smoke = args.iter().any(|a| a == "--expedition-smoke-test");
+    let censure_smoke = args.iter().any(|a| a == "--censure-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -176,6 +177,7 @@ async fn main() {
         || plague_smoke
         || repeal_smoke
         || expedition_smoke
+        || censure_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -1070,6 +1072,9 @@ async fn main() {
                 }) else {
                     continue;
                 };
+                if !g.can_play_actions(owner) {
+                    continue;
+                }
                 for card in &g.players[owner].actions {
                     if (card.name == "Salvage" && b.salvage_opponent(side).is_some())
                         || (card.name == "Skilled Retreat"
@@ -1276,10 +1281,11 @@ async fn main() {
                     .as_ref()
                     .and_then(|g| b.owner(1 - side).map(|owner| (g, owner)))
                     .is_some_and(|(g, owner)| {
-                        g.players[owner]
-                            .actions
-                            .iter()
-                            .any(|c| c.name == "Direct Hit")
+                        g.can_play_actions(owner)
+                            && g.players[owner]
+                                .actions
+                                .iter()
+                                .any(|c| c.name == "Direct Hit")
                             && b.clone().card_effect(1 - side, "Direct Hit").is_ok()
                     });
                 if !available || is_key_pressed(KeyCode::D) {
@@ -2582,6 +2588,46 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data()
                     .export_png(&directory.join("rust-munitions-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if censure_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Censure smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let card = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .find(|c| c.alias == "censure")
+                    .unwrap()
+                    .clone();
+                g.agenda.laws.push(ti4_core::agenda::Law {
+                    card,
+                    target: "player:0".into(),
+                });
+                g.players[0].faction = "sol".into();
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "spy".into(),
+                    name: "Spy".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: String::new(),
+                    source: "base".into(),
+                });
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+                play.show_components();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-censure-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

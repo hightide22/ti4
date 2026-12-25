@@ -51,6 +51,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Lucky Shot destroys an eligible ship in a system with a planet you control. Plague rolls for infantry on an opponent's planet. Spy takes a random action card from another player.
 - Repeal Law removes an active law and its ongoing effects. One-time effects remain resolved.
 - Fleet Regulations limits each fleet pool to four command tokens and enforces the limit during allocation.
+- Political Censure awards its elected player one victory point and prevents them from playing action cards. Repealing it removes the point and restores card play.
 - Archaeological Expedition reveals three cards from a matching exploration deck and keeps fragments. Exploration Probe explores a reachable frontier token. Seize Artifact takes a chosen fragment from a neighbor.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.

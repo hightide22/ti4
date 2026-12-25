@@ -1464,6 +1464,103 @@ fn fleet_regulations_caps_pools_and_rejects_excess_allocations() {
 }
 
 #[test]
+fn political_censure_awards_a_point_blocks_cards_and_loses_point_on_repeal() {
+    use ti4_core::game::{Card, Component};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let law = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "censure")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, law];
+    enter_agenda(&board, &mut state, &mut game);
+    let before = game.players[0].points;
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(k, &s)| {
+                s == seat && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+            })
+            .unwrap()
+            .0
+             .1
+            .clone();
+        game.cast_vote(&mut state, &board, seat, Some("player:0"), &[planet].into())
+            .unwrap();
+    }
+    assert_eq!(game.players[0].points, before + 1);
+    assert!(!game.can_play_actions(0));
+    assert!(game.can_play_actions(1));
+
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let law = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "censure")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(ti4_core::agenda::Law {
+        card: law,
+        target: format!("player:{seat}"),
+    });
+    game.players[seat].points += 1;
+    let card = |name: &str| Card {
+        alias: name.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    };
+    game.players[seat].actions.push(card("Spy"));
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::Spy {
+                card: "Spy".into(),
+                target: (seat + 1) % game.players.len()
+            }
+        )
+        .is_err());
+    let strategy = game.turns.cards(seat).unwrap()[0];
+    game.turns.use_strategy(strategy, false).unwrap();
+    game.end_turn(&state).unwrap();
+    let next = game.turns.active();
+    game.players[next].actions.push(card("Repeal Law"));
+    let points = game.players[seat].points;
+    game.component(
+        &mut state,
+        &board,
+        Component::RepealLaw {
+            card: "Repeal Law".into(),
+            law: "censure".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(game.players[seat].points, points - 1);
+    assert!(game.can_play_actions(seat));
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

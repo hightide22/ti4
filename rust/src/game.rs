@@ -796,6 +796,10 @@ impl Game {
                 .can_act(state.technology.has(self.turns.active(), "fl"))
     }
 
+    pub fn can_play_actions(&self, seat: Seat) -> bool {
+        seat < self.players.len() && !self.agenda.owned_by("censure", seat)
+    }
+
     pub fn activate(
         &self,
         state: &mut TacticalState,
@@ -854,7 +858,10 @@ impl Game {
     pub fn activation_cards(&self, state: &TacticalState, activation: &Activation) -> Vec<Card> {
         let seat = self.turns.active();
         let target = activation.target();
-        if !activation.can_play_activation_card() || !state.active_at(seat, target) {
+        if !self.can_play_actions(seat)
+            || !activation.can_play_activation_card()
+            || !state.active_at(seat, target)
+        {
             return Vec::new();
         }
         let terrain = state.terrain.get(&target).cloned().unwrap_or_default();
@@ -986,6 +993,7 @@ impl Game {
         let active = self.turns.active();
         let target = activation.target();
         if !activation.invasion_cards_open()
+            || !self.can_play_actions(seat)
             || !state.active_at(active, target)
             || seat >= self.players.len()
             || state.units.values().any(|u| {
@@ -1069,6 +1077,9 @@ impl Game {
     }
 
     pub fn war_machine_card(&self, seat: Seat) -> Option<&str> {
+        if !self.can_play_actions(seat) {
+            return None;
+        }
         self.players
             .get(seat)?
             .actions
@@ -1090,6 +1101,9 @@ impl Game {
             return Err("No active tactical action");
         }
         let card_index = if let Some(alias) = war_machine {
+            if !self.can_play_actions(seat) {
+                return Err("Political Censure prevents playing action cards");
+            }
             Some(
                 self.players[seat]
                     .actions
@@ -1340,6 +1354,9 @@ impl Game {
             _ => None,
         };
         if let Some(alias) = &card {
+            if !game.can_play_actions(seat) {
+                return Err("Political Censure prevents playing action cards");
+            }
             let expected = match &choice {
                 Component::AncientBurialSites { .. } => "Ancient Burial Sites",
                 Component::Insubordination { .. } => "Insubordination",
@@ -1975,6 +1992,9 @@ impl Game {
 
     pub fn maneuvering_jets_card(&self, window: &crate::fire::FireWindow) -> Option<(Seat, &str)> {
         let seat = window.space_cannon_target()?;
+        if !self.can_play_actions(seat) {
+            return None;
+        }
         let card = self
             .players
             .get(seat)?
@@ -1993,6 +2013,9 @@ impl Game {
         let seat = window
             .space_cannon_target()
             .ok_or("No Space Cannon hit to cancel")?;
+        if !self.can_play_actions(seat) {
+            return Err("Political Censure prevents playing action cards");
+        }
         let index = self.players[seat]
             .actions
             .iter()
@@ -2014,6 +2037,9 @@ impl Game {
         destination: Hex,
     ) -> Result<(), &'static str> {
         let seat = battle.owner(side).ok_or("No combat participant")?;
+        if !self.can_play_actions(seat) {
+            return Err("Political Censure prevents playing action cards");
+        }
         let index = self.players[seat]
             .actions
             .iter()
@@ -2033,6 +2059,9 @@ impl Game {
         selected: &BTreeSet<usize>,
     ) -> Result<(), &'static str> {
         let seat = battle.owner(side).ok_or("No combat participant")?;
+        if !self.can_play_actions(seat) {
+            return Err("Political Censure prevents playing action cards");
+        }
         let index = self.players[seat]
             .actions
             .iter()
@@ -2192,6 +2221,9 @@ impl Game {
                     .map(|u| u.owner)
             })
             .ok_or("No combat participant")?;
+        if !self.can_play_actions(seat) {
+            return Err("Political Censure prevents playing action cards");
+        }
         let index = self.players[seat]
             .actions
             .iter()
