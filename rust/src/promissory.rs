@@ -12,6 +12,7 @@ pub enum Kind {
     Alliance,
     TradeAgreement,
     Ceasefire,
+    PoliticalSecret,
 }
 
 impl Kind {
@@ -21,6 +22,7 @@ impl Kind {
             Self::Alliance => "Alliance",
             Self::TradeAgreement => "Trade Agreement",
             Self::Ceasefire => "Ceasefire",
+            Self::PoliticalSecret => "Political Secret",
         }
     }
 }
@@ -46,6 +48,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
         Kind::Alliance,
         Kind::TradeAgreement,
         Kind::Ceasefire,
+        Kind::PoliticalSecret,
     ] {
         for owner in 0..seats {
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
@@ -163,6 +166,56 @@ impl Game {
     pub(crate) fn return_ceasefire(&mut self, activation: &Activation) {
         if let Some(index) = activation.ceasefire_note() {
             if let Some(note) = self.notes.get_mut(index) {
+                note.holder = note.owner;
+            }
+        }
+    }
+
+    pub(crate) fn queue_political_secrets(&mut self) {
+        self.pending_political_secrets = self
+            .notes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, n)| {
+                (n.kind == Kind::PoliticalSecret && n.holder != n.owner && !n.in_play).then_some(i)
+            })
+            .collect();
+    }
+
+    pub fn pending_political_secret(&self) -> Option<(usize, Seat, Seat)> {
+        let &index = self.pending_political_secrets.first()?;
+        let note = self.notes.get(index)?;
+        Some((index, note.holder, note.owner))
+    }
+
+    pub fn resolve_political_secret(
+        &mut self,
+        holder: Seat,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        let (index, recipient, _) = self
+            .pending_political_secret()
+            .ok_or("No Political Secret window")?;
+        if holder != recipient {
+            return Err("This Political Secret belongs to another player");
+        }
+        if play {
+            self.notes[index].in_play = true;
+        }
+        self.pending_political_secrets.remove(0);
+        Ok(())
+    }
+
+    pub fn political_secret_blocks(&self, seat: Seat) -> bool {
+        self.notes
+            .iter()
+            .any(|n| n.kind == Kind::PoliticalSecret && n.in_play && n.owner == seat)
+    }
+
+    pub(crate) fn return_political_secrets(&mut self) {
+        for note in &mut self.notes {
+            if note.kind == Kind::PoliticalSecret && note.in_play {
+                note.in_play = false;
                 note.holder = note.owner;
             }
         }

@@ -23,6 +23,7 @@ enum Mode {
     Custodians,
     HacanAgent(Seat),
     TradeAgreement,
+    PoliticalSecret,
     Freelancers,
     Fragments,
     Components,
@@ -85,6 +86,7 @@ enum Op {
     TradeCard(bool, usize),
     TradeNote(bool, usize),
     TradeAgreement(bool),
+    PoliticalSecret(bool),
     AgendaOption(String),
     AgentTarget(Seat),
     UnitId(u64),
@@ -467,6 +469,19 @@ impl PlayUi {
                     )
                 } else {
                     "Trade Agreement".into()
+                }
+            }
+            Mode::PoliticalSecret => {
+                if let Some((_, holder, owner)) = game.pending_political_secret() {
+                    rows.push(row("Play Political Secret", Op::PoliticalSecret(true)));
+                    rows.push(row("Keep the note", Op::PoliticalSecret(false)));
+                    format!(
+                        "Seat {} | Prevent {} from voting",
+                        holder + 1,
+                        game.players[owner].faction
+                    )
+                } else {
+                    "Political Secret".into()
                 }
             }
             Mode::Freelancers => {
@@ -2036,6 +2051,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::PoliticalSecret(play) => {
+                if let Some((_, holder, _)) = game.pending_political_secret() {
+                    match game.resolve_political_secret(holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::AgendaOption(id) => self.form.public = Some(id),
             Op::Influence => {
                 self.form.influence = !self.form.influence;
@@ -2230,6 +2253,27 @@ impl PlayUi {
         if game.pending_trade_agreement().is_some() && !matches!(self.mode, Mode::TradeAgreement) {
             self.mode(Mode::TradeAgreement);
         }
+        if game.pending_political_secret().is_some() && !matches!(self.mode, Mode::PoliticalSecret)
+        {
+            self.mode(Mode::PoliticalSecret);
+        }
+        if game.pending_political_secret().is_none() && game.turns.phase() == &Phase::Agenda {
+            if let Some(seat) = game.agenda.current(game.speaker) {
+                if game.political_secret_blocks(seat)
+                    && game
+                        .agenda
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.tied.is_empty())
+                {
+                    if let Err(e) = game.cast_vote(state, board, seat, None, &Default::default()) {
+                        self.error = e.into();
+                    }
+                    self.mode(Mode::Idle);
+                    return true;
+                }
+            }
+        }
         if !busy && state.fleet_violation().is_some() && !matches!(self.mode, Mode::Fleet) {
             self.mode(Mode::Fleet);
         }
@@ -2337,7 +2381,7 @@ impl PlayUi {
         }
         if is_key_pressed(KeyCode::Escape) {
             match self.mode.clone() {
-                Mode::TradeAgreement => {}
+                Mode::TradeAgreement | Mode::PoliticalSecret => {}
                 Mode::Strategies => self.mode(Mode::Idle),
                 Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
@@ -2361,6 +2405,7 @@ impl PlayUi {
                         | Mode::Draft
                         | Mode::Strategies
                         | Mode::TradeAgreement
+                        | Mode::PoliticalSecret
                         | Mode::Status(_)
                 ))
         {

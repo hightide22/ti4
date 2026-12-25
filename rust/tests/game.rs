@@ -1011,6 +1011,60 @@ fn ceasefire_blocks_movement_and_returns_to_its_owner() {
 }
 
 #[test]
+fn political_secret_blocks_the_owner_until_the_agenda_resolves() {
+    use std::collections::BTreeSet;
+    use ti4_core::promissory::Kind;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let owner = 0;
+    let holder = 1;
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.owner == owner && n.kind == Kind::PoliticalSecret)
+        .unwrap();
+    game.notes[index].holder = holder;
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck.push(card);
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(
+        game.pending_political_secret(),
+        Some((index, holder, owner))
+    );
+    let voter = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote(&mut state, &board, voter, None, &BTreeSet::new())
+        .is_err());
+    assert!(game.resolve_political_secret(owner, true).is_err());
+    game.resolve_political_secret(holder, true).unwrap();
+    assert!(!game.can_play_actions(owner));
+    assert!(!game.can_use_faction_ability(owner));
+    assert!(game.can_play_actions(holder));
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        if seat == owner {
+            assert!(game
+                .cast_vote(&mut state, &board, seat, Some("for"), &BTreeSet::new())
+                .is_err());
+        }
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+        .unwrap();
+    assert!(game.can_play_actions(owner));
+    assert!(!game.notes[index].in_play);
+    assert_eq!(game.notes[index].holder, owner);
+}
+
+#[test]
 fn custodians_are_paid_before_ground_forces_land() {
     use ti4_core::{
         game::Payment,

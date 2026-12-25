@@ -160,6 +160,13 @@ impl Bot {
             game.resolve_trade_agreement(state, holder, true)?;
             return Ok(true);
         }
+        if let Some((_, holder, _)) = game.pending_political_secret() {
+            if holder == human {
+                return Ok(false);
+            }
+            game.resolve_political_secret(holder, true)?;
+            return Ok(true);
+        }
         if let Some((seat, cards)) = game.starting_secret_choice() {
             if seat == human {
                 return Ok(false);
@@ -374,6 +381,16 @@ impl Bot {
                 let seat = game.agenda.current(game.speaker).ok_or("No agenda vote")?;
                 if seat == human {
                     return Ok(false);
+                }
+                if game.political_secret_blocks(seat)
+                    && game
+                        .agenda
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.tied.is_empty())
+                {
+                    game.cast_vote(state, board, seat, None, &BTreeSet::new())?;
+                    return Ok(true);
                 }
                 let session = game.agenda.session.as_ref().ok_or("No agenda")?;
                 let options = game.agenda_options(state);

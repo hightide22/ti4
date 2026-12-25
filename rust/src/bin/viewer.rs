@@ -133,6 +133,7 @@ async fn main() {
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
     let agreement_smoke = args.iter().any(|a| a == "--agreement-smoke-test");
     let ceasefire_smoke = args.iter().any(|a| a == "--ceasefire-smoke-test");
+    let political_smoke = args.iter().any(|a| a == "--political-secret-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -212,6 +213,7 @@ async fn main() {
         || support_smoke
         || agreement_smoke
         || ceasefire_smoke
+        || political_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -3589,7 +3591,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if agenda_smoke || commander_vote_smoke {
+        if agenda_smoke || commander_vote_smoke || political_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game
@@ -3636,6 +3638,16 @@ async fn main() {
                     .unwrap();
                 let card = g.agenda.deck.remove(i);
                 g.agenda.deck.push(card);
+                if political_smoke {
+                    let note = g
+                        .notes
+                        .iter_mut()
+                        .find(|n| {
+                            n.owner == 0 && n.kind == ti4_core::promissory::Kind::PoliticalSecret
+                        })
+                        .unwrap();
+                    note.holder = 1;
+                }
                 g.next_round(&board).unwrap();
                 if commander_vote_smoke {
                     let seat = g.agenda.current(g.speaker).unwrap();
@@ -3649,7 +3661,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if commander_vote_smoke {
+                        .join(if political_smoke {
+                            "rust-political-secret-smoke.png"
+                        } else if commander_vote_smoke {
                             "rust-commander-vote-smoke.png"
                         } else {
                             "rust-agenda-smoke.png"

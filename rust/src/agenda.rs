@@ -334,7 +334,7 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards() {
+        if self.has_pending_discards() || self.pending_political_secret().is_some() {
             return Err("Resolve card discards first");
         }
         let mut game = self.clone();
@@ -356,6 +356,9 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
     ) -> Result<(), &'static str> {
+        if self.political_secret_blocks(seat) && outcome.is_some() {
+            return Err("Political Secret prevents voting");
+        }
         if self.agenda.current(self.speaker) != Some(seat)
             || self
                 .agenda
@@ -467,6 +470,7 @@ impl Game {
         outcome: &str,
     ) -> Result<(), &'static str> {
         if self.has_pending_discards()
+            || self.pending_political_secret().is_some()
             || seat != self.speaker
             || !self
                 .agenda
@@ -877,6 +881,7 @@ impl Game {
         } else {
             self.agenda.discard.push(session.card);
         }
+        self.return_political_secrets();
         if let Some(seat) = self.players.iter().position(|p| p.points >= 10) {
             self.winner = Some(seat);
             return Ok(());

@@ -440,6 +440,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) pending_trade_agreements: Vec<usize>,
     #[serde(default)]
+    pub(crate) pending_political_secrets: Vec<usize>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -540,6 +542,7 @@ impl Game {
             exhausted_agents: BTreeSet::new(),
             notes,
             pending_trade_agreements: Vec::new(),
+            pending_political_secrets: Vec::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -822,7 +825,14 @@ impl Game {
     }
 
     pub fn can_play_actions(&self, seat: Seat) -> bool {
-        seat < self.players.len() && !self.agenda.owned_by("censure", seat)
+        seat < self.players.len()
+            && !self.agenda.owned_by("censure", seat)
+            && !self.political_secret_blocks(seat)
+    }
+
+    /// Passive faction abilities remain available while Political Secret is in play.
+    pub fn can_use_faction_ability(&self, seat: Seat) -> bool {
+        seat < self.players.len() && !self.political_secret_blocks(seat)
     }
 
     pub fn activate(
@@ -1937,7 +1947,8 @@ impl Game {
                 }
             }
             Component::OrbitalDrop { system, planet } => {
-                if game.players[seat].faction != "sol"
+                if !game.can_use_faction_ability(seat)
+                    || game.players[seat].faction != "sol"
                     || game.players[seat].strategic == 0
                     || next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
                     || next
@@ -1961,7 +1972,8 @@ impl Game {
                 }
             }
             Component::StarForge { system, kind } => {
-                if game.players[seat].faction != "muaat"
+                if !game.can_use_faction_ability(seat)
+                    || game.players[seat].faction != "muaat"
                     || !matches!(kind, Kind::Destroyer | Kind::Fighter)
                     || *next.production.fleet_supply.get(&seat).unwrap_or(&0) == 0
                     || !next.units.values().any(|u| {
@@ -1978,7 +1990,7 @@ impl Game {
                 }
             }
             Component::StallTactics { card, deploy } => {
-                if game.players[seat].faction != "yssaril" {
+                if !game.can_use_faction_ability(seat) || game.players[seat].faction != "yssaril" {
                     return Err("Stall Tactics unavailable");
                 }
                 let index = game.players[seat]
@@ -2004,7 +2016,8 @@ impl Game {
                 mut fragments,
                 allocation,
             } => {
-                if game.players[seat].faction != "naaz"
+                if !game.can_use_faction_ability(seat)
+                    || game.players[seat].faction != "naaz"
                     || !(1..=2).contains(&fragments.len())
                     || fragments.iter().collect::<BTreeSet<_>>().len() != fragments.len()
                 {
@@ -3542,9 +3555,10 @@ impl Game {
                 skipped.push(self.agenda.deck.pop().unwrap());
             } else {
                 self.agenda.discard.append(&mut skipped);
-                return self
-                    .agenda
-                    .open(board, self.speaker, self.players.len(), number);
+                self.agenda
+                    .open(board, self.speaker, self.players.len(), number)?;
+                self.queue_political_secrets();
+                return Ok(());
             }
         }
         self.agenda.discard.append(&mut skipped);
