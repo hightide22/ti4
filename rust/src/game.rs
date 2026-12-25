@@ -1011,7 +1011,7 @@ impl Game {
 
     pub fn combat_card(
         &mut self,
-        state: &TacticalState,
+        state: &mut TacticalState,
         battle: &mut crate::combat::Battle,
         side: usize,
         alias: &str,
@@ -1032,7 +1032,14 @@ impl Game {
             .position(|c| c.alias == alias)
             .ok_or("Card not in hand")?;
         let name = self.players[seat].actions[index].name.clone();
-        battle.card_effect(side, &name)?;
+        if name == "Salvage" {
+            let opponent = battle.mark_salvage(side)?;
+            let amount = self.players[opponent].commodities;
+            *state.production.trade_goods.entry(seat).or_default() += u16::from(amount);
+            self.players[opponent].commodities = 0;
+        } else {
+            battle.card_effect(side, &name)?;
+        }
         let card = self.players[seat].actions.remove(index);
         self.action_discard.push(card);
         Ok(())

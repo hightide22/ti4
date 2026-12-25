@@ -19,6 +19,66 @@ fn card(alias: &str, name: &str) -> Card {
 }
 
 #[test]
+fn salvage_converts_the_defeated_players_commodities_to_trade_goods() {
+    use ti4_core::combat::{Battle, Outcome};
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let board =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let mut state = load_tactical(&board, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&board, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    let h = Hex { q: 0, r: 0 };
+    ship.id = 1;
+    ship.owner = 0;
+    ship.location = Location::Space(h);
+    ship.combat_dice = 1;
+    let mut enemy = ship.clone();
+    enemy.id = 2;
+    enemy.owner = 1;
+    state.units.clear();
+    state.units.insert(1, ship);
+    state.units.insert(2, enemy);
+    game.players[0].actions = vec![card("salvage", "Salvage")];
+    game.players[1].commodities = 3;
+    let goods = state.production.trade_goods.get(&0).copied().unwrap_or(0);
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert!(game
+        .combat_card(&mut state, &mut battle, 0, "salvage")
+        .is_err());
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 2, false).unwrap();
+    assert_eq!(battle.outcome(), Outcome::Winner(0));
+    battle.finish_space_round(&mut state, &board).unwrap();
+    game.combat_card(&mut state, &mut battle, 0, "salvage")
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&0], goods + 3);
+    assert_eq!(game.players[1].commodities, 0);
+    assert!(game.players[0].actions.is_empty());
+    assert!(battle.salvage_opponent(0).is_none());
+}
+
+#[test]
 fn activation_cards_change_routes_and_close_after_movement() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

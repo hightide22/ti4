@@ -31,6 +31,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - During Space Cannon, press **K** to play Maneuvering Jets when eligible. During space combat, **K** opens eligible combat cards, including Intercept and Direct Hit. Press **D** to continue after a sustain reaction.
 - At the start of a space combat round, Skilled Retreat lets you choose an adjacent system with **Up/Down** and confirm with **Enter**. The combat ends in a draw.
 - After ground combat rolls, press **K** to play Fire Team. Select dice with **Up/Down** and **Space**, then press **Enter** to reroll them before assigning hits.
+- After winning a space combat, press **K** to play Salvage. The opponent's commodities become trade goods for the winner.
 - After space combat, the bombardment form assigns each ship to a planet. Use **Up/Down** to select a ship, **Left/Right** to change its target, and **Space** to toggle it. **Enter** confirms and **D** declines. Planetary Shield and War Suns are accounted for. Plasma Scoring is assigned automatically to the first eligible roll.
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
 - If War Machine is in hand, press **W** in tactical production to apply it. At the start of an invasion, players may play Blitz, Bunker or Disable when eligible.

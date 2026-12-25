@@ -871,10 +871,11 @@ async fn main() {
                     continue;
                 };
                 for card in &g.players[owner].actions {
-                    if (card.name == "Skilled Retreat"
-                        && !b
-                            .skilled_retreat_destinations(&tactical, &board, side)
-                            .is_empty())
+                    if (card.name == "Salvage" && b.salvage_opponent(side).is_some())
+                        || (card.name == "Skilled Retreat"
+                            && !b
+                                .skilled_retreat_destinations(&tactical, &board, side)
+                                .is_empty())
                         || (card.name == "Fire Team"
                             && b.fire_team_dice(side).is_some_and(|d| !d.is_empty()))
                         || b.clone().card_effect(side, &card.name).is_ok()
@@ -930,7 +931,7 @@ async fn main() {
                             fire_team = Some((*side, alias.clone()));
                             fire_team_selected.clear();
                             fire_team_cursor = 0;
-                        } else if let Err(e) = g.combat_card(&tactical, b, *side, alias) {
+                        } else if let Err(e) = g.combat_card(&mut tactical, b, *side, alias) {
                             notice = e.into();
                         }
                         combat_menu = false;
@@ -1862,7 +1863,11 @@ async fn main() {
             } else if b.retreat_stage().is_some() {
                 "T: choose retreat | D: decline retreat"
             } else if b.outcome() != Outcome::Ongoing {
-                "Enter: resolve battle"
+                if (0..2).any(|side| b.salvage_opponent(side).is_some()) && game.is_some() {
+                    "Enter: resolve battle | K: cards"
+                } else {
+                    "Enter: resolve battle"
+                }
             } else if b.pending(0) != Some(0) || b.pending(1) != Some(0) {
                 "Click unit | S: sustain | D: destroy | K: cards"
             } else {

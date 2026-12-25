@@ -218,6 +218,26 @@ impl Battle {
     pub fn owner(&self, side: usize) -> Option<Seat> {
         self.owners.get(side).copied().flatten()
     }
+
+    pub fn salvage_opponent(&self, side: usize) -> Option<Seat> {
+        if !self.space
+            || side > 1
+            || self.round_end_pending
+            || self.outcome() != Outcome::Winner(side)
+            || self.played_cards.contains(&(side, "Salvage".into()))
+        {
+            return None;
+        }
+        self.owner(1 - side)
+    }
+
+    pub fn mark_salvage(&mut self, side: usize) -> Result<Seat, &'static str> {
+        let opponent = self
+            .salvage_opponent(side)
+            .ok_or("Salvage is unavailable")?;
+        self.played_cards.insert((side, "Salvage".into()));
+        Ok(opponent)
+    }
     pub fn sustain_reaction(&self) -> Option<(usize, UnitId)> {
         self.last_sustain
     }
