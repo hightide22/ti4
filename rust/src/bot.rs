@@ -689,6 +689,18 @@ impl Bot {
                     game.component(state, board, Component::SolHero)?;
                     return Ok(true);
                 }
+                if game.turns.actions_taken() == 0 && game.can_use_saar_hero(state, board, seat) {
+                    if let Some(system) = game
+                        .saar_hero_targets(state, board, seat)
+                        .into_iter()
+                        .max_by_key(|&h| game.saar_hero_units(state, seat, h).len())
+                    {
+                        if game.saar_hero_units(state, seat, system).len() >= 2 {
+                            game.component(state, board, Component::SaarHero { system })?;
+                            return Ok(true);
+                        }
+                    }
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

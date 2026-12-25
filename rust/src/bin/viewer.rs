@@ -208,9 +208,11 @@ async fn main() {
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
+    let saar_hero_smoke = args.iter().any(|a| a == "--saar-hero-smoke-test");
     let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
     let jamming_smoke = args.iter().any(|a| a == "--jamming-smoke-test");
-    let component_smoke = sol_hero_smoke
+    let component_smoke = saar_hero_smoke
+        || sol_hero_smoke
         || targeted_smoke
         || stall_smoke
         || fabrication_smoke
@@ -4149,6 +4151,31 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let owner = g.turns.active();
+                if saar_hero_smoke {
+                    g.players[owner].faction = "saar".into();
+                    g.players[owner]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                    let dock = tactical
+                        .units
+                        .values()
+                        .find(|u| u.owner == owner && u.kind == Kind::SpaceDock)
+                        .unwrap();
+                    let system = match dock.location {
+                        Location::Space(h) | Location::Planet { system: h, .. } => h,
+                        _ => panic!(),
+                    };
+                    let target = board.neighbors(system).next().unwrap().position;
+                    let mut infantry = tactical
+                        .units
+                        .values()
+                        .find(|u| u.owner != owner && u.kind == Kind::Infantry)
+                        .unwrap()
+                        .clone();
+                    infantry.id = 90000;
+                    infantry.location = Location::Space(target);
+                    tactical.units.insert(infantry.id, infantry);
+                }
                 if sol_hero_smoke {
                     g.players[owner].faction = "sol".into();
                     g.players[owner]
@@ -4205,7 +4232,9 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(if sol_hero_smoke {
+                play.show_component(if saar_hero_smoke {
+                    "saar_hero".into()
+                } else if sol_hero_smoke {
                     "sol_hero".into()
                 } else if fabrication_smoke {
                     "fabrication".into()
@@ -4218,7 +4247,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if sol_hero_smoke {
+                let filename = if saar_hero_smoke {
+                    "rust-saar-hero-smoke.png"
+                } else if sol_hero_smoke {
                     "rust-sol-hero-smoke.png"
                 } else if jamming_smoke {
                     "rust-jamming-smoke.png"

@@ -1276,6 +1276,12 @@ impl PlayUi {
                 if game.can_use_sol_hero(state, seat) {
                     rows.push(row("Federation Hero", Op::Component("sol_hero".into())));
                 }
+                if game.can_use_saar_hero(state, board, seat) {
+                    rows.push(row(
+                        "Captain of the First Fleet",
+                        Op::Component("saar_hero".into()),
+                    ));
+                }
                 if game.players[seat].faction == "muaat"
                     && game.players[seat].strategic > 0
                     && game.can_use_faction_ability(seat)
@@ -1356,6 +1362,20 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "saar_hero" => {
+                        for h in game.saar_hero_targets(state, board, seat) {
+                            let count = game.saar_hero_units(state, seat, h).len();
+                            rows.push(row(
+                                format!(
+                                    "{} System {},{} | {count} enemy units",
+                                    mark(self.form.system == Some(h)),
+                                    h.q,
+                                    h.r
+                                ),
+                                Op::System(h),
+                            ));
+                        }
+                    }
                     "sol_hero" => {
                         rows.push(row(
                             "Remove your command tokens and purge Jace X",
@@ -1935,6 +1955,7 @@ impl PlayUi {
                         "forge" => "Star Forge",
                         "fabrication" => "Fabrication",
                         "sol_hero" => "Federation Hero",
+                        "saar_hero" => "Captain of the First Fleet",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2552,6 +2573,10 @@ impl PlayUi {
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
                     "sol_hero" => Some(Component::SolHero),
+                    "saar_hero" => self
+                        .form
+                        .system
+                        .map(|system| Component::SaarHero { system }),
                     "fabrication" => Some(Component::Fabrication {
                         fragments: self.form.fragments.clone(),
                         allocation: self.form.allocation,

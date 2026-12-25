@@ -25,6 +25,58 @@ impl Game {
             && state.tokens.values().any(|tokens| tokens.contains(&seat))
     }
 
+    pub fn saar_hero_units(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        system: crate::hex::Hex,
+    ) -> Vec<u64> {
+        use crate::tactical::Kind;
+        state.units.values().filter(|u| {
+            if u.owner == seat || !matches!(u.kind, Kind::Infantry | Kind::Fighter) { return false; }
+            let location = match u.location {
+                Location::Cargo { carrier } => state.units.get(&carrier).map(|c| &c.location),
+                _ => Some(&u.location),
+            };
+            matches!(location, Some(Location::Space(h) | Location::Planet { system: h, .. }) if *h == system)
+        }).map(|u| u.id).collect()
+    }
+
+    pub fn saar_hero_targets(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Vec<crate::hex::Hex> {
+        let mut targets = std::collections::BTreeSet::new();
+        for unit in state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind == crate::tactical::Kind::SpaceDock)
+        {
+            let system = match unit.location {
+                Location::Space(h) | Location::Planet { system: h, .. } => h,
+                _ => continue,
+            };
+            targets.extend(
+                state
+                    .adjacent(board, system)
+                    .into_iter()
+                    .filter(|&h| !self.saar_hero_units(state, seat, h).is_empty()),
+            );
+        }
+        targets.into_iter().collect()
+    }
+
+    pub fn can_use_saar_hero(&self, state: &TacticalState, board: &Board, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "saar")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+            && !self.saar_hero_targets(state, board, seat).is_empty()
+    }
+
     /// Political Data Nexus is active after three scored objectives.
     /// Status scoring is simultaneous, so refresh it after that scoring step.
     pub(crate) fn refresh_heroes(&self, state: &mut TacticalState) {

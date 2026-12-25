@@ -282,6 +282,9 @@ pub enum Choice {
 #[derive(Debug, Clone)]
 pub enum Component {
     SolHero,
+    SaarHero {
+        system: Hex,
+    },
     AncientBurialSites {
         card: String,
         target: Seat,
@@ -2312,6 +2315,17 @@ impl Game {
                     tokens.remove(&seat);
                 }
                 next.tokens.retain(|_, tokens| !tokens.is_empty());
+                game.purged_heroes.insert(seat);
+            }
+            Component::SaarHero { system } => {
+                if !game.can_use_saar_hero(&next, board, seat)
+                    || !game.saar_hero_targets(&next, board, seat).contains(&system)
+                {
+                    return Err("Captain of the First Fleet unavailable");
+                }
+                for id in game.saar_hero_units(&next, seat, system) {
+                    next.units.remove(&id);
+                }
                 game.purged_heroes.insert(seat);
             }
             Component::OrbitalDrop { system, planet } => {

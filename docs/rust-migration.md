@@ -72,6 +72,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Press **I** between actions to view secret objectives revealed by Search Warrant. Press **Escape** to close the view.
 - Press **G** during the action phase to use the supported Arborec, Hacan, Xxcha or Nekro agent. Nekro offers a player the choice to discard an action card or spend a command token for two trade goods.
 - The Federation Hero becomes available under component actions after Sol scores three objectives. Using it removes Sol's command tokens from the board and purges the hero.
+- Saar's Captain of the First Fleet can target a system adjacent to a Saar space dock and destroy other players' infantry and fighters there.
 - Yin may select a ship and an opposing target for Devotion after a space combat round. Click both ships and press **Enter**, or press **D** to decline.
 - At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 

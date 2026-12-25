@@ -3690,6 +3690,59 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn saar_hero_destroys_only_enemy_infantry_and_fighters_adjacent_to_a_dock() {
+    use ti4_core::game::Component;
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let other = (seat + 1) % game.players.len();
+    game.players[seat].faction = "saar".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let dock = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+        .unwrap();
+    let system = match dock.location {
+        Location::Space(h) | Location::Planet { system: h, .. } => h,
+        _ => panic!(),
+    };
+    let target = board.neighbors(system).next().unwrap().position;
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.owner == other && u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    unit.id = 90001;
+    unit.location = Location::Space(target);
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 90002;
+    unit.kind = Kind::Fighter;
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 90003;
+    unit.kind = Kind::Mech;
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 90004;
+    unit.kind = Kind::Infantry;
+    unit.owner = seat;
+    state.units.insert(unit.id, unit);
+    assert!(game
+        .saar_hero_targets(&state, &board, seat)
+        .contains(&target));
+    game.component(&mut state, &board, Component::SaarHero { system: target })
+        .unwrap();
+    assert!(!state.units.contains_key(&90001) && !state.units.contains_key(&90002));
+    assert!(state.units.contains_key(&90003) && state.units.contains_key(&90004));
+    assert!(!game.hero_unlocked(seat));
+}
+
+#[test]
 fn sol_hero_removes_only_its_tokens_and_stays_purged_after_loading() {
     use ti4_core::game::Component;
     let Some((board, mut state, mut game)) = setup() else {
