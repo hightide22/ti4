@@ -122,13 +122,18 @@ fn activation_cards_change_routes_and_close_after_movement() {
     enemy.owner = 1;
     enemy.location = Location::Space(h(1));
     state.units.clear();
+    let mut target_cruiser = ship.clone();
+    target_cruiser.id = 3;
+    target_cruiser.location = Location::Space(h(2));
     state.units.insert(1, ship);
     state.units.insert(2, enemy);
+    state.units.insert(3, target_cruiser);
     state.tokens.clear();
     state.terrain.clear();
     game.players[0].actions = [
         ("fs1", "Flank Speed"),
         ("silence_space", "In The Silence Of Space"),
+        ("upgrade", "Upgrade"),
     ]
     .into_iter()
     .map(|(alias, name)| Card {
@@ -151,6 +156,16 @@ fn activation_cards_change_routes_and_close_after_movement() {
         .is_err());
     game.play_activation_card(&mut state, &activation, "silence_space", Some(h(0)))
         .unwrap();
+    assert_eq!(game.upgrade_cruisers(&state, &activation), vec![3]);
+    assert!(game
+        .play_upgrade_card(&mut state, &activation, "upgrade", 1)
+        .is_err());
+    game.play_upgrade_card(&mut state, &activation, "upgrade", 3)
+        .unwrap();
+    assert!(!state.units.contains_key(&3));
+    assert!(state.units.values().any(|u| u.owner == 0
+        && u.kind == Kind::Dreadnought
+        && u.location == Location::Space(h(2))));
     assert!(state.route(&board, 1, h(2), &abilities, false).is_some());
     state
         .move_ship(&board, &mut activation, 1, &[], &abilities, false)

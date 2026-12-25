@@ -209,6 +209,7 @@ async fn main() {
     let mut activation_cards_open = false;
     let mut activation_card_index = 0usize;
     let mut activation_origin_index = 0usize;
+    let mut upgrade_index = 0usize;
     let mut war_machine_selected = false;
     let mut invasion_started = false;
     let mut invasion_done = false;
@@ -486,11 +487,13 @@ async fn main() {
                     if macroquad::prelude::is_key_pressed(KeyCode::Down) {
                         activation_card_index = (activation_card_index + 1) % cards.len();
                         activation_origin_index = 0;
+                        upgrade_index = 0;
                     }
                     if macroquad::prelude::is_key_pressed(KeyCode::Up) {
                         activation_card_index =
                             (activation_card_index + cards.len() - 1) % cards.len();
                         activation_origin_index = 0;
+                        upgrade_index = 0;
                     }
                     if !origins.is_empty() {
                         if macroquad::prelude::is_key_pressed(KeyCode::Right) {
@@ -501,6 +504,19 @@ async fn main() {
                                 (activation_origin_index + origins.len() - 1) % origins.len();
                         }
                     }
+                    let cruisers = g.upgrade_cruisers(&tactical, a);
+                    if cards[activation_card_index]
+                        .name
+                        .eq_ignore_ascii_case("Upgrade")
+                        && !cruisers.is_empty()
+                    {
+                        if is_key_pressed(KeyCode::Right) {
+                            upgrade_index = (upgrade_index + 1) % cruisers.len();
+                        }
+                        if is_key_pressed(KeyCode::Left) {
+                            upgrade_index = (upgrade_index + cruisers.len() - 1) % cruisers.len();
+                        }
+                    }
                     if macroquad::prelude::is_key_pressed(KeyCode::Enter) {
                         let card = &cards[activation_card_index];
                         let origin = if card.name.eq_ignore_ascii_case("In The Silence Of Space") {
@@ -508,7 +524,17 @@ async fn main() {
                         } else {
                             None
                         };
-                        match g.play_activation_card(&mut tactical, a, &card.alias, origin) {
+                        let result = if card.name.eq_ignore_ascii_case("Upgrade") {
+                            cruisers
+                                .get(upgrade_index)
+                                .ok_or("Choose a cruiser")
+                                .and_then(|id| {
+                                    g.play_upgrade_card(&mut tactical, a, &card.alias, *id)
+                                })
+                        } else {
+                            g.play_activation_card(&mut tactical, a, &card.alias, origin)
+                        };
+                        match result {
                             Ok(()) => {
                                 activation_cards_open = false;
                                 activation_locked = true;
@@ -1665,9 +1691,23 @@ async fn main() {
                         );
                     }
                 }
+                if cards
+                    .get(activation_card_index)
+                    .is_some_and(|c| c.name.eq_ignore_ascii_case("Upgrade"))
+                {
+                    if let Some(id) = g.upgrade_cruisers(&tactical, a).get(upgrade_index) {
+                        draw_text(
+                            &format!("Cruiser to replace: #{id}"),
+                            32.0,
+                            350.0,
+                            20.0,
+                            GOLD,
+                        );
+                    }
+                }
             }
             draw_text(
-                "Up/Down: card | Left/Right: origin | Enter: play | Escape: close",
+                "Up/Down: card | Left/Right: target | Enter: play | Escape: close",
                 32.0,
                 size.y - 30.0,
                 20.0,

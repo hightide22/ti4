@@ -465,6 +465,35 @@ impl Game {
             .collect()
     }
 
+    pub fn upgrade_cruisers(&self, state: &TacticalState, activation: &Activation) -> Vec<u64> {
+        let seat = self.turns.active();
+        if !activation.can_play_activation_card()
+            || !state.active_at(seat, activation.target())
+            || !state
+                .production
+                .profiles
+                .contains_key(&(seat, Kind::Dreadnought))
+            || state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind == Kind::Dreadnought)
+                .count()
+                >= crate::production::limit(Kind::Dreadnought).unwrap_or(usize::MAX)
+        {
+            return Vec::new();
+        }
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat
+                    && u.kind == Kind::Cruiser
+                    && u.location == Location::Space(activation.target())
+            })
+            .map(|u| u.id)
+            .collect()
+    }
+
     /// Cards available immediately after activating a system, before ships move.
     pub fn activation_cards(&self, state: &TacticalState, activation: &Activation) -> Vec<Card> {
         let seat = self.turns.active();
@@ -488,6 +517,7 @@ impl Game {
                     && match name.as_str() {
                         "flank speed" | "solar flare" => true,
                         "in the silence of space" => !self.silence_origins(state, seat).is_empty(),
+                        "upgrade" => !self.upgrade_cruisers(state, activation).is_empty(),
                         "rally" => enemy_ships && self.reinforcements(state, seat) > 0,
                         "harness energy" => {
                             anomaly
@@ -539,6 +569,50 @@ impl Game {
             .unwrap();
         self.action_discard
             .push(self.players[seat].actions.remove(index));
+        Ok(())
+    }
+
+    pub fn play_upgrade_card(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &Activation,
+        alias: &str,
+        cruiser: u64,
+    ) -> Result<(), &'static str> {
+        let seat = self.turns.active();
+        if !self
+            .activation_cards(state, activation)
+            .iter()
+            .any(|c| c.alias == alias && c.name.eq_ignore_ascii_case("Upgrade"))
+            || !self.upgrade_cruisers(state, activation).contains(&cruiser)
+        {
+            return Err("Choose an eligible cruiser and Upgrade card");
+        }
+        let mut next = state.clone();
+        Self::place_unit(
+            &mut next,
+            seat,
+            Kind::Dreadnought,
+            Location::Space(activation.target()),
+        )?;
+        let dreadnought = *next.units.keys().next_back().unwrap();
+        next.units.remove(&cruiser);
+        for unit in next.units.values_mut() {
+            if unit.location == (Location::Cargo { carrier: cruiser }) {
+                unit.location = Location::Cargo {
+                    carrier: dreadnought,
+                };
+            }
+        }
+        next.effects.played.insert("upgrade".into());
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias)
+            .unwrap();
+        self.action_discard
+            .push(self.players[seat].actions.remove(index));
+        *state = next;
         Ok(())
     }
 
