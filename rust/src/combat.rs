@@ -564,7 +564,8 @@ impl Battle {
                 let mut ids: Vec<_> = self.sides[side].keys().copied().collect();
                 let owner = state.units[&ids[0]].owner;
                 let mut cargo_sources: BTreeSet<_> = self.participants.iter().copied().collect();
-                if let Some(&fleet) = state.production.fleet_supply.get(&owner) {
+                if state.production.fleet_supply.contains_key(&owner) {
+                    let fleet = state.fleet_limit(owner);
                     let mut ships: Vec<_> = state
                         .units
                         .values()

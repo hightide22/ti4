@@ -96,6 +96,7 @@ async fn main() {
     let secret_discard_smoke = args.iter().any(|a| a == "--secret-discard-smoke-test");
     let action_discard_smoke = args.iter().any(|a| a == "--action-discard-smoke-test");
     let mitosis_smoke = args.iter().any(|a| a == "--mitosis-smoke-test");
+    let fleet_smoke = args.iter().any(|a| a == "--fleet-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -156,6 +157,7 @@ async fn main() {
         || secret_discard_smoke
         || action_discard_smoke
         || mitosis_smoke
+        || fleet_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -698,28 +700,33 @@ async fn main() {
             && !production_open
         {
             if let Some(a) = activation.as_mut() {
-                activation_locked = true;
-                a.begin_resolution();
-                if let Some(window) = FireWindow::offense(
-                    &tactical,
-                    &board,
-                    a.target(),
-                    seat,
-                    game.as_ref().map(|g| g.players.len()).unwrap_or(6),
-                ) {
-                    cannon = Some(window);
-                    cannon_ground = None;
+                if tactical.fleet_violation().is_some() {
+                    play.show_fleet();
+                    notice = "Return excess ships to reinforcements".into();
                 } else {
-                    match Battle::space(&tactical, a.target(), seat) {
-                        Ok(Some(b)) => {
-                            battle = Some(b);
-                            notice = "Space combat".into();
+                    activation_locked = true;
+                    a.begin_resolution();
+                    if let Some(window) = FireWindow::offense(
+                        &tactical,
+                        &board,
+                        a.target(),
+                        seat,
+                        game.as_ref().map(|g| g.players.len()).unwrap_or(6),
+                    ) {
+                        cannon = Some(window);
+                        cannon_ground = None;
+                    } else {
+                        match Battle::space(&tactical, a.target(), seat) {
+                            Ok(Some(b)) => {
+                                battle = Some(b);
+                                notice = "Space combat".into();
+                            }
+                            Ok(None) => {
+                                space_ready = true;
+                                notice = "Space clear. L: land".into();
+                            }
+                            Err(e) => notice = e.into(),
                         }
-                        Ok(None) => {
-                            space_ready = true;
-                            notice = "Space clear. L: land".into();
-                        }
-                        Err(e) => notice = e.into(),
                     }
                 }
             }
@@ -2401,6 +2408,21 @@ async fn main() {
                         .join("rust-invasion-card-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if fleet_smoke {
+            frames += 1;
+            if frames == 1 {
+                tactical.production.fleet_supply.insert(0, 0);
+                assert!(tactical.fleet_violation().is_some());
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-fleet-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

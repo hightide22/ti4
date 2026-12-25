@@ -16,6 +16,7 @@ enum Mode {
     DiscardSecret,
     DiscardAction,
     Mitosis,
+    Fleet,
     Draft,
     Winner,
     Explore,
@@ -66,6 +67,7 @@ enum Op {
     DiscardSecret(String),
     DiscardAction(usize),
     Mitosis(Hex, String, Kind),
+    FleetShip(u64),
     Pick(u8),
     Start(u8),
     StatusScore(String),
@@ -170,6 +172,10 @@ impl Default for PlayUi {
 impl PlayUi {
     pub fn show_component(&mut self, alias: String) {
         self.mode(Mode::Component(alias));
+    }
+
+    pub fn show_fleet(&mut self) {
+        self.mode(Mode::Fleet);
     }
 
     pub fn is_idle(&self) -> bool {
@@ -344,6 +350,26 @@ impl PlayUi {
                     format!("Seat {} | Mitosis", seat + 1)
                 } else {
                     "Mitosis".into()
+                }
+            }
+            Mode::Fleet => {
+                if let Some((seat, system, ships)) = state.fleet_violation() {
+                    for id in ships {
+                        if let Some(unit) = state.units.get(&id) {
+                            rows.push(row(
+                                format!("Return {:?} #{id} to reinforcements", unit.kind),
+                                Op::FleetShip(id),
+                            ));
+                        }
+                    }
+                    format!(
+                        "Seat {} | Fleet limit in {},{}",
+                        seat + 1,
+                        system.q,
+                        system.r
+                    )
+                } else {
+                    "Fleet limit satisfied".into()
                 }
             }
             Mode::Draft => {
@@ -1569,6 +1595,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::FleetShip(id) => {
+                if let Some((seat, system, _)) = state.fleet_violation() {
+                    match state.return_fleet_ship(seat, system, id) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Pick(card) => match game.pick(card) {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
@@ -1798,6 +1832,12 @@ impl PlayUi {
         board: &Board,
         busy: bool,
     ) -> bool {
+        if !busy && state.fleet_violation().is_some() && !matches!(self.mode, Mode::Fleet) {
+            self.mode(Mode::Fleet);
+        }
+        if matches!(self.mode, Mode::Fleet) && state.fleet_violation().is_none() {
+            self.mode(Mode::Idle);
+        }
         if game.pending_secret_discard().is_some() && !matches!(self.mode, Mode::DiscardSecret) {
             self.mode(Mode::DiscardSecret);
         } else if game.pending_secret_discard().is_none()

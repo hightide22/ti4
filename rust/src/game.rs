@@ -730,6 +730,7 @@ impl Game {
 
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
+            && state.fleet_violation().is_none()
             && !self.has_pending_discards()
             && self.action_secret_windows.is_empty()
             && self.strategy.is_none()
@@ -1924,6 +1925,9 @@ impl Game {
         choice: Choice,
         board: &Board,
     ) -> Result<(), &'static str> {
+        if state.fleet_violation().is_some() {
+            return Err("Return excess fleet ships first");
+        }
         if self.has_pending_discards() {
             return Err("Resolve card discards first");
         }
@@ -2425,7 +2429,8 @@ impl Game {
     }
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
-        if self.has_pending_discards()
+        if state.fleet_violation().is_some()
+            || self.has_pending_discards()
             || self.strategy.is_some()
             || !self.action_secret_windows.is_empty()
             || state.active.is_some()
@@ -2574,7 +2579,7 @@ impl Game {
                         && u.location == Location::Space(offer.system)
                 })
                 .count();
-            if fleet >= usize::from(*next.production.fleet_supply.get(&seat).unwrap_or(&0)) {
+            if fleet >= usize::from(next.fleet_limit(seat)) {
                 return Err("Fleet supply exceeded");
             }
         }
@@ -2930,7 +2935,7 @@ impl Game {
         seat: Seat,
         allocation: Allocation,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards() {
+        if state.fleet_violation().is_some() || self.has_pending_discards() {
             return Err("Resolve card discards first");
         }
         let pending = self.status_pending.as_ref().ok_or("No status allocation")?;

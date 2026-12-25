@@ -189,6 +189,28 @@ impl Bot {
             game.score_action_secret(seat, &alias)?;
             return Ok(true);
         }
+        if let Some((seat, system, ships)) = state.fleet_violation() {
+            if seat == human {
+                return Ok(false);
+            }
+            let ship = ships
+                .into_iter()
+                .min_by_key(|id| {
+                    let unit = &state.units[id];
+                    (
+                        unit.capacity,
+                        state
+                            .production
+                            .profiles
+                            .get(&(seat, unit.kind))
+                            .map_or(0, |p| p.cost_halves),
+                        *id,
+                    )
+                })
+                .ok_or("No ship to return")?;
+            state.return_fleet_ship(seat, system, ship)?;
+            return Ok(true);
+        }
         if let Some(seat) = game.pending_mitosis() {
             if seat == human {
                 return Ok(false);
@@ -711,6 +733,9 @@ impl Bot {
                     .move_ship(board, &mut activation, ship.id, &pickup, &abilities, false)
                     .is_err()
                 {
+                    continue;
+                }
+                if next.fleet_violation().is_some() {
                     continue;
                 }
                 if let Some(window) =

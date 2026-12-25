@@ -91,6 +91,113 @@ pub(crate) fn limit(kind: Kind) -> Option<usize> {
 }
 
 impl TacticalState {
+    /// The number of non-fighter ships permitted in each system.
+    pub fn fleet_limit(&self, owner: Seat) -> u16 {
+        let tokens = self
+            .production
+            .fleet_supply
+            .get(&owner)
+            .copied()
+            .unwrap_or(0);
+        let armada = self
+            .technology
+            .factions
+            .get(&owner)
+            .is_some_and(|f| f == "letnev");
+        tokens.saturating_add(if armada { 2 } else { 0 })
+    }
+
+    /// Find the first system that needs ships returned to reinforcements.
+    pub fn fleet_violation(&self) -> Option<(Seat, Hex, Vec<u64>)> {
+        let mut fleets: BTreeMap<(Seat, Hex), Vec<u64>> = BTreeMap::new();
+        for unit in self.units.values().filter(|u| {
+            u.kind.is_ship()
+                && u.kind != Kind::Fighter
+                && self.production.fleet_supply.contains_key(&u.owner)
+        }) {
+            if let Location::Space(system) = unit.location {
+                fleets
+                    .entry((unit.owner, system))
+                    .or_default()
+                    .push(unit.id);
+            }
+        }
+        fleets.into_iter().find_map(|((owner, system), ships)| {
+            (ships.len() > usize::from(self.fleet_limit(owner))).then_some((owner, system, ships))
+        })
+    }
+
+    /// Return one chosen ship to reinforcements and preserve cargo where capacity permits.
+    pub fn return_fleet_ship(
+        &mut self,
+        owner: Seat,
+        system: Hex,
+        ship: u64,
+    ) -> Result<(), &'static str> {
+        let ships: Vec<_> = self
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == owner
+                    && u.kind.is_ship()
+                    && u.kind != Kind::Fighter
+                    && u.location == Location::Space(system)
+            })
+            .map(|u| u.id)
+            .collect();
+        if ships.len() <= usize::from(self.fleet_limit(owner)) || !ships.contains(&ship) {
+            return Err("Choose a ship in a system exceeding the fleet limit");
+        }
+        self.units.remove(&ship);
+        let mut free: Vec<_> = ships
+            .into_iter()
+            .filter(|&id| id != ship)
+            .filter_map(|id| {
+                let capacity = u16::from(self.units[&id].capacity);
+                let used: u16 = self
+                    .units
+                    .values()
+                    .filter(|u| u.location == (Location::Cargo { carrier: id }))
+                    .map(|u| u16::from(u.capacity_used))
+                    .sum();
+                (capacity > 0).then_some((id, capacity.saturating_sub(used)))
+            })
+            .collect();
+        let cargo: Vec<_> = self
+            .units
+            .values()
+            .filter(|u| u.location == (Location::Cargo { carrier: ship }))
+            .map(|u| (u.id, u.capacity_used))
+            .collect();
+        for (id, used) in cargo {
+            if let Some((carrier, capacity)) = free.iter_mut().find(|(_, n)| *n >= u16::from(used))
+            {
+                *capacity -= u16::from(used);
+                self.units.get_mut(&id).unwrap().location = Location::Cargo { carrier: *carrier };
+            } else {
+                self.units.remove(&id);
+            }
+        }
+        let capacity: u16 = free.iter().map(|(_, n)| *n).sum();
+        let fighters: Vec<_> = self
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == owner && u.kind == Kind::Fighter && u.location == Location::Space(system)
+            })
+            .map(|u| (u.id, u.capacity_used))
+            .collect();
+        let mut used = 0u16;
+        for (id, amount) in fighters {
+            if used + u16::from(amount) > capacity {
+                self.units.remove(&id);
+            } else {
+                used += u16::from(amount);
+            }
+        }
+        Ok(())
+    }
+
     pub fn production_capacity(&self, owner: Seat, target: Hex) -> u16 {
         let base: u16 = self
             .units
@@ -369,15 +476,7 @@ impl TacticalState {
             .filter(|(k, _)| k.is_ship() && **k != Kind::Fighter)
             .map(|(_, n)| usize::from(*n))
             .sum();
-        if fleet + added
-            > usize::from(
-                self.production
-                    .fleet_supply
-                    .get(&owner)
-                    .copied()
-                    .unwrap_or(0),
-            )
-        {
+        if fleet + added > usize::from(self.fleet_limit(owner)) {
             return Err("Fleet supply exceeded");
         }
         let mut space: u32 = self

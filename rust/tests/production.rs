@@ -148,3 +148,27 @@ fn arborec_infantry_requires_ground_production() {
     };
     assert!(state.quote_production(0, h, &too_many).is_err());
 }
+
+#[test]
+fn armada_and_fleet_reinforcements_respect_system_limits() {
+    let (_, mut state, h) = setup();
+    state.production.fleet_supply.insert(0, 0);
+    state.technology.factions.insert(0, "letnev".into());
+    assert_eq!(state.fleet_limit(0), 2);
+    let template = state.units[&1].clone();
+    for id in 2..=4 {
+        let mut ship = template.clone();
+        ship.id = id;
+        ship.kind = Kind::Cruiser;
+        ship.location = Location::Space(h);
+        state.units.insert(id, ship);
+    }
+    let (seat, system, ships) = state.fleet_violation().unwrap();
+    assert_eq!((seat, system, ships.len()), (0, h, 3));
+    assert!(state.return_fleet_ship(0, h, 1).is_err());
+    state.return_fleet_ship(0, h, 3).unwrap();
+    assert!(state.fleet_violation().is_none());
+    state.technology.factions.insert(0, "sol".into());
+    assert_eq!(state.fleet_limit(0), 0);
+    assert!(state.fleet_violation().is_some());
+}
