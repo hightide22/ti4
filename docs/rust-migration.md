@@ -79,6 +79,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Saar's Captain of the First Fleet can target a system adjacent to a Saar space dock and destroy other players' infantry and fighters there.
 - The Nomad's Sole Survivor allows the flagship and its transported units to leave activated systems for the current round. The hero is purged during status.
 - The L1Z1X Helmsman and Argent Helix Protocol support direct fleet relocation, including transport from activated systems and gravity-rift rolls. Select a destination, add each ship and its passengers, then resolve the movement. Excess cargo is removed through a separate choice.
+- Titans' Ul the Progenitor readies and permanently attaches to Elysium, increasing both planet values by 3. Its Space Cannon 5 (x3) follows control of the planet and participates in offense and defense.
 - Letnev's Void Revenant removes fleet limits for the current round. Normal limits resume when the hero is purged during status.
 - Yssaril's Guild of Spies lets each other player show a card. The hero then takes each shown card or makes that player discard up to three random cards.
 - Nekro's Polymorphic Algorithm destroys opposing units on a specialty planet in a system containing Nekro units, then grants trade goods and a matching technology.

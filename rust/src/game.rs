@@ -324,6 +324,7 @@ pub enum Choice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Component {
+    TitansHero,
     ArborecHero,
     L1z1xHero {
         destination: Hex,
@@ -1967,6 +1968,35 @@ impl Game {
             }
         }
         match choice {
+            Component::TitansHero => {
+                if !game.can_use_titans_hero(&next, seat) {
+                    return Err("Ul the Progenitor unavailable");
+                }
+                let key = next
+                    .planets
+                    .iter()
+                    .find_map(|(&h, planets)| {
+                        planets
+                            .contains("elysium")
+                            .then(|| (h, "elysium".to_owned()))
+                    })
+                    .ok_or("Elysium is not on the board")?;
+                *next
+                    .production
+                    .resources
+                    .get_mut(&key)
+                    .ok_or("Missing Elysium resources")? += 3;
+                *next
+                    .production
+                    .influence
+                    .get_mut(&key)
+                    .ok_or("Missing Elysium influence")? += 3;
+                next.production.exhausted.retain(|(_, p)| p != "elysium");
+                let info = next.planet_info.entry(key.clone()).or_default();
+                info.attachments = info.attachments.saturating_add(1);
+                next.titans_hero_planet = Some(key);
+                game.purged_heroes.insert(seat);
+            }
             Component::L1z1xHero { destination, moves } => {
                 if !game.can_use_relocation_hero(&next, seat, "l1z1x") {
                     return Err("The Helmsman unavailable");

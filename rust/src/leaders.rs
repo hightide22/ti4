@@ -9,6 +9,17 @@ use crate::{
 };
 
 impl Game {
+    pub fn can_use_titans_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.faction == "titans")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+            && state.titans_hero_planet.is_none()
+            && state.planets.values().any(|p| p.contains("elysium"))
+    }
     pub fn arborec_hero_systems(
         &self,
         state: &TacticalState,

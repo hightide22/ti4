@@ -1579,6 +1579,12 @@ impl PlayUi {
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
                 }
+                if game.can_use_titans_hero(state, seat) {
+                    rows.push(row(
+                        "Ul the Progenitor",
+                        Op::Component("titans_hero".into()),
+                    ));
+                }
                 if game.can_use_relocation_hero(state, seat, "l1z1x") {
                     rows.push(row("The Helmsman", Op::Component("l1z1x_hero".into())));
                 }
@@ -1684,6 +1690,9 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "titans_hero" => {
+                        rows.push(row("Attach Ul to Elysium and ready it", Op::Submit))
+                    }
                     "l1z1x_hero" | "argent_hero" => {
                         let helmsman = id == "l1z1x_hero";
                         for (i, m) in self.form.relocations.iter().enumerate() {
@@ -2466,6 +2475,7 @@ impl PlayUi {
                         "fabrication" => "Fabrication",
                         "sol_hero" => "Federation Hero",
                         "arborec_hero" => "Ultrasonic Emitter",
+                        "titans_hero" => "Ul the Progenitor",
                         "l1z1x_hero" => "The Helmsman",
                         "argent_hero" => "Helix Protocol",
                         "nomad_hero" => "Sole Survivor",
@@ -3124,6 +3134,7 @@ impl PlayUi {
                     }),
                     "sol_hero" => Some(Component::SolHero),
                     "arborec_hero" => Some(Component::ArborecHero),
+                    "titans_hero" => Some(Component::TitansHero),
                     "l1z1x_hero" => self.form.system.map(|destination| Component::L1z1xHero {
                         destination,
                         moves: self.form.relocations.clone(),

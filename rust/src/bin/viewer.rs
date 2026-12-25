@@ -133,6 +133,7 @@ async fn main() {
     let arborec_production_smoke = args.iter().any(|a| a == "--arborec-production-smoke-test");
     let relocation_hero_smoke = args.iter().any(|a| a == "--relocation-hero-smoke-test");
     let rift_smoke = args.iter().any(|a| a == "--rift-smoke-test");
+    let titans_hero_smoke = args.iter().any(|a| a == "--titans-hero-smoke-test");
     let law_order_smoke = args.iter().any(|a| a == "--law-order-smoke-test");
     let keleres_commander_smoke = args.iter().any(|a| a == "--keleres-commander-smoke-test");
     let naalu_hero_smoke = args.iter().any(|a| a == "--naalu-hero-smoke-test");
@@ -307,6 +308,7 @@ async fn main() {
         || arborec_production_smoke
         || relocation_hero_smoke
         || rift_smoke
+        || titans_hero_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -5446,6 +5448,53 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if titans_hero_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Titans smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                g.players[seat].faction = "titans".into();
+                g.players[seat]
+                    .scored_public
+                    .extend(["a".into(), "b".into(), "c".into()]);
+                let system = *tactical.planets.keys().next().unwrap();
+                tactical
+                    .planets
+                    .entry(system)
+                    .or_default()
+                    .insert("elysium".into());
+                tactical
+                    .production
+                    .resources
+                    .insert((system, "elysium".into()), 4);
+                tactical
+                    .production
+                    .influence
+                    .insert((system, "elysium".into()), 1);
+                assert!(g.can_use_titans_hero(&tactical, seat));
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+                play.show_component("titans_hero".into());
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-titans-hero-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

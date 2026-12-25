@@ -47,6 +47,79 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn titans_hero_attaches_to_elysium_and_its_cannon_follows_control() {
+    use ti4_core::{
+        fire::FireWindow,
+        game::Component,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let enemy = (seat + 1) % game.players.len();
+    if let Some(techs) = state.technology.owned.get_mut(&enemy) {
+        techs.remove("ps");
+    }
+    game.players[seat].faction = "titans".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let system = board
+        .tiles()
+        .find(|t| !board.is_home_system(t.position))
+        .unwrap()
+        .position;
+    let key = (system, "elysium".to_owned());
+    state
+        .planets
+        .entry(system)
+        .or_default()
+        .insert(key.1.clone());
+    state.planet_owners.insert(key.clone(), seat);
+    state.production.resources.insert(key.clone(), 2);
+    state.production.influence.insert(key.clone(), 3);
+    state.production.exhausted.insert((seat, key.1.clone()));
+    game.component(&mut state, &board, Component::TitansHero)
+        .unwrap();
+    assert_eq!(state.production.resources[&key], 5);
+    assert_eq!(state.production.influence[&key], 6);
+    assert!(!state.production.exhausted.contains(&(seat, key.1.clone())));
+    assert!(!game.hero_unlocked(seat));
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 99800;
+    ship.owner = enemy;
+    ship.location = Location::Space(system);
+    state.units.insert(ship.id, ship);
+    let window = FireWindow::offense(&state, &board, system, enemy, game.players.len()).unwrap();
+    assert_eq!(window.participants(), Some((seat, enemy)));
+    assert_eq!(window.dice_count(&state), 3);
+    state.planet_owners.insert(key.clone(), enemy);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 99801;
+    infantry.owner = seat;
+    infantry.location = Location::Planet {
+        system,
+        planet: key.1.clone(),
+    };
+    state.units.insert(infantry.id, infantry);
+    let window = FireWindow::defense(&state, system, &key.1, seat).unwrap();
+    assert_eq!(window.participants(), Some((enemy, seat)));
+    assert_eq!(window.dice_count(&state), 3);
+}
+
+#[test]
 fn tactical_gravity_rift_removes_ship_and_only_passengers_already_picked_up() {
     use ti4_core::tactical::{Abilities, Kind, Location};
     let Some((board, mut state, mut game)) = setup() else {

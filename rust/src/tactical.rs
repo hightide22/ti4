@@ -146,6 +146,8 @@ pub struct TacticalState {
     pub nomad_hero_active: BTreeSet<Seat>,
     #[serde(default)]
     pub letnev_hero_active: BTreeSet<Seat>,
+    #[serde(default)]
+    pub titans_hero_planet: Option<(Hex, String)>,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -208,6 +210,7 @@ impl TacticalState {
             prophecy_owner: None,
             nomad_hero_active: BTreeSet::new(),
             letnev_hero_active: BTreeSet::new(),
+            titans_hero_planet: None,
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,

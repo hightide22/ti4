@@ -48,10 +48,28 @@ impl Target {
 }
 
 #[derive(Debug, Clone)]
+enum WeaponSource {
+    Unit(UnitId),
+    Planet(Hex, String),
+}
+
+impl WeaponSource {
+    fn exists(&self, state: &TacticalState, shooter: Seat) -> bool {
+        match self {
+            Self::Unit(id) => state.units.contains_key(id),
+            Self::Planet(h, p) => {
+                state.titans_hero_planet.as_ref() == Some(&(*h, p.clone()))
+                    && state.planet_owners.get(&(*h, p.clone())) == Some(&shooter)
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 struct Group {
     shooter: Seat,
     target: Target,
-    weapons: Vec<(UnitId, Ability)>,
+    weapons: Vec<(WeaponSource, Ability)>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -157,7 +175,7 @@ impl FireWindow {
     ) -> Result<Option<Self>, &'static str> {
         let ships = Self::bombard_ships(state, system, active);
         let planets = Self::bombard_targets(state, system, active);
-        let mut groups: BTreeMap<(String, Seat), Vec<(UnitId, Ability)>> = BTreeMap::new();
+        let mut groups: BTreeMap<(String, Seat), Vec<(WeaponSource, Ability)>> = BTreeMap::new();
         for (&id, planet) in assignments {
             if !ships.contains(&id) || !planets.contains(planet) {
                 return Err("Invalid bombardment target");
@@ -189,7 +207,7 @@ impl FireWindow {
             groups
                 .entry((planet.clone(), defender))
                 .or_default()
-                .push((id, ability));
+                .push((WeaponSource::Unit(id), ability));
         }
         let groups = groups
             .into_iter()
@@ -229,7 +247,7 @@ impl FireWindow {
             u.owner == active && u.kind.is_ship() && u.location == Location::Space(system)
         });
         let adjacent = state.adjacent(board, system);
-        let mut weapons: BTreeMap<Seat, Vec<(UnitId, Ability)>> = BTreeMap::new();
+        let mut weapons: BTreeMap<Seat, Vec<(WeaponSource, Ability)>> = BTreeMap::new();
         for unit in state.units.values() {
             if state.effects.solar_flare && unit.owner != active {
                 continue;
@@ -251,7 +269,25 @@ impl FireWindow {
                 weapons
                     .entry(unit.owner)
                     .or_default()
-                    .push((unit.id, ability));
+                    .push((WeaponSource::Unit(unit.id), ability));
+            }
+        }
+        if let Some((h, planet)) = &state.titans_hero_planet {
+            if *h == system {
+                if let Some(&owner) = state.planet_owners.get(&(*h, planet.clone())) {
+                    if !((state.effects.solar_flare && owner != active)
+                        || (owner == active && enemy.is_none())
+                        || (owner != active && !has_active))
+                    {
+                        weapons.entry(owner).or_default().push((
+                            WeaponSource::Planet(*h, planet.clone()),
+                            Ability {
+                                hits_on: 5,
+                                dice: 3,
+                            },
+                        ));
+                    }
+                }
             }
         }
         let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
@@ -291,7 +327,7 @@ impl FireWindow {
 
     /// Defense targets only the invading ground forces on this planet.
     pub fn defense(state: &TacticalState, system: Hex, planet: &str, active: Seat) -> Option<Self> {
-        let mut groups: BTreeMap<Seat, Vec<(UnitId, Ability)>> = BTreeMap::new();
+        let mut groups: BTreeMap<Seat, Vec<(WeaponSource, Ability)>> = BTreeMap::new();
         for unit in state.units.values().filter(|u| {
             u.owner != active
                 && !(u.kind == Kind::Pds && state.effects.disabled_pds.contains(&u.owner))
@@ -307,7 +343,23 @@ impl FireWindow {
                 .get(&(unit.owner, unit.kind))
                 .and_then(|p| p.space_cannon)
             {
-                groups.entry(unit.owner).or_default().push((unit.id, a));
+                groups
+                    .entry(unit.owner)
+                    .or_default()
+                    .push((WeaponSource::Unit(unit.id), a));
+            }
+        }
+        if state.titans_hero_planet.as_ref() == Some(&(system, planet.to_owned())) {
+            if let Some(&owner) = state.planet_owners.get(&(system, planet.to_owned())) {
+                if owner != active {
+                    groups.entry(owner).or_default().push((
+                        WeaponSource::Planet(system, planet.to_owned()),
+                        Ability {
+                            hits_on: 5,
+                            dice: 3,
+                        },
+                    ));
+                }
             }
         }
         let groups = groups
@@ -340,7 +392,10 @@ impl FireWindow {
                 break;
             };
             let target_exists = state.units.values().any(|u| g.target.contains(u));
-            let weapon_exists = g.weapons.iter().any(|(id, _)| state.units.contains_key(id));
+            let weapon_exists = g
+                .weapons
+                .iter()
+                .any(|(source, _)| source.exists(state, g.shooter));
             if self.rolled || !target_exists || !weapon_exists {
                 self.groups.pop_front();
                 self.rolled = false;
@@ -400,7 +455,7 @@ impl FireWindow {
         let mut weapons: Vec<_> = g
             .weapons
             .iter()
-            .filter(|(id, _)| state.units.contains_key(id))
+            .filter(|(source, _)| source.exists(state, g.shooter))
             .map(|(_, a)| *a)
             .collect();
         if state.technology.has(g.shooter, "ps") && !self.plasma_used.contains(&g.shooter) {
