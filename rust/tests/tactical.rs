@@ -140,6 +140,35 @@ fn travel_ban_blocks_only_wormhole_movement() {
 }
 
 #[test]
+fn wormhole_reconstruction_connects_alpha_and_beta_even_with_travel_ban() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::new());
+    let mut ship = unit(1, Kind::Carrier, Location::Space(hex(0)));
+    ship.move_value = 1;
+    state.units.insert(1, ship);
+    for (h, hole) in [(hex(0), "ALPHA"), (hex(2), "BETA")] {
+        state.terrain.insert(
+            h,
+            Terrain {
+                wormholes: [hole.into()].into(),
+                ..Default::default()
+            },
+        );
+    }
+    let abilities = Abilities::default();
+    assert!(state.route(&board, 1, hex(2), &abilities, false).is_none());
+    state.wormhole_reconstruction = true;
+    assert_eq!(
+        state.route(&board, 1, hex(2), &abilities, false).unwrap(),
+        vec![hex(0), hex(2)]
+    );
+    state.enforced_travel_ban = true;
+    assert!(state.route(&board, 1, hex(2), &abilities, false).is_some());
+    state.wormhole_reconstruction = false;
+    assert!(state.route(&board, 1, hex(2), &abilities, false).is_none());
+}
+
+#[test]
 fn shared_research_allows_movement_through_nebulae() {
     let board = board();
     let mut state = TacticalState::new(BTreeMap::new());

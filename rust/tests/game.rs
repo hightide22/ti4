@@ -1190,6 +1190,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
     for alias in [
         "conventions",
         "travel_ban",
+        "wormhole_recon",
         "shared_research",
         "conscription",
         "core_mining",
@@ -1212,6 +1213,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         game.agenda.laws.push(Law { card, target });
         state.conventions_of_war = true;
         state.enforced_travel_ban = true;
+        state.wormhole_reconstruction = true;
         state.shared_research = true;
         state.regulated_conscription = true;
         let info = state.planet_info.get_mut(&key).unwrap();
@@ -1253,6 +1255,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         match alias {
             "conventions" => assert!(!state.conventions_of_war),
             "travel_ban" => assert!(!state.enforced_travel_ban),
+            "wormhole_recon" => assert!(!state.wormhole_reconstruction),
             "shared_research" => assert!(!state.shared_research),
             "conscription" => assert!(!state.regulated_conscription),
             "core_mining" => {
@@ -2305,6 +2308,66 @@ fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
     assert!(game.agenda.owned_by("minister_policy", 0));
     assert!(state.production.exhausted.is_empty());
     assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
+}
+
+#[test]
+fn wormhole_reconstruction_resolves_both_outcomes() {
+    use std::collections::BTreeSet;
+    use ti4_core::tactical::Location;
+    for outcome in ["for", "against"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let first = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "wormhole_recon")
+            .unwrap()
+            .clone();
+        let second = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "economic_equality")
+            .unwrap()
+            .clone();
+        game.agenda.deck = vec![second, first];
+        let ship = state
+            .units
+            .values()
+            .find(|u| u.kind.is_ship() && matches!(u.location, Location::Space(_)))
+            .unwrap()
+            .clone();
+        let Location::Space(hex) = ship.location else {
+            unreachable!()
+        };
+        state
+            .terrain
+            .entry(hex)
+            .or_default()
+            .wormholes
+            .insert("ALPHA".into());
+        if let Some(tokens) = state.tokens.get_mut(&hex) {
+            tokens.remove(&ship.owner);
+        }
+        enter_agenda(&board, &mut state, &mut game);
+        for _ in 0..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        game.break_agenda_tie(&mut state, &board, game.speaker, outcome)
+            .unwrap();
+        assert_eq!(state.wormhole_reconstruction, outcome == "for");
+        assert_eq!(game.agenda.has_law("wormhole_recon"), outcome == "for");
+        if outcome == "against" {
+            assert!(state.tokens[&hex].contains(&ship.owner));
+        }
+        let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+        let (_, loaded) = ti4_core::save::decode(&board, &snapshot).unwrap();
+        assert_eq!(loaded.wormhole_reconstruction, outcome == "for");
+    }
 }
 
 #[test]

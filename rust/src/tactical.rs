@@ -123,6 +123,8 @@ pub struct TacticalState {
     #[serde(default)]
     pub enforced_travel_ban: bool,
     #[serde(default)]
+    pub wormhole_reconstruction: bool,
+    #[serde(default)]
     pub shared_research: bool,
     #[serde(default)]
     pub regulated_conscription: bool,
@@ -158,6 +160,7 @@ impl TacticalState {
             technology: Default::default(),
             conventions_of_war: false,
             enforced_travel_ban: false,
+            wormhole_reconstruction: false,
             shared_research: false,
             regulated_conscription: false,
             active: None,
@@ -307,7 +310,7 @@ impl TacticalState {
             for tile in board.tiles() {
                 if tile.position != hex
                     && !result.contains(&tile.position)
-                    && !holes.is_disjoint(&self.terrain_at(tile.position).wormholes)
+                    && self.wormholes_connected(&holes, &self.terrain_at(tile.position).wormholes)
                 {
                     result.push(tile.position);
                 }
@@ -316,8 +319,15 @@ impl TacticalState {
         result
     }
 
+    fn wormholes_connected(&self, first: &BTreeSet<String>, second: &BTreeSet<String>) -> bool {
+        !first.is_disjoint(second)
+            || (self.wormhole_reconstruction
+                && (first.contains("ALPHA") || first.contains("BETA"))
+                && (second.contains("ALPHA") || second.contains("BETA")))
+    }
+
     fn movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
-        if !self.enforced_travel_ban {
+        if !self.enforced_travel_ban || self.wormhole_reconstruction {
             return self.adjacent(board, hex);
         }
         let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();

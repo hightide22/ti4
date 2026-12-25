@@ -70,7 +70,7 @@ impl Game {
         let ghost = a == "ghost" || b == "ghost";
         first.iter().any(|h| {
             second.iter().any(|other| {
-                if h == other || board.neighbors(*h).any(|t| t.position == *other) {
+                if h == other || state.adjacent(board, *h).contains(other) {
                     return true;
                 }
                 let holes = state.terrain.get(h).map(|t| &t.wormholes);

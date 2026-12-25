@@ -32,6 +32,7 @@ const SUPPORTED: &[&str] = &[
     "incentive",
     "conventions",
     "travel_ban",
+    "wormhole_recon",
     "disarmament",
     "core_mining",
     "demilitarized_zone",
@@ -218,6 +219,7 @@ impl Game {
             }
             "conventions" => state.conventions_of_war = false,
             "travel_ban" => state.enforced_travel_ban = false,
+            "wormhole_recon" => state.wormhole_reconstruction = false,
             "shared_research" => state.shared_research = false,
             "conscription" => state.regulated_conscription = false,
             "core_mining"
@@ -595,6 +597,30 @@ impl Game {
                         .collect();
                     for id in destroyed {
                         state.units.remove(&id);
+                    }
+                }
+            }
+            "wormhole_recon" => {
+                if outcome == "for" {
+                    state.wormhole_reconstruction = true;
+                } else {
+                    let placements: BTreeSet<_> = state
+                        .units
+                        .values()
+                        .filter_map(|u| {
+                            let Location::Space(hex) = u.location else {
+                                return None;
+                            };
+                            (u.kind.is_ship()
+                                && state
+                                    .terrain
+                                    .get(&hex)
+                                    .is_some_and(|t| !t.wormholes.is_empty()))
+                            .then_some((u.owner, hex))
+                        })
+                        .collect();
+                    for (seat, hex) in placements {
+                        self.place_retreat_token(state, seat, hex)?;
                     }
                 }
             }
