@@ -148,6 +148,96 @@ fn planet_catalog_and_legacy_saves_restore_traits_specialties_and_legendaries() 
     );
 }
 
+#[test]
+fn argent_zeal_votes_first_and_adds_votes_only_when_casting() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let seat = game.speaker;
+    game.players[seat].faction = "argent".into();
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![first.clone(), first.clone()];
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.agenda.current(game.speaker), Some(seat));
+    let planet = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| {
+            (owner == seat && state.production.influence.get(key).copied().unwrap_or(0) > 0)
+                .then(|| key.1.clone())
+        })
+        .unwrap();
+    let influence = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| {
+            (owner == seat && key.1 == planet).then(|| state.production.influence[key])
+        })
+        .unwrap();
+    let mut abstaining = game.clone();
+    let mut abstaining_state = state.clone();
+    assert!(game
+        .cast_vote(&mut state, &board, seat, Some("for"), &BTreeSet::new())
+        .is_err());
+    game.cast_vote(&mut state, &board, seat, Some("for"), &[planet].into())
+        .unwrap();
+    assert_eq!(
+        game.agenda.session.as_ref().unwrap().votes[0].votes,
+        u32::from(influence) + game.players.len() as u32
+    );
+    abstaining
+        .cast_vote(&mut abstaining_state, &board, seat, None, &BTreeSet::new())
+        .unwrap();
+    assert_eq!(
+        abstaining.agenda.session.as_ref().unwrap().votes[0].votes,
+        0
+    );
+    let mut law = first;
+    law.alias = "rep_govt".into();
+    abstaining.agenda.laws.push(ti4_core::agenda::Law {
+        card: law,
+        target: String::new(),
+    });
+    while abstaining
+        .agenda
+        .session
+        .as_ref()
+        .is_some_and(|s| s.number == 1)
+    {
+        let voter = abstaining.agenda.current(abstaining.speaker).unwrap();
+        if !abstaining.agenda.session.as_ref().unwrap().tied.is_empty() {
+            abstaining
+                .break_agenda_tie(&mut abstaining_state, &board, voter, "for")
+                .unwrap();
+        } else {
+            abstaining
+                .cast_vote(&mut abstaining_state, &board, voter, None, &BTreeSet::new())
+                .unwrap();
+        }
+    }
+    assert_eq!(abstaining.agenda.current(abstaining.speaker), Some(seat));
+    abstaining
+        .cast_vote(
+            &mut abstaining_state,
+            &board,
+            seat,
+            Some("for"),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+    assert_eq!(
+        abstaining.agenda.session.as_ref().unwrap().votes[0].votes,
+        1
+    );
+}
+
 fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

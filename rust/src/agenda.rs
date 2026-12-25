@@ -421,6 +421,12 @@ impl Game {
             if votes == 0 {
                 return Err("Select planets with influence or abstain");
             }
+            if !single_vote
+                && self.players[seat].faction == "argent"
+                && self.can_use_faction_ability(seat)
+            {
+                votes += self.players.len() as u32;
+            }
             for planet in planets {
                 state.production.exhausted.insert((seat, planet.clone()));
             }

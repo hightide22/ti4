@@ -1429,7 +1429,7 @@ impl PlayUi {
                     }
                 }
                 format!(
-                    "Agenda {} | {} | Seat {}{}",
+                    "Agenda {} | {} | Seat {}{}{}",
                     session.number,
                     session.card.name,
                     seat + 1,
@@ -1437,6 +1437,14 @@ impl PlayUi {
                         " votes"
                     } else {
                         " breaks tie"
+                    },
+                    if session.tied.is_empty()
+                        && !game.agenda.single_vote()
+                        && game.players[seat].faction == "argent"
+                    {
+                        format!(" | Zeal +{}", game.players.len())
+                    } else {
+                        String::new()
                     }
                 )
             }

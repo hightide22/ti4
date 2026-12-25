@@ -128,6 +128,7 @@ async fn main() {
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
+    let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -216,6 +217,7 @@ async fn main() {
     if game_smoke
         || agenda_smoke
         || commander_vote_smoke
+        || zeal_smoke
         || agent_smoke
         || winnu_smoke
         || support_smoke
@@ -3987,12 +3989,15 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if agenda_smoke || commander_vote_smoke || political_smoke {
+        if agenda_smoke || commander_vote_smoke || political_smoke || zeal_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game
                     .as_mut()
                     .expect("Agenda smoke test requires a starting map");
+                if zeal_smoke {
+                    g.players[g.speaker].faction = "argent".into();
+                }
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).unwrap();
                 }
@@ -4059,6 +4064,8 @@ async fn main() {
                     &directory
                         .join(if political_smoke {
                             "rust-political-secret-smoke.png"
+                        } else if zeal_smoke {
+                            "rust-zeal-smoke.png"
                         } else if commander_vote_smoke {
                             "rust-commander-vote-smoke.png"
                         } else {
