@@ -126,6 +126,7 @@ async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
+    let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
@@ -279,6 +280,7 @@ async fn main() {
         )
     };
     if game_smoke
+        || hacan_hero_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -1054,6 +1056,16 @@ async fn main() {
                 war_machine_selected = !war_machine_selected;
             }
         }
+        if production_open
+            && is_key_pressed(KeyCode::H)
+            && game.as_ref().is_some_and(|g| g.can_use_hacan_hero(seat))
+        {
+            order.hacan_hero = !order.hacan_hero;
+            if order.hacan_hero {
+                order.pay_planets.clear();
+                order.trade_goods = 0;
+            }
+        }
         let build_kinds = [
             Kind::Carrier,
             Kind::Cruiser,
@@ -1096,7 +1108,7 @@ async fn main() {
                             *n = n.saturating_sub(1);
                         }
                     }
-                } else if mouse.x < size.x * 2.0 / 3.0 {
+                } else if mouse.x < size.x * 2.0 / 3.0 && !order.hacan_hero {
                     if let Some(p) = pay_planets.get(index) {
                         if !order.pay_planets.remove(p) {
                             order.pay_planets.insert(p.clone());
@@ -1106,7 +1118,7 @@ async fn main() {
                     order.planet = Some(p.clone());
                 }
             }
-            if is_key_pressed(KeyCode::Up) {
+            if !order.hacan_hero && is_key_pressed(KeyCode::Up) {
                 order.trade_goods = order.trade_goods.saturating_add(1).min(
                     tactical
                         .production
@@ -1116,7 +1128,7 @@ async fn main() {
                         .unwrap_or(0),
                 );
             }
-            if is_key_pressed(KeyCode::Down) {
+            if !order.hacan_hero && is_key_pressed(KeyCode::Down) {
                 order.trade_goods = order.trade_goods.saturating_sub(1);
             }
             if is_key_pressed(KeyCode::Enter) {
@@ -2941,9 +2953,13 @@ async fn main() {
                         .unwrap_or(0)
                 })
                 .sum();
-            let cost = ((halves + 1) / 2)
-                .saturating_sub(u32::from(tactical.production.sarween.contains(&seat)))
-                .saturating_sub(u32::from(war_machine_selected));
+            let cost = if order.hacan_hero {
+                0
+            } else {
+                ((halves + 1) / 2)
+                    .saturating_sub(u32::from(tactical.production.sarween.contains(&seat)))
+                    .saturating_sub(u32::from(war_machine_selected))
+            };
             draw_text(
                 &format!(
                     "Units {count}/{capacity} | Cost {cost} | Goods {}",
@@ -3013,25 +3029,28 @@ async fn main() {
                 );
             }
             draw_text(&notice, 32.0, size.y - 58.0, 18.0, GOLD);
-            draw_text(
-                if game
-                    .as_ref()
-                    .and_then(|g| g.war_machine_card(seat))
-                    .is_some()
-                {
-                    if war_machine_selected {
-                        "W: War Machine [ON] | Up/Down: goods | Enter: produce"
-                    } else {
-                        "W: War Machine [OFF] | Up/Down: goods | Enter: produce"
-                    }
+            let production_hint = if game
+                .as_ref()
+                .and_then(|g| g.war_machine_card(seat))
+                .is_some()
+            {
+                if war_machine_selected {
+                    "W: War Machine [ON] | Up/Down: goods | Enter: produce"
                 } else {
-                    "Up/Down: trade goods | Enter: produce | Escape: close"
-                },
-                32.0,
-                size.y - 30.0,
-                20.0,
-                SKYBLUE,
-            );
+                    "W: War Machine [OFF] | Up/Down: goods | Enter: produce"
+                }
+            } else {
+                "Up/Down: trade goods | Enter: produce | Escape: close"
+            };
+            let production_hint = if game.as_ref().is_some_and(|g| g.can_use_hacan_hero(seat)) {
+                format!(
+                    "H: Hacan hero [{}] | {production_hint}",
+                    if order.hacan_hero { "ON" } else { "OFF" }
+                )
+            } else {
+                production_hint.into()
+            };
+            draw_text(&production_hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
         }
         if let Some(g) = game.as_ref().filter(|_| ceasefire_prompt.is_none()) {
             play.draw(g, &tactical, &board);
@@ -5353,7 +5372,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if game_smoke {
+        if game_smoke || hacan_hero_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game
@@ -5362,14 +5381,37 @@ async fn main() {
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).expect("Draft failed");
                 }
-                g.start_strategy(&tactical, 1).expect("Strategy failed");
                 play = play_ui::PlayUi::default();
+                if hacan_hero_smoke {
+                    let seat = g.turns.active();
+                    g.players[seat].faction = "hacan".into();
+                    g.players[seat]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                    let home = tactical
+                        .planet_owners
+                        .iter()
+                        .find_map(|((h, _), &owner)| {
+                            (owner == seat && tactical.production_capacity(seat, *h) > 0)
+                                .then_some(*h)
+                        })
+                        .expect("Hacan smoke needs production");
+                    activation = Some(g.activate(&mut tactical, &board, home).unwrap());
+                    production_open = true;
+                    order.hacan_hero = true;
+                } else {
+                    g.start_strategy(&tactical, 1).expect("Strategy failed");
+                }
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
-                get_screen_data()
-                    .export_png(&directory.join("rust-game-smoke.png").to_string_lossy());
+                let filename = if hacan_hero_smoke {
+                    "rust-hacan-hero-smoke.png"
+                } else {
+                    "rust-game-smoke.png"
+                };
+                get_screen_data().export_png(&directory.join(filename).to_string_lossy());
                 std::process::exit(0);
             }
         }
@@ -5395,6 +5437,7 @@ async fn main() {
                     .activate(&board, owner, home)
                     .expect("Smoke activation failed");
                 let smoke_order = Order {
+                    hacan_hero: false,
                     units: BTreeMap::from([(Kind::Infantry, 2)]),
                     planet: Some(planet.clone()),
                     pay_planets: std::collections::BTreeSet::from([planet.clone()]),

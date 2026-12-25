@@ -99,6 +99,7 @@ pub(crate) struct TacticalEffects {
     pub silence_origin: Option<Hex>,
     pub solar_flare: bool,
     pub war_machine: bool,
+    pub hacan_hero: bool,
     pub blitz: bool,
     pub bunker: BTreeSet<Seat>,
     pub disabled_pds: BTreeSet<Seat>,

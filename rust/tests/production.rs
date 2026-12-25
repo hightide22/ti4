@@ -64,6 +64,7 @@ fn production_pays_once_and_cancel_restores_cards_and_units() {
     let (board, mut state, h) = setup();
     let activation = state.activate(&board, 0, h).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: BTreeMap::from([(Kind::Infantry, 4)]),
         planet: Some("jord".into()),
         pay_planets: BTreeSet::from(["jord".into()]),
@@ -83,6 +84,7 @@ fn invalid_order_does_not_spend_resources() {
     let (board, mut state, h) = setup();
     let _activation = state.activate(&board, 0, h).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: BTreeMap::from([(Kind::Infantry, 5)]),
         planet: Some("jord".into()),
         pay_planets: BTreeSet::from(["jord".into()]),
@@ -123,6 +125,7 @@ fn magmus_reactor_produces_in_a_supernova_with_friendly_units() {
     assert_eq!(state.production_capacity(0, h), 5);
     let _activation = state.activate(&board, 0, h).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: [(Kind::Fighter, 4)].into(),
         trade_goods: 2,
         ..Default::default()
@@ -141,6 +144,7 @@ fn paired_costs_round_each_unit_type_and_conscription_changes_the_rate() {
         .insert((0, Kind::Fighter), fighter);
     let _activation = state.activate(&board, 0, h).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: BTreeMap::from([(Kind::Infantry, 1), (Kind::Fighter, 1)]),
         planet: Some("jord".into()),
         pay_planets: ["jord".into()].into(),
@@ -148,6 +152,7 @@ fn paired_costs_round_each_unit_type_and_conscription_changes_the_rate() {
     };
     assert_eq!(state.quote_production(0, h, &order).unwrap().cost, 2);
     let order = Order {
+        hacan_hero: false,
         units: BTreeMap::from([(Kind::Infantry, 2)]),
         ..order
     };
@@ -162,6 +167,7 @@ fn arborec_infantry_requires_ground_production() {
     state.technology.factions.insert(0, "arborec".into());
     let _activation = state.activate(&board, 0, h).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: BTreeMap::from([(Kind::Infantry, 1)]),
         planet: Some("jord".into()),
         pay_planets: ["jord".into()].into(),
@@ -180,6 +186,7 @@ fn arborec_infantry_requires_ground_production() {
     state.units.insert(2, letani);
     assert!(state.quote_production(0, h, &order).is_ok());
     let too_many = Order {
+        hacan_hero: false,
         units: BTreeMap::from([(Kind::Infantry, 2)]),
         ..order
     };

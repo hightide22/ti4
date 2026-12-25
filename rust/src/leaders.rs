@@ -9,6 +9,11 @@ use crate::{
 };
 
 impl Game {
+    /// Harrugh Gefhara can be used during any of Hacan's production windows.
+    pub fn can_use_hacan_hero(&self, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "hacan") && self.hero_unlocked(seat)
+    }
+
     pub fn hero_unlocked(&self, seat: Seat) -> bool {
         self.players
             .get(seat)

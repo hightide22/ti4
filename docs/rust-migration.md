@@ -35,6 +35,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - After winning a space combat, press **K** to play Salvage. The opponent's commodities become trade goods for the winner.
 - After space combat, the bombardment form assigns each ship to a planet. Use **Up/Down** to select a ship, **Left/Right** to change its target, and **Space** to toggle it. **Enter** confirms and **D** declines. Planetary Shield and War Suns are accounted for. Plasma Scoring is assigned automatically to the first eligible roll.
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
+- Hacan can press **H** during tactical production to use Harrugh Gefhara after unlocking the hero. The Warfare secondary form also offers this option. Successful use makes the units free and purges the hero.
 - If War Machine is in hand, press **W** in tactical production to apply it. At the start of an invasion, players may play Blitz, Bunker or Disable when eligible.
 - At the start of a new game, resolve Argent and Winnu starting technology choices before the Council Keleres chooses up to two non-faction technologies owned by other players. Select a technology and press **Enter** to keep it.
 - Each player chooses one of two secret objectives. The other objective returns to the shuffled deck. Select a name to read its requirement and press **Enter** to keep it.

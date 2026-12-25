@@ -96,6 +96,8 @@ pub struct Order {
     pub planet: Option<String>,
     pub pay_planets: BTreeSet<String>,
     pub trade_goods: u16,
+    #[serde(default)]
+    pub hacan_hero: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -335,6 +337,12 @@ impl TacticalState {
         target: Hex,
         order: &Order,
     ) -> Result<Quote, &'static str> {
+        if order.hacan_hero && !self.effects.hacan_hero {
+            return Err("Hacan hero is not available for this production");
+        }
+        if order.hacan_hero && (order.trade_goods != 0 || !order.pay_planets.is_empty()) {
+            return Err("Free production does not require payment");
+        }
         if !self.active_at(owner, target) {
             return Err("System is not active for this player");
         }
@@ -518,9 +526,13 @@ impl TacticalState {
                 return Err("Fighter anchors exceeded");
             }
         }
-        let cost = ((halves + 1) / 2)
-            .saturating_sub(u32::from(self.production.sarween.contains(&owner)))
-            .saturating_sub(u32::from(self.effects.war_machine));
+        let cost = if order.hacan_hero {
+            0
+        } else {
+            ((halves + 1) / 2)
+                .saturating_sub(u32::from(self.production.sarween.contains(&owner)))
+                .saturating_sub(u32::from(self.effects.war_machine))
+        };
         if order.trade_goods
             > self
                 .production

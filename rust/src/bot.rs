@@ -972,6 +972,7 @@ impl Bot {
             };
             let pay = payment(&next, seat, 1, false, &BTreeSet::new());
             let order = crate::production::Order {
+                hacan_hero: false,
                 units: [(Kind::Infantry, 2)].into(),
                 planet: Some(planet),
                 pay_planets: pay.planets,
@@ -1133,6 +1134,7 @@ impl Bot {
                             candidates.push(Choice::WarfareProduction {
                                 system: *h,
                                 order: crate::production::Order {
+                                    hacan_hero: false,
                                     units: [(Kind::Infantry, 2)].into(),
                                     planet: Some(p.clone()),
                                     pay_planets: pay.planets,

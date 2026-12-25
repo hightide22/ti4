@@ -658,6 +658,7 @@ fn prophecy_is_discarded_when_its_owner_produces_fewer_than_two_fighters() {
             .unwrap();
         let activation = game.activate(&mut state, &board, system).unwrap();
         let order = Order {
+            hacan_hero: false,
             units: [(Kind::Fighter, fighters)].into(),
             trade_goods: 1,
             ..Order::default()
@@ -3687,6 +3688,56 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
         phase: String::new(),
         source: "test".into(),
     }
+}
+
+#[test]
+fn hacan_hero_waives_only_cost_and_is_purged_after_valid_production() {
+    use ti4_core::{production::Order, tactical::Kind};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "hacan".into();
+    let (home, planet) = state
+        .planet_owners
+        .iter()
+        .find_map(|((h, p), &owner)| {
+            (owner == seat && state.production_capacity(seat, *h) >= 2).then_some((*h, p.clone()))
+        })
+        .unwrap();
+    let activation = game.activate(&mut state, &board, home).unwrap();
+    let order = Order {
+        units: [(Kind::Infantry, 2)].into(),
+        planet: Some(planet.clone()),
+        hacan_hero: true,
+        ..Default::default()
+    };
+    assert!(game
+        .produce_tactical(&mut state, &activation, &order, None)
+        .is_err());
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let mut invalid = order.clone();
+    invalid.units.insert(Kind::Infantry, u16::MAX);
+    assert!(game
+        .produce_tactical(&mut state, &activation, &invalid, None)
+        .is_err());
+    assert!(game.can_use_hacan_hero(seat));
+    assert!(state.quote_production(seat, home, &order).is_err());
+    assert_eq!(
+        game.produce_tactical(&mut state, &activation, &order, None)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(!game.can_use_hacan_hero(seat));
+    assert!(!state.production.exhausted.contains(&(seat, planet)));
+    assert!(game
+        .produce_tactical(&mut state, &activation, &order, None)
+        .is_err());
+    game.finish_tactical(&mut state, activation).unwrap();
 }
 
 #[test]
@@ -6986,6 +7037,7 @@ fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() 
     assert!(!game.commander_unlocked(&state, seat));
     let activation = game.activate(&mut state, &board, system).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: [(Kind::WarSun, 1)].into(),
         trade_goods: 10,
         ..Order::default()
@@ -7049,6 +7101,7 @@ fn titans_commander_rewards_production_after_five_structures() {
     state.production.trade_goods.insert(seat, 10);
     let activation = game.activate(&mut state, &board, system).unwrap();
     let order = Order {
+        hacan_hero: false,
         units: [(Kind::Fighter, 2)].into(),
         trade_goods: 1,
         ..Order::default()

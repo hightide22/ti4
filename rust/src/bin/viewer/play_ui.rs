@@ -170,6 +170,7 @@ enum Op {
     AddTech,
     Public(String),
     Build(Kind, i8),
+    HacanHero,
     Ground(String),
     Submit,
     Skip,
@@ -2319,6 +2320,15 @@ impl PlayUi {
                                 Op::System(tile.position),
                             ));
                         }
+                        if game.can_use_hacan_hero(seat) {
+                            rows.push(row(
+                                format!(
+                                    "{} Hacan hero: free production",
+                                    mark(self.form.production.hacan_hero)
+                                ),
+                                Op::HacanHero,
+                            ));
+                        }
                         for kind in [
                             Kind::Carrier,
                             Kind::Cruiser,
@@ -3424,6 +3434,13 @@ impl PlayUi {
                 } else {
                     n.saturating_sub(1)
                 };
+            }
+            Op::HacanHero => {
+                self.form.production.hacan_hero = !self.form.production.hacan_hero;
+                if self.form.production.hacan_hero {
+                    self.form.production.pay_planets.clear();
+                    self.form.production.trade_goods = 0;
+                }
             }
             Op::Ground(p) => self.form.production.planet = Some(p),
             Op::Submit => self.submit(game, state, board),

@@ -408,6 +408,7 @@ fn war_machine_is_consumed_only_after_valid_production() {
         .is_err());
     assert!(game.war_machine_card(0).is_some());
     let order = Order {
+        hacan_hero: false,
         units: [(Kind::Infantry, 2)].into(),
         planet: Some(planet),
         ..Default::default()

@@ -1452,7 +1452,7 @@ impl Game {
         };
         let mut next = state.clone();
         next.effects.war_machine = card_index.is_some();
-        let units = next.produce(seat, activation.target(), order)?;
+        let units = self.produce_order(&mut next, seat, activation.target(), order)?;
         self.resolve_prophecy_production(&mut next, seat, order)?;
         self.record_production(&next, seat, &units);
         self.refresh_commanders(state);
@@ -1462,6 +1462,27 @@ impl Game {
         }
         *state = next;
         self.refresh_commanders(state);
+        Ok(units)
+    }
+
+    /// Apply leader effects only after the complete production order succeeds.
+    fn produce_order(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        system: Hex,
+        order: &Order,
+    ) -> Result<Vec<u64>, &'static str> {
+        if order.hacan_hero && !self.can_use_hacan_hero(seat) {
+            return Err("Hacan hero is not available");
+        }
+        state.effects.hacan_hero = order.hacan_hero;
+        let result = state.produce(seat, system, order);
+        state.effects.hacan_hero = false;
+        let units = result?;
+        if order.hacan_hero {
+            self.purged_heroes.insert(seat);
+        }
         Ok(units)
     }
 
@@ -3200,7 +3221,7 @@ impl Game {
                     return Err("Another activation is active");
                 }
                 state.active = Some((seat, system));
-                let units = state.produce(seat, system, &order)?;
+                let units = self.produce_order(state, seat, system, &order)?;
                 self.resolve_prophecy_production(state, seat, &order)?;
                 state.active = None;
                 self.record_production(state, seat, &units);
