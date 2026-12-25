@@ -64,6 +64,7 @@ const SUPPORTED: &[&str] = &[
     "articles_war",
     "defense_act",
     "schematics",
+    "prophecy",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -255,6 +256,20 @@ impl State {
 }
 
 impl Game {
+    pub(crate) fn resolve_prophecy_production(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        order: &crate::production::Order,
+    ) -> Result<(), &'static str> {
+        if state.prophecy_owner == Some(seat)
+            && order.units.get(&Kind::Fighter).copied().unwrap_or(0) < 2
+        {
+            self.repeal_law(state, "prophecy")?;
+        }
+        Ok(())
+    }
+
     pub fn pending_directive(&self) -> Option<&DirectiveChoice> {
         self.agenda.directives.front()
     }
@@ -452,6 +467,7 @@ impl Game {
             "shared_research" => state.shared_research = false,
             "articles_war" => state.articles_of_war = false,
             "schematics" => state.publicized_schematics = false,
+            "prophecy" => state.prophecy_owner = None,
             "defense_act" => {
                 state.unlimited_pds = false;
                 let mut counts = BTreeMap::<(Seat, Hex, String), usize>::new();
@@ -778,6 +794,7 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "prophecy" => state.prophecy_owner = Some(elected.ok_or("Missing elected player")?),
             "schematics" => {
                 if outcome == "for" {
                     state.publicized_schematics = true;

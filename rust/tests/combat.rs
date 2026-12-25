@@ -2,6 +2,42 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn prophecy_bonus_applies_to_fighters_in_every_combat_round() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    for (id, owner, kind) in [(1, 0, Kind::Fighter), (2, 1, Kind::Fighter)] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind,
+                location: Location::Space(h),
+                move_value: 1,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 9,
+                combat_dice: 1,
+                sustain: false,
+            },
+        );
+    }
+    state.prophecy_owner = Some(0);
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert_eq!(battle.hit_threshold(0, 1), Some(8));
+    assert_eq!(battle.hit_threshold(1, 2), Some(9));
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1], &[1]], [0, 0]).unwrap();
+    assert_eq!(battle.hit_threshold(0, 1), Some(8));
+}
+
+#[test]
 fn schematics_removes_war_sun_sustain_in_space_combat() {
     use ti4_core::{
         hex::Hex,

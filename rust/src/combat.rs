@@ -77,6 +77,7 @@ pub struct Battle {
     extra_hits_on_nine: BTreeSet<UnitId>,
     repair_at_round_start: BTreeSet<UnitId>,
     fighter_bonus: [i8; 2],
+    prophecy_bonus: [bool; 2],
     fighters: std::collections::BTreeSet<UnitId>,
     barrage: [Vec<Ability>; 2],
     barrage_pending: bool,
@@ -236,6 +237,7 @@ impl Battle {
             extra_hits_on_nine: BTreeSet::new(),
             repair_at_round_start: BTreeSet::new(),
             fighter_bonus: [0; 2],
+            prophecy_bonus: [false; 2],
             fighters: Default::default(),
             barrage: Default::default(),
             barrage_pending: false,
@@ -274,7 +276,7 @@ impl Battle {
     fn threshold_with_modifier(&self, side: usize, id: UnitId, modifier: i8) -> Option<i16> {
         let unit = self.sides.get(side)?.get(&id)?;
         let fighter = if self.fighters.contains(&id) {
-            self.fighter_bonus[side]
+            self.fighter_bonus[side] + i8::from(self.prophecy_bonus[side])
         } else {
             0
         };
@@ -369,6 +371,9 @@ impl Battle {
             })
         });
         for side in 0..2 {
+            self.prophecy_bonus[side] = self.space
+                && self.owners[side].is_some()
+                && self.owners[side] == state.prophecy_owner;
             let faction = self.owners[side]
                 .and_then(|s| state.technology.factions.get(&s))
                 .map(String::as_str);

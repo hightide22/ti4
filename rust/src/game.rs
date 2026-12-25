@@ -1252,6 +1252,7 @@ impl Game {
         let mut next = state.clone();
         next.effects.war_machine = card_index.is_some();
         let units = next.produce(seat, activation.target(), order)?;
+        self.resolve_prophecy_production(&mut next, seat, order)?;
         self.refresh_commanders(state);
         if let Some(index) = card_index {
             self.action_discard
@@ -2887,6 +2888,7 @@ impl Game {
                 }
                 state.active = Some((seat, system));
                 state.produce(seat, system, &order)?;
+                self.resolve_prophecy_production(state, seat, &order)?;
                 state.active = None;
                 self.players[seat].strategic -= 1;
             }

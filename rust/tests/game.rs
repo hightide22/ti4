@@ -614,6 +614,55 @@ fn schematics_agenda_counts_owned_technologies() {
 }
 
 #[test]
+fn prophecy_is_discarded_when_its_owner_produces_fewer_than_two_fighters() {
+    use ti4_core::{
+        agenda::Law,
+        production::Order,
+        tactical::{Kind, Location},
+    };
+    for fighters in [1, 2] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        draft(&mut game);
+        let seat = game.turns.active();
+        let card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "prophecy")
+            .unwrap()
+            .clone();
+        game.agenda.laws.push(Law {
+            card,
+            target: format!("player:{seat}"),
+        });
+        state.prophecy_owner = Some(seat);
+        state.production.trade_goods.insert(seat, 10);
+        let system = state
+            .units
+            .values()
+            .find_map(|u| match u.location {
+                Location::Planet { system, .. } if u.owner == seat && u.kind == Kind::SpaceDock => {
+                    Some(system)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let activation = game.activate(&mut state, &board, system).unwrap();
+        let order = Order {
+            units: [(Kind::Fighter, fighters)].into(),
+            trade_goods: 1,
+            ..Order::default()
+        };
+        game.produce_tactical(&mut state, &activation, &order, None)
+            .unwrap();
+        assert_eq!(state.prophecy_owner, (fighters == 2).then_some(seat));
+        assert_eq!(game.agenda.has_law("prophecy"), fighters == 2);
+    }
+}
+
+#[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
         agenda::{DirectiveChoice, DirectiveDecision, Law},

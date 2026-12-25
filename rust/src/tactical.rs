@@ -137,6 +137,8 @@ pub struct TacticalState {
     pub unlimited_pds: bool,
     #[serde(default)]
     pub publicized_schematics: bool,
+    #[serde(default)]
+    pub prophecy_owner: Option<Seat>,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -194,6 +196,7 @@ impl TacticalState {
             articles_of_war: false,
             unlimited_pds: false,
             publicized_schematics: false,
+            prophecy_owner: None,
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,
