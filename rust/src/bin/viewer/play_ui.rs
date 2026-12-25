@@ -87,6 +87,7 @@ enum Op {
     TradeNote(bool, usize),
     TradeAgreement(bool),
     PoliticalSecret(bool),
+    PlayTradeConvoys(usize),
     AgendaOption(String),
     AgentTarget(Seat),
     UnitId(u64),
@@ -606,6 +607,14 @@ impl PlayUi {
             }
             Mode::Components => {
                 let seat = game.turns.active();
+                for (index, note) in game.notes.iter().enumerate() {
+                    if game.can_play_trade_convoys(state, index) {
+                        rows.push(row(
+                            format!("Trade Convoys ({})", game.players[note.owner].faction),
+                            Op::PlayTradeConvoys(index),
+                        ));
+                    }
+                }
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
                 }
@@ -2059,6 +2068,10 @@ impl PlayUi {
                     }
                 }
             }
+            Op::PlayTradeConvoys(index) => match game.play_trade_convoys(state, index) {
+                Ok(()) => self.mode(Mode::Idle),
+                Err(e) => self.error = e.into(),
+            },
             Op::AgendaOption(id) => self.form.public = Some(id),
             Op::Influence => {
                 self.form.influence = !self.form.influence;

@@ -13,6 +13,7 @@ pub enum Kind {
     TradeAgreement,
     Ceasefire,
     PoliticalSecret,
+    TradeConvoys,
 }
 
 impl Kind {
@@ -23,6 +24,7 @@ impl Kind {
             Self::TradeAgreement => "Trade Agreement",
             Self::Ceasefire => "Ceasefire",
             Self::PoliticalSecret => "Political Secret",
+            Self::TradeConvoys => "Trade Convoys",
         }
     }
 }
@@ -49,6 +51,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
         Kind::TradeAgreement,
         Kind::Ceasefire,
         Kind::PoliticalSecret,
+        Kind::TradeConvoys,
     ] {
         for owner in 0..seats {
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
@@ -64,6 +67,42 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
 }
 
 impl Game {
+    pub fn has_trade_convoys(&self, seat: Seat) -> bool {
+        self.notes
+            .iter()
+            .any(|n| n.kind == Kind::TradeConvoys && n.in_play && n.holder == seat)
+    }
+
+    pub fn can_play_trade_convoys(
+        &self,
+        state: &crate::tactical::TacticalState,
+        index: usize,
+    ) -> bool {
+        self.can_act(state)
+            && state.active.is_none()
+            && self.notes.get(index).is_some_and(|n| {
+                n.kind == Kind::TradeConvoys
+                    && !n.in_play
+                    && n.holder == self.turns.active()
+                    && n.owner != n.holder
+            })
+    }
+
+    /// Playing Trade Convoys is a component action.
+    pub fn play_trade_convoys(
+        &mut self,
+        state: &crate::tactical::TacticalState,
+        index: usize,
+    ) -> Result<(), &'static str> {
+        if !self.can_play_trade_convoys(state, index) {
+            return Err("Trade Convoys unavailable");
+        }
+        self.turns
+            .complete_action(state.technology.has(self.turns.active(), "fl"))?;
+        self.notes[index].in_play = true;
+        Ok(())
+    }
+
     /// Resolve notes that enter a play area immediately upon receipt.
     pub(crate) fn receive_note(&mut self, index: usize, recipient: Seat) {
         let note = &mut self.notes[index];

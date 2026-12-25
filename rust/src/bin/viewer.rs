@@ -134,6 +134,7 @@ async fn main() {
     let agreement_smoke = args.iter().any(|a| a == "--agreement-smoke-test");
     let ceasefire_smoke = args.iter().any(|a| a == "--ceasefire-smoke-test");
     let political_smoke = args.iter().any(|a| a == "--political-secret-smoke-test");
+    let convoys_smoke = args.iter().any(|a| a == "--convoys-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -214,6 +215,7 @@ async fn main() {
         || agreement_smoke
         || ceasefire_smoke
         || political_smoke
+        || convoys_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2881,6 +2883,44 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if convoys_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Convoys smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let holder = g.turns.active();
+                let owner = (holder + 1) % g.players.len();
+                g.players[owner].faction = "hacan".into();
+                let index = g
+                    .notes
+                    .iter()
+                    .position(|n| {
+                        n.owner == owner && n.kind == ti4_core::promissory::Kind::TradeConvoys
+                    })
+                    .unwrap();
+                g.trade(
+                    &mut tactical,
+                    &board,
+                    ti4_core::game::TradeOffer {
+                        partner: owner,
+                        take_notes: [index].into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                play = play_ui::PlayUi::default();
+                play.show_components();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-convoys-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

@@ -54,7 +54,11 @@ impl Game {
         }
         let a = &self.players[active].faction;
         let b = &self.players[partner].faction;
-        if a == "hacan" || b == "hacan" {
+        if a == "hacan"
+            || b == "hacan"
+            || self.has_trade_convoys(active)
+            || self.has_trade_convoys(partner)
+        {
             return true;
         }
         self.are_neighbors(state, board, active, partner)
