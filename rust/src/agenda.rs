@@ -65,6 +65,7 @@ const SUPPORTED: &[&str] = &[
     "defense_act",
     "schematics",
     "prophecy",
+    "checks",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -135,6 +136,10 @@ pub enum DirectiveChoice {
         seat: Seat,
         planet: Option<(Hex, String)>,
     },
+    ReadyPlanet {
+        seat: Seat,
+        remaining: u8,
+    },
 }
 
 impl DirectiveChoice {
@@ -143,7 +148,8 @@ impl DirectiveChoice {
             Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
-            | Self::DestroyPds { seat, .. } => seat,
+            | Self::DestroyPds { seat, .. }
+            | Self::ReadyPlanet { seat, .. } => seat,
         }
     }
 }
@@ -183,6 +189,10 @@ pub struct State {
     pub advance_after_directives: Option<u8>,
     #[serde(default)]
     pub exhaust_specialties: bool,
+    #[serde(default)]
+    pub ready_three: bool,
+    #[serde(default)]
+    pub ready_selection_pending: bool,
 }
 
 impl State {
@@ -256,6 +266,17 @@ impl State {
 }
 
 impl Game {
+    pub fn directive_ready_targets(&self, state: &TacticalState, seat: Seat) -> Vec<(Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat && state.production.exhausted.contains(&(seat, key.1.clone())))
+                    .then(|| key.clone())
+            })
+            .collect()
+    }
+
     pub(crate) fn resolve_prophecy_production(
         &mut self,
         state: &mut TacticalState,
@@ -423,6 +444,24 @@ impl Game {
                 }
                 next.units.remove(&id);
                 game.agenda.directives.pop_front();
+            }
+            (
+                DirectiveChoice::ReadyPlanet { remaining, .. },
+                DirectiveDecision::Planet(system, planet),
+            ) => {
+                if next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
+                    || !next.production.exhausted.remove(&(seat, planet))
+                {
+                    return Err("Choose an exhausted planet you control");
+                }
+                if remaining > 1 {
+                    *game.agenda.directives.front_mut().unwrap() = DirectiveChoice::ReadyPlanet {
+                        seat,
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    game.agenda.directives.pop_front();
+                }
             }
             _ => return Err("Invalid directive choice"),
         }
@@ -794,6 +833,11 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "checks" => {
+                if outcome == "against" {
+                    self.agenda.ready_three = true;
+                }
+            }
             "prophecy" => state.prophecy_owner = Some(elected.ok_or("Missing elected player")?),
             "schematics" => {
                 if outcome == "for" {
@@ -1266,7 +1310,39 @@ impl Game {
         if number == 1 {
             self.open_agenda(board, 2)?;
         } else {
-            state.production.exhausted.clear();
+            if self.agenda.ready_three {
+                self.agenda.ready_three = false;
+                self.agenda.ready_selection_pending = true;
+                for seat in 0..self.players.len() {
+                    let exhausted: Vec<_> = state
+                        .planet_owners
+                        .iter()
+                        .filter(|(_, &owner)| owner == seat)
+                        .filter(|(key, _)| {
+                            state.production.exhausted.contains(&(seat, key.1.clone()))
+                        })
+                        .map(|(key, _)| key.1.clone())
+                        .collect();
+                    if exhausted.len() <= 3 {
+                        for planet in exhausted {
+                            state.production.exhausted.remove(&(seat, planet));
+                        }
+                    } else {
+                        self.agenda
+                            .directives
+                            .push_back(DirectiveChoice::ReadyPlanet { seat, remaining: 3 });
+                    }
+                }
+                if !self.agenda.directives.is_empty() {
+                    self.agenda.advance_after_directives = Some(number);
+                    return Ok(());
+                }
+            }
+            if self.agenda.ready_selection_pending {
+                self.agenda.ready_selection_pending = false;
+            } else {
+                state.production.exhausted.clear();
+            }
             for (key, &seat) in &state.planet_owners {
                 if self.agenda.exhaust_homes
                     && board.get(key.0).and_then(|t| t.faction.as_deref())

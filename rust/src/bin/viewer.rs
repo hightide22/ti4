@@ -132,6 +132,7 @@ async fn main() {
     let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
     let arms_smoke = args.iter().any(|a| a == "--arms-reduction-smoke-test");
     let defense_smoke = args.iter().any(|a| a == "--defense-act-smoke-test");
+    let checks_smoke = args.iter().any(|a| a == "--checks-balances-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -218,6 +219,7 @@ async fn main() {
         )
     };
     if game_smoke
+        || checks_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -4154,6 +4156,35 @@ async fn main() {
                         } else {
                             "rust-agenda-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if checks_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Draft smoke test requires a game");
+                let card = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .find(|c| c.alias == "checks")
+                    .unwrap()
+                    .clone();
+                g.agenda.laws.push(ti4_core::agenda::Law {
+                    card,
+                    target: "for".into(),
+                });
+                assert!(g.draft_recipients().len() > 1);
+                play.show_draft_recipient(1);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-checks-balances-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

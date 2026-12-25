@@ -18,6 +18,7 @@ enum Mode {
     Mitosis,
     Fleet,
     Draft,
+    DraftRecipient(u8),
     Winner,
     Explore,
     ExploreTrait,
@@ -81,6 +82,7 @@ enum Op {
     Mitosis(Hex, String, Kind),
     FleetShip(u64),
     Pick(u8),
+    DraftRecipient(u8, Seat),
     Start(u8),
     StatusScore(String),
     SecretScore(String),
@@ -199,6 +201,10 @@ impl Default for PlayUi {
 }
 
 impl PlayUi {
+    pub fn show_draft_recipient(&mut self, card: u8) {
+        self.mode(Mode::DraftRecipient(card));
+    }
+
     pub fn show_components(&mut self) {
         self.mode(Mode::Components);
     }
@@ -429,6 +435,15 @@ impl PlayUi {
                 }
                 format!("Seat {} | Choose strategy", game.turns.active() + 1)
             }
+            Mode::DraftRecipient(card) => {
+                for seat in game.draft_recipients() {
+                    rows.push(row(
+                        game.players[seat].faction.clone(),
+                        Op::DraftRecipient(*card, seat),
+                    ));
+                }
+                format!("{} | Choose recipient", strategy_name(*card))
+            }
             Mode::Winner => "Game complete".into(),
             Mode::Explore => {
                 if let Some(offer) = game.exploration.pending.front() {
@@ -607,6 +622,18 @@ impl PlayUi {
                                 rows.push(row(format!("Destroy PDS #{id}"), Op::DirectiveUnit(id)));
                             }
                             format!("Seat {} | Homeland Defense Act", seat + 1)
+                        }
+                        DirectiveChoice::ReadyPlanet { remaining, .. } => {
+                            for (system, planet) in game.directive_ready_targets(state, seat) {
+                                rows.push(row(
+                                    format!("Ready {planet}"),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            format!(
+                                "Seat {} | Checks and Balances | Ready {remaining} planets",
+                                seat + 1
+                            )
                         }
                     }
                 } else {
@@ -2231,7 +2258,17 @@ impl PlayUi {
                     }
                 }
             }
-            Op::Pick(card) => match game.pick(card) {
+            Op::Pick(card) => {
+                if game.draft_recipients().len() > 1 {
+                    self.mode(Mode::DraftRecipient(card));
+                } else {
+                    match game.pick(card) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DraftRecipient(card, seat) => match game.pick_for(card, seat) {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
             },
@@ -2784,6 +2821,7 @@ impl PlayUi {
                         | Mode::DiscardSecret
                         | Mode::DiscardAction
                         | Mode::Draft
+                        | Mode::DraftRecipient(_)
                         | Mode::Strategies
                         | Mode::TradeAgreement
                         | Mode::ResearchAgreement

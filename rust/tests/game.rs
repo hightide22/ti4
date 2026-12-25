@@ -710,6 +710,120 @@ fn star_forge_spends_a_strategy_token_without_reducing_fleet_supply() {
 }
 
 #[test]
+fn checks_and_balances_assigns_cards_to_other_players_until_their_limit() {
+    use ti4_core::agenda::Law;
+    let Some((_, _, mut game)) = setup() else {
+        return;
+    };
+    common::finish_starting_secrets(&mut game);
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "checks")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card,
+        target: "for".into(),
+    });
+    let first = game.turns.active();
+    assert!(!game.draft_recipients().contains(&first));
+    assert!(game.pick_for(1, first).is_err());
+    let recipient = (first + 2) % game.players.len();
+    game.pick_for(1, recipient).unwrap();
+    assert_eq!(game.turns.cards(recipient).unwrap(), &[1]);
+    for card in 2..=6 {
+        let choices = game.draft_recipients();
+        assert!(choices
+            .iter()
+            .all(|&s| game.turns.cards(s).unwrap().len() < 2));
+        game.pick(card).unwrap();
+    }
+    assert_eq!(game.turns.phase(), &Phase::Action);
+    assert!((0..3).all(|s| game.turns.cards(s).unwrap().len() == 2));
+}
+
+#[test]
+fn checks_and_balances_against_readies_only_selected_exhausted_planets() {
+    use std::collections::BTreeSet;
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let checks = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "checks")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, checks];
+    enter_agenda(&board, &mut state, &mut game);
+    let first = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find_map(|(k, &s)| {
+            (s == first && state.production.influence.get(k).copied().unwrap_or(0) > 0)
+                .then(|| k.1.clone())
+        })
+        .unwrap();
+    game.cast_vote(&mut state, &board, first, Some("against"), &[planet].into())
+        .unwrap();
+    let keys: Vec<_> = state.planet_owners.keys().take(5).cloned().collect();
+    assert_eq!(keys.len(), 5);
+    for (i, key) in keys.iter().enumerate() {
+        state.planet_owners.insert(key.clone(), 0);
+        if i < 4 {
+            state.production.exhausted.insert((0, key.1.clone()));
+        } else {
+            state.production.exhausted.remove(&(0, key.1.clone()));
+        }
+    }
+    while game
+        .agenda
+        .session
+        .as_ref()
+        .is_some_and(|s| s.tied.is_empty())
+    {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    if game.agenda.session.is_some() {
+        game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+            .unwrap();
+    }
+    assert!(matches!(
+        game.pending_directive(),
+        Some(DirectiveChoice::ReadyPlanet {
+            seat: 0,
+            remaining: 3
+        })
+    ));
+    for key in keys.iter().take(3) {
+        game.resolve_directive(
+            &mut state,
+            &board,
+            0,
+            DirectiveDecision::Planet(key.0, key.1.clone()),
+        )
+        .unwrap();
+    }
+    assert_eq!(game.turns.phase(), &Phase::Draft { cursor: 0 });
+    assert!(state.production.exhausted.contains(&(0, keys[3].1.clone())));
+    assert!(!state.production.exhausted.contains(&(0, keys[4].1.clone())));
+}
+
+#[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
         agenda::{DirectiveChoice, DirectiveDecision, Law},

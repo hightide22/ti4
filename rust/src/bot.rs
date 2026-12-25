@@ -194,6 +194,21 @@ impl Bot {
                         .ok_or("No PDS for directive")?;
                     DirectiveDecision::Unit(id)
                 }
+                DirectiveChoice::ReadyPlanet { .. } => {
+                    let (h, p) = game
+                        .directive_ready_targets(state, seat)
+                        .into_iter()
+                        .max_by_key(|(h, p)| {
+                            state
+                                .production
+                                .resources
+                                .get(&(*h, p.clone()))
+                                .copied()
+                                .unwrap_or(0)
+                        })
+                        .ok_or("No exhausted planet for directive")?;
+                    DirectiveDecision::Planet(h, p)
+                }
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);

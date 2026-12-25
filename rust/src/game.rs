@@ -815,10 +815,44 @@ impl Game {
     }
 
     pub fn pick(&mut self, card: u8) -> Result<(), &'static str> {
+        let recipient = self
+            .draft_recipients()
+            .into_iter()
+            .next()
+            .ok_or("Draft is not active")?;
+        self.pick_for(card, recipient)
+    }
+
+    pub fn draft_recipients(&self) -> Vec<Seat> {
+        if !matches!(self.turns.phase(), Phase::Draft { .. }) {
+            return Vec::new();
+        }
+        let active = self.turns.active();
+        if self.agenda.has_law("checks") {
+            let others: Vec<_> = (0..self.players.len())
+                .filter(|&seat| {
+                    seat != active
+                        && self
+                            .turns
+                            .cards(seat)
+                            .is_some_and(|c| c.len() < self.turns.draft_limit())
+                })
+                .collect();
+            if !others.is_empty() {
+                return others;
+            }
+        }
+        vec![active]
+    }
+
+    pub fn pick_for(&mut self, card: u8, recipient: Seat) -> Result<(), &'static str> {
         if self.starting_secret_choice().is_some() {
             return Err("Choose starting secret objectives first");
         }
-        self.turns.pick(card)?;
+        if !self.draft_recipients().contains(&recipient) {
+            return Err("Choose an eligible strategy card recipient");
+        }
+        self.turns.pick_for(card, recipient)?;
         if self.turns.phase() == &Phase::Action {
             if let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") {
                 self.turns.prioritize(seat);

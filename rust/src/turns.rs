@@ -92,13 +92,24 @@ impl TurnOrder {
     }
 
     pub fn pick(&mut self, card: u8) -> Result<(), &'static str> {
+        self.pick_for(card, self.active)
+    }
+
+    pub fn draft_limit(&self) -> usize {
+        self.picks_per_seat()
+    }
+
+    pub fn pick_for(&mut self, card: u8, recipient: usize) -> Result<(), &'static str> {
         let Phase::Draft { cursor } = self.phase else {
             return Err("Draft is not active");
         };
         if !(1..=8).contains(&card) || self.cards.iter().flatten().any(|&c| c == card) {
             return Err("Strategy card is unavailable");
         }
-        self.cards[self.active].push(card);
+        if recipient >= self.seats || self.cards[recipient].len() >= self.picks_per_seat() {
+            return Err("Strategy card recipient is unavailable");
+        }
+        self.cards[recipient].push(card);
         let next = cursor + 1;
         if next == self.seats * self.picks_per_seat() {
             self.initiative
