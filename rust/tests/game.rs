@@ -1378,6 +1378,92 @@ fn exploration_action_cards_validate_targets_and_move_fragments() {
 }
 
 #[test]
+fn fleet_regulations_caps_pools_and_rejects_excess_allocations() {
+    use ti4_core::game::{Choice, Payment};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let law = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "regulations")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, law];
+    enter_agenda(&board, &mut state, &mut game);
+    state.production.fleet_supply.insert(0, 6);
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(k, &s)| {
+                s == seat && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+            })
+            .unwrap()
+            .0
+             .1
+            .clone();
+        game.cast_vote(&mut state, &board, seat, Some("for"), &[planet].into())
+            .unwrap();
+    }
+    assert_eq!(state.production.fleet_supply[&0], 4);
+    assert!(game.agenda.has_law("regulations"));
+
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "regulations")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(ti4_core::agenda::Law {
+        card,
+        target: "for".into(),
+    });
+    let seat = game.turns.active();
+    state.production.fleet_supply.insert(seat, 4);
+    game.start_strategy(&state, 1).unwrap();
+    let choice = |allocation| Choice::Leadership {
+        extra: 0,
+        payment: Payment::default(),
+        allocation,
+    };
+    assert!(game
+        .resolve(
+            &mut state,
+            choice(Allocation {
+                fleet: 3,
+                ..Default::default()
+            }),
+            &board
+        )
+        .is_err());
+    assert_eq!(state.production.fleet_supply[&seat], 4);
+    game.resolve(
+        &mut state,
+        choice(Allocation {
+            tactical: 3,
+            ..Default::default()
+        }),
+        &board,
+    )
+    .unwrap();
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

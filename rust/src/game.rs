@@ -911,7 +911,12 @@ impl Game {
             "solar flare" => state.effects.solar_flare = true,
             "in the silence of space" => state.effects.silence_origin = origin,
             "rally" => {
-                let count = self.reinforcements(state, seat).min(2);
+                let cap = if self.agenda.has_law("regulations") {
+                    4u16.saturating_sub(*state.production.fleet_supply.get(&seat).unwrap_or(&0))
+                } else {
+                    2
+                };
+                let count = self.reinforcements(state, seat).min(2).min(cap);
                 *state.production.fleet_supply.entry(seat).or_default() += count;
             }
             "harness energy" => self.players[seat].commodities = self.players[seat].commodity_limit,
@@ -1948,7 +1953,7 @@ impl Game {
                 if relic {
                     game.draw_relic(seat);
                 } else {
-                    game.allocate(&mut next, seat, allocation);
+                    game.allocate(&mut next, seat, allocation)?;
                 }
             }
         }
@@ -2279,10 +2284,28 @@ impl Game {
         Ok(())
     }
 
-    fn allocate(&mut self, state: &mut TacticalState, seat: Seat, allocation: Allocation) {
+    fn allocate(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        allocation: Allocation,
+    ) -> Result<(), &'static str> {
+        if self.agenda.has_law("regulations")
+            && state
+                .production
+                .fleet_supply
+                .get(&seat)
+                .copied()
+                .unwrap_or(0)
+                + u16::from(allocation.fleet)
+                > 4
+        {
+            return Err("Fleet Regulations limits the fleet pool to four tokens");
+        }
         *state.reserves.entry(seat).or_default() += allocation.tactical;
         *state.production.fleet_supply.entry(seat).or_default() += u16::from(allocation.fleet);
         self.players[seat].strategic += allocation.strategic;
+        Ok(())
     }
 
     fn pay(
@@ -2382,7 +2405,7 @@ impl Game {
                     return Err("Invalid token allocation");
                 }
                 self.pay(state, seat, &payment, u16::from(extra) * 3, true)?;
-                self.allocate(state, seat, allocation);
+                self.allocate(state, seat, allocation)?;
             }
             (2, Choice::Diplomacy { system, ready }) => {
                 if ready.len() > 2 || ready.iter().collect::<BTreeSet<_>>().len() != ready.len() {
@@ -2550,7 +2573,7 @@ impl Game {
                     return Err("Invalid command token");
                 }
                 state.tokens.get_mut(&h).unwrap().remove(&seat);
-                self.allocate(state, seat, allocation);
+                self.allocate(state, seat, allocation)?;
             }
             (6, Choice::WarfareProduction { system, order }) if !s.primary => {
                 if self.players[seat].strategic == 0 {
@@ -2645,7 +2668,7 @@ impl Game {
                 if n == 0 || n > limit || n % 3 != 0 || n > self.reinforcements(state, seat) {
                     return Err("Invalid Propagation allocation");
                 }
-                self.allocate(state, seat, allocation);
+                self.allocate(state, seat, allocation)?;
             }
             (8, Choice::Imperial { public, payment }) if s.primary => {
                 if let Some(alias) = public {
@@ -3361,7 +3384,7 @@ impl Game {
         {
             return Err("Invalid allocation");
         }
-        self.allocate(state, seat, allocation);
+        self.allocate(state, seat, allocation)?;
         self.status_pending.as_mut().unwrap().insert(seat, 0);
         Ok(())
     }

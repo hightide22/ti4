@@ -51,6 +51,7 @@ const SUPPORTED: &[&str] = &[
     "representative_government",
     "seed_empire",
     "minister_commerce",
+    "regulations",
 ];
 
 pub fn load(resources: &Path) -> Result<Vec<Card>, String> {
@@ -436,6 +437,16 @@ impl Game {
                 if outcome == "against" {
                     for seat in 0..self.players.len() {
                         self.discard_random_action(seat);
+                    }
+                }
+            }
+            "regulations" => {
+                for seat in 0..self.players.len() {
+                    let fleet = state.production.fleet_supply.entry(seat).or_default();
+                    if outcome == "for" {
+                        *fleet = (*fleet).min(4);
+                    } else if self.reinforcements(state, seat) > 0 {
+                        *state.production.fleet_supply.entry(seat).or_default() += 1;
                     }
                 }
             }
