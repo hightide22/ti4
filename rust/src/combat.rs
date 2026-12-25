@@ -102,6 +102,9 @@ pub struct Battle {
     indoctrination_closed: bool,
     skilled_retreat: bool,
     retreat_draw: bool,
+    destroyed_sides: BTreeSet<usize>,
+    profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
+    barrage_resolved: bool,
 }
 
 impl Battle {
@@ -131,6 +134,7 @@ impl Battle {
         battle.system = Some(target);
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
+        battle.remember_profiles(state);
         if state.technology.factions.get(&attacker).map(String::as_str) == Some("l1z1x")
             && crate::fire::FireWindow::bombard_targets(state, target, attacker)
                 .iter()
@@ -194,6 +198,7 @@ impl Battle {
         battle.owners = [Some(attacker), defender];
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
+        battle.remember_profiles(state);
         battle.repair_round_start();
         battle.system = Some(target);
         battle.retreat_stage = Some(1);
@@ -309,7 +314,59 @@ impl Battle {
             indoctrination_closed: false,
             skilled_retreat: false,
             retreat_draw: false,
+            destroyed_sides: BTreeSet::new(),
+            profile_stats: BTreeMap::new(),
+            barrage_resolved: false,
         })
+    }
+
+    fn remember_profiles(&mut self, state: &TacticalState) {
+        self.profile_stats = self
+            .participants
+            .iter()
+            .filter_map(|id| {
+                state
+                    .units
+                    .get(id)
+                    .map(|u| (*id, (u.combat_hits_on, u.combat_dice, u.sustain)))
+            })
+            .collect();
+    }
+
+    /// Refresh surviving combatants after a technology is gained during combat.
+    pub fn refresh_unit_profiles(&mut self, state: &TacticalState) {
+        for side in &mut self.sides {
+            for (id, unit) in side {
+                let Some(source) = state.units.get(id) else {
+                    continue;
+                };
+                let stats = (source.combat_hits_on, source.combat_dice, source.sustain);
+                if self.profile_stats.get(id) != Some(&stats) {
+                    unit.hits_on = stats.0;
+                    unit.dice = stats.1;
+                    unit.sustain = stats.2;
+                    self.profile_stats.insert(*id, stats);
+                }
+            }
+        }
+        if self.space && self.round == 0 && !self.barrage_resolved {
+            for side in 0..2 {
+                self.barrage[side] = self.sides[side]
+                    .keys()
+                    .filter_map(|id| {
+                        let u = state.units.get(id)?;
+                        let ability = state.production.profiles.get(&(u.owner, u.kind))?.barrage?;
+                        Some((*id, ability))
+                    })
+                    .collect();
+            }
+            self.barrage_pending = self.barrage.iter().any(|a| !a.is_empty());
+        }
+    }
+
+    /// Destruction triggers are consumed once, even if the opportunity is declined.
+    pub fn take_destroyed_sides(&mut self) -> BTreeSet<usize> {
+        std::mem::take(&mut self.destroyed_sides)
     }
 
     pub fn owner(&self, side: usize) -> Option<Seat> {
@@ -969,6 +1026,7 @@ impl Battle {
             "Direct Hit" if self.space && self.last_sustain.is_some_and(|(s, _)| s != side) => {
                 let (target_side, id) = self.last_sustain.take().unwrap();
                 self.sides[target_side].remove(&id);
+                self.destroyed_sides.insert(target_side);
                 let hp = self.hit_points(target_side);
                 self.pending[target_side] = self.pending[target_side].min(hp);
             }
@@ -1140,9 +1198,11 @@ impl Battle {
                 .collect();
             for id in targets {
                 self.sides[side].remove(&id);
+                self.destroyed_sides.insert(side);
             }
         }
         self.barrage_pending = false;
+        self.barrage_resolved = true;
         Ok(hits)
     }
 
@@ -1224,6 +1284,7 @@ impl Battle {
             self.pending[side] = hits[1 - side].min(hp);
         }
         self.round += 1;
+        self.barrage_resolved = true;
         self.played_cards.clear();
         self.space_rolls =
             (self.space && self.munitions.iter().any(|&v| v)).then_some(ground_rolls.clone());
@@ -1257,6 +1318,7 @@ impl Battle {
             }
         } else {
             self.sides[side].remove(&id);
+            self.destroyed_sides.insert(side);
         }
         self.pending[side] -= 1;
         self.ground_rolls = None;

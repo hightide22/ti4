@@ -153,6 +153,13 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some((holder, _)) = game.pending_antivirus() {
+            if holder == human {
+                return Ok(false);
+            }
+            game.resolve_antivirus(holder, true)?;
+            return Ok(true);
+        }
         if let Some(choice) = game.pending_directive() {
             use crate::agenda::{DirectiveChoice, DirectiveDecision, TokenPool};
             let seat = choice.seat();

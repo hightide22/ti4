@@ -436,6 +436,10 @@ pub struct Game {
     #[serde(default)]
     pub(crate) exhausted_agents: BTreeSet<Seat>,
     #[serde(default)]
+    pub(crate) nekro_singularity_used: BTreeSet<Seat>,
+    #[serde(default)]
+    pub(crate) pending_antivirus: Option<usize>,
+    #[serde(default)]
     pub notes: Vec<crate::promissory::Note>,
     #[serde(default)]
     pub(crate) pending_trade_agreements: Vec<usize>,
@@ -561,6 +565,8 @@ impl Game {
             custodians_removed: false,
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
+            nekro_singularity_used: BTreeSet::new(),
+            pending_antivirus: None,
             notes,
             pending_trade_agreements: Vec::new(),
             pending_political_secrets: Vec::new(),

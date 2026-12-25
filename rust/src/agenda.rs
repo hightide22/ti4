@@ -151,6 +151,8 @@ pub enum DirectiveChoice {
     GainTechnology {
         seat: Seat,
         options: Vec<TechnologyGain>,
+        #[serde(default)]
+        combat: bool,
     },
 }
 
@@ -397,7 +399,11 @@ impl Game {
         if !options.is_empty() {
             self.agenda
                 .directives
-                .push_back(DirectiveChoice::GainTechnology { seat, options });
+                .push_back(DirectiveChoice::GainTechnology {
+                    seat,
+                    options,
+                    combat: false,
+                });
         }
     }
 
@@ -695,13 +701,18 @@ impl Game {
                 game.agenda.directives.pop_front();
             }
             (
-                DirectiveChoice::GainTechnology { options, .. },
+                DirectiveChoice::GainTechnology {
+                    options, combat, ..
+                },
                 DirectiveDecision::Technology(gain),
             ) => {
                 if !options.contains(&gain) {
                     return Err("Invalid technology choice");
                 }
                 next.gain_from_player(seat, gain.source, &gain.alias, gain.token)?;
+                if combat {
+                    game.nekro_singularity_used.insert(seat);
+                }
                 game.agenda.directives.pop_front();
             }
             (DirectiveChoice::GainTechnology { .. }, DirectiveDecision::Decline) => {

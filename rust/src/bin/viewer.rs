@@ -137,6 +137,7 @@ async fn main() {
     let ambush_smoke = args.iter().any(|a| a == "--ambush-smoke-test");
     let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
     let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
+    let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -228,6 +229,7 @@ async fn main() {
         || ambush_smoke
         || harrow_smoke
         || nekro_smoke
+        || antivirus_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -605,6 +607,10 @@ async fn main() {
             } else {
                 notice = "Custodians landing has no active system".into();
             }
+        }
+        if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+            g.collect_technological_singularity(&tactical, b);
+            b.refresh_unit_profiles(&tactical);
         }
         let bot_acted = if let (Some(g), Some(h)) = (game.as_mut(), human) {
             match bot.step(g, &mut tactical, &board, h) {
@@ -4297,6 +4303,56 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if antivirus_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Antivirus smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "nekro".into();
+                g.notes.push(ti4_core::promissory::Note {
+                    kind: ti4_core::promissory::Kind::Antivirus,
+                    owner: 0,
+                    holder: 1,
+                    in_play: false,
+                    attached_planet: None,
+                });
+                let h = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(h));
+                for (id, owner) in [(10000, 0), (10001, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.location = Location::Space(h);
+                    tactical.units.insert(id, ship.clone());
+                }
+                let b = Battle::space(&tactical, h, 0).unwrap().unwrap();
+                battle = Some(prepare_combat(b, Some(g), &tactical, &board));
+                assert_eq!(g.pending_antivirus(), Some((1, 0)));
+                human = Some(1);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-antivirus-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

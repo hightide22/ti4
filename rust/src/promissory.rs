@@ -22,6 +22,7 @@ pub enum Kind {
     MilitarySupport,
     SpyNet,
     PromiseOfProtection,
+    Antivirus,
     Unavailable,
 }
 
@@ -40,6 +41,7 @@ impl Kind {
             Self::MilitarySupport => "Military Support",
             Self::SpyNet => "Spy Net",
             Self::PromiseOfProtection => "Promise of Protection",
+            Self::Antivirus => "Antivirus",
             Self::Unavailable => "Unavailable",
         }
     }
@@ -53,6 +55,7 @@ impl Kind {
             Self::MilitarySupport => Some("sol"),
             Self::SpyNet => Some("yssaril"),
             Self::PromiseOfProtection => Some("mentak"),
+            Self::Antivirus => Some("nekro"),
             _ => None,
         }
     }
@@ -106,6 +109,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
         Kind::MilitarySupport,
         Kind::SpyNet,
         Kind::PromiseOfProtection,
+        Kind::Antivirus,
     ] {
         for (owner, faction) in factions.iter().enumerate() {
             if kind.faction().is_some_and(|f| f != faction) {
@@ -125,6 +129,53 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
 }
 
 impl Game {
+    pub fn pending_antivirus(&self) -> Option<(Seat, Seat)> {
+        let note = self.notes.get(self.pending_antivirus?)?;
+        Some((note.holder, note.owner))
+    }
+
+    pub fn resolve_antivirus(&mut self, holder: Seat, play: bool) -> Result<(), &'static str> {
+        let (recipient, _) = self.pending_antivirus().ok_or("No Antivirus window")?;
+        if holder != recipient {
+            return Err("This Antivirus belongs to another player");
+        }
+        let index = self.pending_antivirus.take().unwrap();
+        if play {
+            self.notes[index].in_play = true;
+        }
+        Ok(())
+    }
+
+    pub fn antivirus_blocks(&self, nekro: Seat, opponent: Seat) -> bool {
+        self.notes.iter().any(|n| {
+            n.kind == Kind::Antivirus && n.in_play && n.owner == nekro && n.holder == opponent
+        })
+    }
+
+    pub(crate) fn open_antivirus_window(&mut self, battle: &crate::combat::Battle) {
+        self.pending_antivirus = self.notes.iter().position(|n| {
+            n.kind == Kind::Antivirus
+                && !n.in_play
+                && n.holder != n.owner
+                && (0..2).any(|side| battle.owner(side) == Some(n.holder))
+        });
+    }
+
+    pub(crate) fn return_antivirus_in_system(&mut self, state: &TacticalState, system: Hex) {
+        let active = self.turns.active();
+        for note in &mut self.notes {
+            if note.kind == Kind::Antivirus
+                && note.in_play
+                && note.holder == active
+                && state.units.values().any(|u| {
+                    u.owner == note.owner && crate::objectives::system(state, u) == Some(system)
+                })
+            {
+                note.in_play = false;
+                note.holder = note.owner;
+            }
+        }
+    }
     pub fn can_play_promise_of_protection(&self, state: &TacticalState, index: usize) -> bool {
         self.can_act(state)
             && state.active.is_none()
@@ -617,6 +668,7 @@ impl Game {
                         | Kind::Alliance
                         | Kind::TradeConvoys
                         | Kind::PromiseOfProtection
+                        | Kind::Antivirus
                 )
                 && note.holder == active
                 && activation.had_units(note.owner)

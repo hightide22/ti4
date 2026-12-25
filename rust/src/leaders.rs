@@ -118,10 +118,13 @@ impl Game {
 
     /// Unlock Winnu when combat begins at Mecatol Rex and apply its combat bonus.
     pub fn prepare_battle(&mut self, state: &TacticalState, board: &Board, battle: &mut Battle) {
+        self.nekro_singularity_used.clear();
         self.refresh_commanders(state);
         let Some(system) = battle.system() else {
             return;
         };
+        self.return_antivirus_in_system(state, system);
+        self.open_antivirus_window(battle);
         let mecatol = state.planets.get(&system).is_some_and(|p| p.contains("mr"));
         let eligible_system = mecatol
             || board.get(system).and_then(|t| t.faction.as_deref()) == Some("winnu")
@@ -146,6 +149,41 @@ impl Game {
             }
             if eligible_system && self.can_use_commander(state, seat, "winnu") {
                 battle.set_winnu_commander_bonus(side);
+            }
+        }
+    }
+
+    /// Offer Technological Singularity after an opposing unit is destroyed in combat.
+    pub fn collect_technological_singularity(
+        &mut self,
+        state: &TacticalState,
+        battle: &mut Battle,
+    ) {
+        if self.pending_directive().is_some() {
+            return;
+        }
+        let destroyed = battle.take_destroyed_sides();
+        for side in 0..2 {
+            let (Some(seat), Some(opponent)) = (battle.owner(side), battle.owner(1 - side)) else {
+                continue;
+            };
+            if !destroyed.contains(&(1 - side))
+                || self.players[seat].faction != "nekro"
+                || !self.can_use_faction_ability(seat)
+                || self.nekro_singularity_used.contains(&seat)
+                || self.antivirus_blocks(seat, opponent)
+            {
+                continue;
+            }
+            let options = self.technology_gains(state, seat, &[opponent]);
+            if !options.is_empty() {
+                self.agenda
+                    .directives
+                    .push_back(crate::agenda::DirectiveChoice::GainTechnology {
+                        seat,
+                        options,
+                        combat: true,
+                    });
             }
         }
     }

@@ -4867,7 +4867,8 @@ fn galactic_threat_predicts_once_and_gains_only_from_matching_voters() {
             break;
         }
     }
-    let Some(DirectiveChoice::GainTechnology { seat, options }) = game.pending_directive().cloned()
+    let Some(DirectiveChoice::GainTechnology { seat, options, .. }) =
+        game.pending_directive().cloned()
     else {
         panic!("Missing technology choice");
     };
@@ -4883,4 +4884,125 @@ fn galactic_threat_predicts_once_and_gains_only_from_matching_voters() {
     assert!(state.technology.has(nekro, "amd"));
     assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
     assert_eq!(game.pending_galactic_threat(), None);
+}
+
+#[test]
+fn technological_singularity_can_be_declined_and_used_once_per_combat() {
+    use std::collections::BTreeSet;
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "nekro".into();
+    state.technology.factions.insert(0, "nekro".into());
+    state.technology.owned.insert(0, BTreeSet::new());
+    state
+        .technology
+        .owned
+        .insert(1, ["amd".into(), "gd".into()].into());
+    let h = board.tiles().next().unwrap().position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| u.location != Location::Space(h));
+    for (id, owner) in [(10000, 0), (10001, 1), (10002, 1), (10003, 1), (10004, 1)] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = Location::Space(h);
+        ship.combat_dice = 1;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    for (round, target) in [10001, 10002, 10003].into_iter().enumerate() {
+        battle.decline_retreat(1).unwrap();
+        battle.decline_retreat(0).unwrap();
+        let enemy_dice = vec![1; battle.dice_count(1)];
+        battle.roll([&[10], &enemy_dice], [0, 0]).unwrap();
+        battle.assign_hit(1, target, false).unwrap();
+        game.collect_technological_singularity(&state, &mut battle);
+        if round == 0 {
+            assert!(matches!(
+                game.pending_directive(),
+                Some(DirectiveChoice::GainTechnology { combat: true, .. })
+            ));
+            game.resolve_directive(&mut state, &board, 0, DirectiveDecision::Decline)
+                .unwrap();
+        } else if round == 1 {
+            let Some(DirectiveChoice::GainTechnology { options, .. }) =
+                game.pending_directive().cloned()
+            else {
+                panic!("Missing choice");
+            };
+            game.resolve_directive(
+                &mut state,
+                &board,
+                0,
+                DirectiveDecision::Technology(options[0].clone()),
+            )
+            .unwrap();
+            assert!(state.technology.has(0, &options[0].alias));
+        } else {
+            assert!(game.pending_directive().is_none());
+        }
+        battle.finish_space_round(&mut state, &board).unwrap();
+    }
+}
+
+#[test]
+fn antivirus_blocks_singularity_for_its_holder() {
+    use ti4_core::{
+        combat::Battle,
+        promissory::{Kind as NoteKind, Note},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "nekro".into();
+    state.technology.factions.insert(0, "nekro".into());
+    state.technology.owned.insert(0, Default::default());
+    state.technology.owned.insert(1, ["amd".into()].into());
+    game.notes.push(Note {
+        kind: NoteKind::Antivirus,
+        owner: 0,
+        holder: 1,
+        in_play: false,
+        attached_planet: None,
+    });
+    let h = board.tiles().next().unwrap().position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| u.location != Location::Space(h));
+    for (id, owner) in [(10000, 0), (10001, 1)] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = Location::Space(h);
+        ship.combat_dice = 1;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    assert_eq!(game.pending_antivirus(), Some((1, 0)));
+    assert!(game.resolve_antivirus(0, true).is_err());
+    game.resolve_antivirus(1, true).unwrap();
+    assert!(game.antivirus_blocks(0, 1));
+    assert!(!game.antivirus_blocks(0, 2));
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 10001, false).unwrap();
+    game.collect_technological_singularity(&state, &mut battle);
+    assert!(game.pending_directive().is_none());
 }

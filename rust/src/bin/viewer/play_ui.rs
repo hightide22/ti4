@@ -33,6 +33,7 @@ enum Mode {
     GalacticThreat,
     Pillage,
     PoliticalSecret,
+    Antivirus,
     Terraform(usize),
     Freelancers,
     Fragments,
@@ -110,6 +111,7 @@ enum Op {
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
+    Antivirus(bool),
     PlayTradeConvoys(usize),
     OpenTerraform(usize),
     TerraformTarget(Hex, String),
@@ -559,6 +561,15 @@ impl PlayUi {
                     format!("Seat {} | Pillage seat {}", mentak + 1, victim + 1)
                 } else {
                     "Pillage".into()
+                }
+            }
+            Mode::Antivirus => {
+                if let Some((holder, owner)) = game.pending_antivirus() {
+                    rows.push(row("Play Antivirus", Op::Antivirus(true)));
+                    rows.push(row("Keep note", Op::Antivirus(false)));
+                    format!("Seat {} | Antivirus against seat {}", holder + 1, owner + 1)
+                } else {
+                    "Antivirus".into()
                 }
             }
             Mode::Directive => {
@@ -2408,6 +2419,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Antivirus(play) => {
+                if let Some((holder, _)) = game.pending_antivirus() {
+                    match game.resolve_antivirus(holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::DirectiveToken(pool) => {
                 if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
                     match game.resolve_directive(
@@ -2730,6 +2749,9 @@ impl PlayUi {
         if game.pending_directive().is_some() && !matches!(self.mode, Mode::Directive) {
             self.mode(Mode::Directive);
         }
+        if game.pending_antivirus().is_some() && !matches!(self.mode, Mode::Antivirus) {
+            self.mode(Mode::Antivirus);
+        }
         if game.pending_directive().is_none()
             && game.pending_galactic_threat().is_some()
             && !matches!(self.mode, Mode::GalacticThreat)
@@ -2876,6 +2898,7 @@ impl PlayUi {
                 | Mode::GalacticThreat
                 | Mode::Pillage
                 | Mode::PoliticalSecret
+                | Mode::Antivirus
                 | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
                 Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
@@ -2910,6 +2933,7 @@ impl PlayUi {
                         | Mode::GalacticThreat
                         | Mode::Pillage
                         | Mode::PoliticalSecret
+                        | Mode::Antivirus
                         | Mode::ExploreTrait
                         | Mode::Status(_)
                 ))

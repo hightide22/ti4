@@ -99,7 +99,13 @@ pub fn requirement(alias: &str, state: &TacticalState, board: &Board, seat: Seat
         {
             if card.is_upgrade() {
                 // A copied faction upgrade and its generic counterpart upgrade the same unit.
-                if let Some(upgrade) = state.technology.catalog.upgrades.iter().find(|u| u.technology == card.alias) {
+                if let Some(upgrade) = state
+                    .technology
+                    .catalog
+                    .upgrades
+                    .iter()
+                    .find(|u| u.technology == card.alias)
+                {
                     upgrades.insert(upgrade.kind);
                 }
             } else {
