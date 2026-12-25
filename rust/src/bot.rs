@@ -128,6 +128,19 @@ impl Bot {
             game.choose_starting_secret(seat, &alias)?;
             return Ok(true);
         }
+        if let Some(seat) = game.pending_secret_discard() {
+            if seat == human {
+                return Ok(false);
+            }
+            let alias = game.players[seat]
+                .secrets
+                .first()
+                .ok_or("No secret objective to discard")?
+                .alias
+                .clone();
+            game.discard_secret(seat, &alias)?;
+            return Ok(true);
+        }
         if let Some((seat, _, _)) = game.custodians {
             if seat == human {
                 return Ok(false);

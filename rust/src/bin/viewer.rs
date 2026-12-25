@@ -93,6 +93,7 @@ async fn main() {
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
     let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
     let starting_secret_smoke = args.iter().any(|a| a == "--starting-secret-smoke-test");
+    let secret_discard_smoke = args.iter().any(|a| a == "--secret-discard-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let component_smoke = targeted_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
@@ -139,7 +140,13 @@ async fn main() {
             .expect("Cannot start game"),
         )
     };
-    if game_smoke || agenda_smoke || secret_smoke || card_smoke || invasion_smoke || component_smoke
+    if game_smoke
+        || agenda_smoke
+        || secret_smoke
+        || card_smoke
+        || invasion_smoke
+        || component_smoke
+        || secret_discard_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2383,6 +2390,58 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-invasion-card-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if secret_discard_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Secret discard smoke test needs a game");
+                for card in [8, 1, 2, 3, 4, 5] {
+                    g.pick(card).unwrap();
+                }
+                while g.turns.active() != 0 {
+                    let seat = g.turns.active();
+                    if let Some(card) = g
+                        .turns
+                        .cards(seat)
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .find(|&c| !g.turns.used(seat, c))
+                    {
+                        g.turns.use_strategy(card, false).unwrap();
+                    }
+                    g.end_turn(&tactical).unwrap();
+                }
+                let mut extra = g.players[0].secrets[0].clone();
+                for alias in ["test_one", "test_two"] {
+                    extra.alias = alias.into();
+                    g.players[0].secrets.push(extra.clone());
+                }
+                g.start_strategy(&tactical, 8).unwrap();
+                g.resolve(
+                    &mut tactical,
+                    ti4_core::game::Choice::Imperial {
+                        public: None,
+                        payment: Default::default(),
+                    },
+                    &board,
+                )
+                .unwrap();
+                assert_eq!(g.pending_secret_discard(), Some(0));
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-secret-discard-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

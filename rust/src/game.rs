@@ -381,6 +381,8 @@ pub struct Game {
     secret_deck: Vec<Card>,
     #[serde(default)]
     starting_secrets: BTreeMap<Seat, Vec<Card>>,
+    #[serde(default)]
+    secret_discards: Vec<Seat>,
     status_pending: Option<BTreeMap<Seat, u8>>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
@@ -461,6 +463,7 @@ impl Game {
             relic_deck: decks.relics,
             secret_deck: decks.secrets,
             starting_secrets: BTreeMap::new(),
+            secret_discards: Vec::new(),
             status_pending: None,
             scored_status: BTreeSet::new(),
             scored_secret_status: BTreeSet::new(),
@@ -562,11 +565,36 @@ impl Game {
     }
 
     pub(crate) fn draw_secret(&mut self, seat: Seat) {
-        if self.players[seat].secrets.len() + self.players[seat].scored_secrets.len() < 3 {
-            if let Some(card) = self.secret_deck.pop() {
-                self.players[seat].secrets.push(card);
+        if let Some(card) = self.secret_deck.pop() {
+            self.players[seat].secrets.push(card);
+            if self.players[seat].secrets.len() + self.players[seat].scored_secrets.len() > 3
+                && !self.secret_discards.contains(&seat)
+            {
+                self.secret_discards.push(seat);
             }
         }
+    }
+
+    pub fn pending_secret_discard(&self) -> Option<Seat> {
+        self.secret_discards.first().copied()
+    }
+
+    pub fn discard_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
+        if self.pending_secret_discard() != Some(seat) {
+            return Err("No secret objective discard for this player");
+        }
+        let player = &mut self.players[seat];
+        let index = player
+            .secrets
+            .iter()
+            .position(|c| c.alias == alias)
+            .ok_or("Choose an unscored secret objective")?;
+        self.secret_deck.push(player.secrets.remove(index));
+        Self::shuffle(&mut self.rng, &mut self.secret_deck);
+        if player.secrets.len() + player.scored_secrets.len() <= 3 {
+            self.secret_discards.remove(0);
+        }
+        Ok(())
     }
 
     pub(crate) fn draw_actions(&mut self, seat: Seat, count: usize) {
@@ -604,6 +632,7 @@ impl Game {
 
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
+            && self.secret_discards.is_empty()
             && self.action_secret_windows.is_empty()
             && self.strategy.is_none()
             && self.exploration.pending.is_empty()
@@ -1627,6 +1656,9 @@ impl Game {
     }
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         if self.strategy.as_ref().is_none_or(|s| s.primary) {
             return Err("No secondary offer");
         }
@@ -1731,6 +1763,9 @@ impl Game {
         choice: Choice,
         board: &Board,
     ) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         let mut next_game = self.clone();
         let mut next_state = state.clone();
         next_game.resolve_inner(&mut next_state, choice, board)?;
@@ -2150,6 +2185,9 @@ impl Game {
     }
 
     pub fn decline_action_secret(&mut self) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         if self.action_secret_windows.is_empty() {
             return Err("No action objective window");
         }
@@ -2158,6 +2196,9 @@ impl Game {
     }
 
     pub fn score_action_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         let (owner, aliases) = self
             .action_secret_window()
             .ok_or("No action objective window")?;
@@ -2182,7 +2223,8 @@ impl Game {
     }
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
-        if self.strategy.is_some()
+        if !self.secret_discards.is_empty()
+            || self.strategy.is_some()
             || !self.action_secret_windows.is_empty()
             || state.active.is_some()
             || self.winner.is_some()
@@ -2229,6 +2271,9 @@ impl Game {
         state: &mut TacticalState,
         choice: Option<&str>,
     ) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         let mut game = self.clone();
         let mut next = state.clone();
         let offer = game
@@ -2274,6 +2319,9 @@ impl Game {
         payment: &Payment,
         influence: bool,
     ) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         let mut game = self.clone();
         let mut next = state.clone();
         let offer = game
@@ -2533,7 +2581,8 @@ impl Game {
         alias: &str,
         payment: &ScorePayment,
     ) -> Result<(), &'static str> {
-        if !self.action_secret_windows.is_empty()
+        if !self.secret_discards.is_empty()
+            || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
             || self.winner.is_some()
@@ -2558,7 +2607,8 @@ impl Game {
         alias: &str,
         discard: &[String],
     ) -> Result<(), &'static str> {
-        if !self.action_secret_windows.is_empty()
+        if !self.secret_discards.is_empty()
+            || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
             || self.winner.is_some()
@@ -2604,7 +2654,8 @@ impl Game {
 
     /// Start command allocation after status scoring has finished.
     pub fn finish_status(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
-        if !self.action_secret_windows.is_empty()
+        if !self.secret_discards.is_empty()
+            || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
             || self.winner.is_some()
@@ -2662,6 +2713,9 @@ impl Game {
         seat: Seat,
         allocation: Allocation,
     ) -> Result<(), &'static str> {
+        if !self.secret_discards.is_empty() {
+            return Err("Discard a secret objective first");
+        }
         let pending = self.status_pending.as_ref().ok_or("No status allocation")?;
         if pending.get(&seat).copied().map(u16::from) != Some(allocation.total())
             || allocation.total() == 0
@@ -2674,7 +2728,10 @@ impl Game {
     }
 
     pub fn next_round(&mut self, board: &Board) -> Result<(), &'static str> {
-        if self.status_pending.is_none() || self.pending_allocation().is_some() {
+        if !self.secret_discards.is_empty()
+            || self.status_pending.is_none()
+            || self.pending_allocation().is_some()
+        {
             return Err("Allocate command tokens first");
         }
         if self.custodians_removed

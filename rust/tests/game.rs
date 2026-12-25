@@ -80,6 +80,57 @@ fn starting_secret_choices_are_private_and_return_the_other_card_to_the_deck() {
 }
 
 #[test]
+fn drawing_a_fourth_secret_requires_returning_an_unscored_objective() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "secret")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, first];
+    enter_agenda(&board, &mut state, &mut game);
+    let mut extra = game.players[0].secrets[0].clone();
+    for alias in ["test_one", "test_two"] {
+        extra.alias = alias.into();
+        game.players[0].secrets.push(extra.clone());
+    }
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "player:0")
+        .unwrap();
+    assert_eq!(game.pending_secret_discard(), Some(0));
+    assert_eq!(game.players[0].secrets.len(), 4);
+    let seat = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+        .is_err());
+    assert!(game.discard_secret(1, "test_one").is_err());
+    assert!(game.discard_secret(0, "invalid").is_err());
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (mut game, mut state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    game.discard_secret(0, "test_one").unwrap();
+    assert_eq!(game.players[0].secrets.len(), 3);
+    assert!(game.pending_secret_discard().is_none());
+    game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+        .unwrap();
+}
+
+#[test]
 fn last_player_to_pass_can_score_prove_endurance() {
     let Some((_, state, mut game)) = setup() else {
         return;

@@ -37,6 +37,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
 - If War Machine is in hand, press **W** in tactical production to apply it. At the start of an invasion, players may play Blitz, Bunker or Disable when eligible.
 - At the start of a new game, each player chooses one of two secret objectives. The other objective returns to the shuffled deck. Select a name to read its requirement and press **Enter** to keep it.
+- When drawing a secret objective above the three-objective limit, choose an unscored objective to return to the deck before play continues.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Component actions also support Frontline Deployment, Rise of a Messiah, Industrial Initiative, Mining Initiative, Economic Initiative, Forward Supply Base, Unexpected Action, Ghost Ship, and Cripple Defenses. Select any required target and press **Enter** to resolve the card.

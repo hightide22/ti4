@@ -212,6 +212,9 @@ impl Game {
         outcome: Option<&str>,
         planets: &BTreeSet<String>,
     ) -> Result<(), &'static str> {
+        if self.pending_secret_discard().is_some() {
+            return Err("Discard a secret objective first");
+        }
         let mut game = self.clone();
         let mut next = state.clone();
         game.cast_vote_inner(&mut next, board, seat, outcome, planets)?;
@@ -319,7 +322,8 @@ impl Game {
         seat: Seat,
         outcome: &str,
     ) -> Result<(), &'static str> {
-        if seat != self.speaker
+        if self.pending_secret_discard().is_some()
+            || seat != self.speaker
             || !self
                 .agenda
                 .session

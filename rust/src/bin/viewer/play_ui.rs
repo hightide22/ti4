@@ -13,6 +13,7 @@ use ti4_core::{
 enum Mode {
     Idle,
     StartingSecret,
+    DiscardSecret,
     Draft,
     Winner,
     Explore,
@@ -60,6 +61,7 @@ struct Form {
 #[derive(Clone)]
 enum Op {
     StartingSecret(String),
+    DiscardSecret(String),
     Pick(u8),
     Start(u8),
     StatusScore(String),
@@ -276,6 +278,22 @@ impl PlayUi {
                     format!("Seat {} | Choose a starting secret objective", seat + 1)
                 } else {
                     "Starting objectives".into()
+                }
+            }
+            Mode::DiscardSecret => {
+                if let Some(seat) = game.pending_secret_discard() {
+                    for card in &game.players[seat].secrets {
+                        rows.push(row(
+                            card.name.clone(),
+                            Op::DiscardSecret(card.alias.clone()),
+                        ));
+                    }
+                    format!(
+                        "Seat {} | Return one secret objective to the deck",
+                        seat + 1
+                    )
+                } else {
+                    "Secret objectives".into()
                 }
             }
             Mode::Draft => {
@@ -1385,6 +1403,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DiscardSecret(alias) => {
+                if let Some(seat) = game.pending_secret_discard() {
+                    match game.discard_secret(seat, &alias) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Pick(card) => match game.pick(card) {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
@@ -1597,6 +1623,9 @@ impl PlayUi {
         board: &Board,
         busy: bool,
     ) -> bool {
+        if game.pending_secret_discard().is_some() && !matches!(self.mode, Mode::DiscardSecret) {
+            self.mode(Mode::DiscardSecret);
+        }
         if matches!(self.mode, Mode::Idle) {
             if game.winner.is_some() {
                 self.mode(Mode::Winner);
@@ -1699,7 +1728,11 @@ impl PlayUi {
             || (is_key_pressed(KeyCode::Enter)
                 && matches!(
                     self.mode,
-                    Mode::StartingSecret | Mode::Draft | Mode::Strategies | Mode::Status(_)
+                    Mode::StartingSecret
+                        | Mode::DiscardSecret
+                        | Mode::Draft
+                        | Mode::Strategies
+                        | Mode::Status(_)
                 ))
         {
             if let Some(item) = rows.get(self.cursor) {
@@ -1744,7 +1777,7 @@ impl PlayUi {
                 draw_rectangle(
                     24.0,
                     y,
-                    if matches!(self.mode, Mode::StartingSecret) {
+                    if matches!(self.mode, Mode::StartingSecret | Mode::DiscardSecret) {
                         screen_width() * 0.50
                     } else {
                         screen_width() - 48.0
@@ -1761,31 +1794,36 @@ impl PlayUi {
                 if i == self.cursor { GOLD } else { WHITE },
             );
         }
-        if matches!(self.mode, Mode::StartingSecret) {
-            if let Some((_, cards)) = game.starting_secret_choice() {
-                if let Some(card) = cards.get(self.cursor) {
-                    let x = screen_width() * 0.55;
-                    let mut line = String::new();
-                    let mut y = 130.0;
-                    for word in card.text.split_whitespace() {
-                        let next = if line.is_empty() {
-                            word.to_owned()
-                        } else {
-                            format!("{line} {word}")
-                        };
-                        if !line.is_empty()
-                            && measure_text(&next, None, 18, 1.0).width > screen_width() - x - 28.0
-                        {
-                            draw_text(&line, x, y, 18.0, LIGHTGRAY);
-                            y += 23.0;
-                            line = word.to_owned();
-                        } else {
-                            line = next;
-                        }
+        if matches!(self.mode, Mode::StartingSecret | Mode::DiscardSecret) {
+            let cards = match self.mode {
+                Mode::StartingSecret => game.starting_secret_choice().map(|(_, cards)| cards),
+                Mode::DiscardSecret => game
+                    .pending_secret_discard()
+                    .map(|seat| game.players[seat].secrets.as_slice()),
+                _ => None,
+            };
+            if let Some(card) = cards.and_then(|cards| cards.get(self.cursor)) {
+                let x = screen_width() * 0.55;
+                let mut line = String::new();
+                let mut y = 130.0;
+                for word in card.text.split_whitespace() {
+                    let next = if line.is_empty() {
+                        word.to_owned()
+                    } else {
+                        format!("{line} {word}")
+                    };
+                    if !line.is_empty()
+                        && measure_text(&next, None, 18, 1.0).width > screen_width() - x - 28.0
+                    {
+                        draw_text(&line, x, y, 18.0, LIGHTGRAY);
+                        y += 23.0;
+                        line = word.to_owned();
+                    } else {
+                        line = next;
                     }
-                    draw_text(&line, x, y, 18.0, LIGHTGRAY);
-                    draw_text(&card.phase, x, y + 32.0, 18.0, SKYBLUE);
                 }
+                draw_text(&line, x, y, 18.0, LIGHTGRAY);
+                draw_text(&card.phase, x, y + 32.0, 18.0, SKYBLUE);
             }
         }
         if matches!(self.mode, Mode::Agenda) {
@@ -1847,7 +1885,10 @@ impl PlayUi {
                 "Select outcome | Enter: cast 1 vote | D: abstain"
             }
             Mode::Agenda => "Select outcome and planets | Enter: vote | D: abstain",
-            Mode::StartingSecret | Mode::Draft | Mode::Strategies | Mode::Status(_) => {
+            Mode::StartingSecret | Mode::DiscardSecret => {
+                "Click / Space / Enter: choose objective | Arrows: navigate"
+            }
+            Mode::Draft | Mode::Strategies | Mode::Status(_) => {
                 "Click / Space: select | Arrows: navigate | D: skip status"
             }
             _ => "Click / Space: select | Enter: confirm | D: decline secondary | Esc: back",
