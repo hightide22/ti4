@@ -3684,7 +3684,7 @@ impl Game {
         Ok(())
     }
 
-    pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
+    pub fn end_turn(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
             || self.pending_peace_accords.is_some()
             || self.pending_resolution().is_some()
@@ -3705,6 +3705,7 @@ impl Game {
         }
         let seat = self.turns.active();
         self.turns.end_turn()?;
+        self.restore_laws(state);
         if self.turns.phase() == &Phase::Action {
             self.queue_start_turn_notes();
         }

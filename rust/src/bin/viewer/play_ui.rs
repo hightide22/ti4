@@ -91,6 +91,7 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    LawPayment(Option<bool>),
     DirectiveNote(usize),
     WinnuCard(u8),
     ReadOnly,
@@ -741,6 +742,29 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::KeleresLawOrder { .. } => {
+                            if state
+                                .production
+                                .trade_goods
+                                .get(&seat)
+                                .copied()
+                                .unwrap_or(0)
+                                > 0
+                            {
+                                rows.push(row(
+                                    "Spend 1 trade good to blank all laws",
+                                    Op::LawPayment(Some(true)),
+                                ));
+                            }
+                            if game.players[seat].commodities > 0 {
+                                rows.push(row(
+                                    "Spend 1 commodity to blank all laws",
+                                    Op::LawPayment(Some(false)),
+                                ));
+                            }
+                            rows.push(row("Decline Law's Order", Op::LawPayment(None)));
+                            format!("Seat {} | Law's Order", seat + 1)
+                        }
                         ResolutionChoice::KeleresUnlock { .. } => {
                             rows.push(row(
                                 "Spend 1 trade good to unlock Suffi An",
@@ -3067,6 +3091,19 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::LawPayment(payment) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::LawPayment(payment),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::DirectiveNote(index) => {
                 if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
                     match game.resolve_choice(

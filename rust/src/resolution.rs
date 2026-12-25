@@ -123,6 +123,9 @@ pub enum ResolutionChoice {
         player: Seat,
         card: String,
     },
+    KeleresLawOrder {
+        seat: Seat,
+    },
     KeleresUnlock {
         seat: Seat,
     },
@@ -170,6 +173,7 @@ impl ResolutionChoice {
             | Self::SardakkInfantry { seat, .. }
             | Self::YssarilShow { seat, .. }
             | Self::YssarilChoice { seat, .. }
+            | Self::KeleresLawOrder { seat }
             | Self::KeleresUnlock { seat }
             | Self::KeleresAdditionalAction { seat }
             | Self::NaaluNote { seat, .. }
@@ -183,6 +187,7 @@ pub enum ResolutionDecision {
     DiscardAction(usize),
     ShowAction(usize),
     Note(usize),
+    LawPayment(Option<bool>),
     ReplaceShip(Kind),
     Planet(Hex, String),
     Unit(u64),
@@ -272,6 +277,24 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::KeleresLawOrder { .. }, ResolutionDecision::LawPayment(payment)) => {
+                if let Some(trade_good) = payment {
+                    if game.agenda.laws.is_empty() || game.agenda.blanked_laws.is_some() {
+                        return Err("No laws to blank");
+                    }
+                    if trade_good {
+                        let goods = next.production.trade_goods.entry(seat).or_default();
+                        *goods = goods.checked_sub(1).ok_or("One trade good is required")?;
+                    } else {
+                        game.players[seat].commodities = game.players[seat]
+                            .commodities
+                            .checked_sub(1)
+                            .ok_or("One commodity is required")?;
+                    }
+                    game.blank_laws(&mut next);
+                }
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::KeleresUnlock { .. }, ResolutionDecision::Place(spend)) => {
                 if spend {
                     let goods = next.production.trade_goods.entry(seat).or_default();

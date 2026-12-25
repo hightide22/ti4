@@ -129,6 +129,7 @@ async fn main() {
     let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
     let sardakk_agent_smoke = args.iter().any(|a| a == "--sardakk-agent-smoke-test");
     let yssaril_hero_smoke = args.iter().any(|a| a == "--yssaril-hero-smoke-test");
+    let law_order_smoke = args.iter().any(|a| a == "--law-order-smoke-test");
     let keleres_commander_smoke = args.iter().any(|a| a == "--keleres-commander-smoke-test");
     let naalu_hero_smoke = args.iter().any(|a| a == "--naalu-hero-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
@@ -297,6 +298,7 @@ async fn main() {
         || yssaril_hero_smoke
         || naalu_hero_smoke
         || keleres_commander_smoke
+        || law_order_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -507,7 +509,7 @@ async fn main() {
             {
                 g.turns.use_strategy(card, false).unwrap();
             }
-            g.end_turn(&tactical).unwrap();
+            g.end_turn(&mut tactical).unwrap();
             if g.action_secret_window().is_some() {
                 break;
             }
@@ -3410,7 +3412,7 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 g.turns.use_strategy(1, false).unwrap();
-                g.end_turn(&tactical).unwrap();
+                g.end_turn(&mut tactical).unwrap();
                 let seat = g.turns.active();
                 g.players[seat].faction = "xxcha".into();
                 let target = tactical
@@ -3476,7 +3478,7 @@ async fn main() {
                 });
                 let card = g.turns.cards(current).unwrap()[0];
                 g.turns.use_strategy(card, false).unwrap();
-                g.end_turn(&tactical).unwrap();
+                g.end_turn(&mut tactical).unwrap();
                 play = play_ui::PlayUi::default();
             }
             if frames == 12 {
@@ -3516,7 +3518,7 @@ async fn main() {
                     {
                         g.turns.use_strategy(card, false).unwrap();
                     }
-                    g.end_turn(&tactical).unwrap();
+                    g.end_turn(&mut tactical).unwrap();
                     if g.turns.phase() == &ti4_core::turns::Phase::Status {
                         break;
                     }
@@ -3899,7 +3901,7 @@ async fn main() {
                     tactical.planet_owners.insert(planet, owner);
                     let card = g.turns.cards(owner).unwrap()[0];
                     g.turns.use_strategy(card, false).unwrap();
-                    g.end_turn(&tactical).unwrap();
+                    g.end_turn(&mut tactical).unwrap();
                 } else if arborec_agent_smoke {
                     g.players[owner].faction = "arborec".into();
                     play.show_arborec_agent(owner);
@@ -4038,7 +4040,7 @@ async fn main() {
                     {
                         g.turns.use_strategy(card, false).unwrap();
                     }
-                    g.end_turn(&tactical).unwrap();
+                    g.end_turn(&mut tactical).unwrap();
                     if g.turns.phase() == &ti4_core::turns::Phase::Status {
                         break;
                     }
@@ -4079,7 +4081,7 @@ async fn main() {
                     {
                         g.turns.use_strategy(card, false).unwrap();
                     }
-                    g.end_turn(&tactical).unwrap();
+                    g.end_turn(&mut tactical).unwrap();
                 }
                 let sample = ti4_core::game::Card {
                     alias: "test".into(),
@@ -4139,7 +4141,7 @@ async fn main() {
                     {
                         g.turns.use_strategy(card, false).unwrap();
                     }
-                    g.end_turn(&tactical).unwrap();
+                    g.end_turn(&mut tactical).unwrap();
                 }
                 let mut extra = g.players[0].secrets[0].clone();
                 for alias in ["test_one", "test_two"] {
@@ -4658,7 +4660,7 @@ async fn main() {
                     {
                         g.turns.use_strategy(card, false).unwrap();
                     }
-                    g.end_turn(&tactical).unwrap();
+                    g.end_turn(&mut tactical).unwrap();
                     if g.turns.phase() == &ti4_core::turns::Phase::Status {
                         break;
                     }
@@ -5410,6 +5412,45 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if law_order_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Law Order smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let keleres = (g.turns.active() + 1) % g.players.len();
+                g.players[keleres].faction = "keleresx".into();
+                g.players[keleres].commodities = 1;
+                let card = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .find(|c| c.alias == "censure")
+                    .unwrap()
+                    .clone();
+                g.agenda.laws.push(ti4_core::agenda::Law {
+                    card,
+                    target: "player:0".into(),
+                });
+                g.turns.complete_action(false).unwrap();
+                g.end_turn(&mut tactical).unwrap();
+                assert!(g.pending_resolution().is_some());
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-law-order-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

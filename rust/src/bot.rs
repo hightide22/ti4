@@ -182,6 +182,21 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::KeleresLawOrder { .. } => {
+                    let goods = state
+                        .production
+                        .trade_goods
+                        .get(&seat)
+                        .copied()
+                        .unwrap_or(0);
+                    ResolutionDecision::LawPayment(if goods > 0 {
+                        Some(true)
+                    } else if game.players[seat].commodities > 0 {
+                        Some(false)
+                    } else {
+                        None
+                    })
+                }
                 ResolutionChoice::KeleresUnlock { .. }
                 | ResolutionChoice::KeleresAdditionalAction { .. } => {
                     ResolutionDecision::Place(true)

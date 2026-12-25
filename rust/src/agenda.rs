@@ -192,7 +192,23 @@ pub struct Session {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BlankedLaws {
+    conventions: bool,
+    travel_ban: bool,
+    wormholes: bool,
+    shared_research: bool,
+    articles: bool,
+    schematics: bool,
+    unlimited_pds: bool,
+    conscription: bool,
+    prophecy: Option<Seat>,
+    planets: Vec<(String, Hex, String)>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct State {
+    #[serde(default)]
+    pub blanked_laws: Option<BlankedLaws>,
     pub deck: Vec<Card>,
     pub discard: Vec<Card>,
     pub laws: Vec<Law>,
@@ -291,13 +307,15 @@ impl State {
     }
 
     pub fn owned_by(&self, alias: &str, seat: Seat) -> bool {
-        self.laws
-            .iter()
-            .any(|l| l.card.alias == alias && l.target == format!("player:{seat}"))
+        self.blanked_laws.is_none()
+            && self
+                .laws
+                .iter()
+                .any(|l| l.card.alias == alias && l.target == format!("player:{seat}"))
     }
 
     pub fn has_law(&self, alias: &str) -> bool {
-        self.laws.iter().any(|l| l.card.alias == alias)
+        self.blanked_laws.is_none() && self.laws.iter().any(|l| l.card.alias == alias)
     }
 
     pub fn single_vote(&self) -> bool {
@@ -315,6 +333,110 @@ impl State {
 }
 
 impl Game {
+    /// Temporarily suppress ongoing law effects. One-time effects remain resolved.
+    pub(crate) fn blank_laws(&mut self, state: &mut TacticalState) {
+        if self.agenda.blanked_laws.is_some() {
+            return;
+        }
+        let mut snapshot = BlankedLaws {
+            conventions: state.conventions_of_war,
+            travel_ban: state.enforced_travel_ban,
+            wormholes: state.wormhole_reconstruction,
+            shared_research: state.shared_research,
+            articles: state.articles_of_war,
+            schematics: state.publicized_schematics,
+            unlimited_pds: state.unlimited_pds,
+            conscription: state.regulated_conscription,
+            prophecy: state.prophecy_owner,
+            planets: Vec::new(),
+        };
+        for law in &self.agenda.laws {
+            let alias = law.card.alias.as_str();
+            let (resources, influence, blocked) = match alias {
+                "core_mining" => (2, 0, false),
+                "senate_sanctuary" => (0, 2, false),
+                "terraforming_initiative" => (1, 1, false),
+                "demilitarized_zone" => (0, 0, true),
+                _ => continue,
+            };
+            let Some(planet) = law.target.strip_prefix("planet:") else {
+                continue;
+            };
+            let Some(system) = state
+                .planets
+                .iter()
+                .find_map(|(&h, p)| p.contains(planet).then_some(h))
+            else {
+                continue;
+            };
+            let key = (system, planet.to_owned());
+            if let Some(n) = state.production.resources.get_mut(&key) {
+                *n = n.saturating_sub(resources);
+            }
+            if let Some(n) = state.production.influence.get_mut(&key) {
+                *n = n.saturating_sub(influence);
+            }
+            if let Some(info) = state.planet_info.get_mut(&key) {
+                info.attachments = info.attachments.saturating_sub(1);
+                if blocked {
+                    info.blocked = info.blocked_by_exploration;
+                }
+            }
+            snapshot.planets.push((alias.into(), system, planet.into()));
+        }
+        state.conventions_of_war = false;
+        state.enforced_travel_ban = false;
+        state.wormhole_reconstruction = false;
+        state.shared_research = false;
+        state.articles_of_war = false;
+        state.publicized_schematics = false;
+        state.unlimited_pds = false;
+        state.regulated_conscription = false;
+        state.prophecy_owner = None;
+        self.agenda.blanked_laws = Some(snapshot);
+    }
+
+    pub(crate) fn restore_laws(&mut self, state: &mut TacticalState) {
+        let Some(snapshot) = self.agenda.blanked_laws.take() else {
+            return;
+        };
+        let present = |alias: &str| self.agenda.laws.iter().any(|l| l.card.alias == alias);
+        state.conventions_of_war = snapshot.conventions && present("conventions");
+        state.enforced_travel_ban = snapshot.travel_ban && present("travel_ban");
+        state.wormhole_reconstruction = snapshot.wormholes && present("wormhole_recon");
+        state.shared_research = snapshot.shared_research && present("shared_research");
+        state.articles_of_war = snapshot.articles && present("articles_war");
+        state.publicized_schematics = snapshot.schematics && present("schematics");
+        state.unlimited_pds = snapshot.unlimited_pds && present("defense_act");
+        state.regulated_conscription = snapshot.conscription && present("conscription");
+        state.prophecy_owner = if present("prophecy") {
+            snapshot.prophecy
+        } else {
+            None
+        };
+        for (alias, system, planet) in snapshot.planets {
+            if !present(&alias) {
+                continue;
+            }
+            let (resources, influence, blocked) = match alias.as_str() {
+                "core_mining" => (2, 0, false),
+                "senate_sanctuary" => (0, 2, false),
+                "terraforming_initiative" => (1, 1, false),
+                "demilitarized_zone" => (0, 0, true),
+                _ => continue,
+            };
+            let key = (system, planet);
+            *state.production.resources.entry(key.clone()).or_default() += resources;
+            *state.production.influence.entry(key.clone()).or_default() += influence;
+            if let Some(info) = state.planet_info.get_mut(&key) {
+                info.attachments = info.attachments.saturating_add(1);
+                if blocked {
+                    info.blocked = true;
+                }
+            }
+        }
+    }
+
     pub fn action_rider_cards(&self, seat: Seat) -> Vec<String> {
         if !self.can_play_actions(seat) {
             return Vec::new();
@@ -1077,6 +1199,10 @@ impl Game {
             .position(|law| law.card.alias == alias)
             .ok_or("Law is not in play")?;
         let law = self.agenda.laws.remove(index);
+        if self.agenda.blanked_laws.is_some() && alias != "classified" {
+            self.agenda.discard.push(law.card);
+            return Ok(());
+        }
         match alias {
             "classified" => {
                 if let Some(secret) = law.target.strip_prefix("secret:") {

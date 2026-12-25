@@ -238,6 +238,16 @@ impl Game {
                 triggered.then_some(i)
             })
             .collect();
+        if !self.agenda.laws.is_empty() {
+            if let Some(seat) = self
+                .players
+                .iter()
+                .position(|p| p.faction.starts_with("keleres"))
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::KeleresLawOrder { seat });
+            }
+        }
     }
 
     pub fn pending_turn_note(&self) -> Option<(Kind, Seat, Seat)> {

@@ -102,7 +102,7 @@ fn winnu_hero_resolves_any_primary_and_only_invited_secondaries() {
     game.decline().unwrap();
     assert!(game.strategy.is_none());
     assert_eq!(game.turns.actions_taken(), 1);
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
 }
 
 #[test]
@@ -237,7 +237,82 @@ fn keleres_commander_unlocks_after_a_card_and_can_chain_later_actions() {
     game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(false))
         .unwrap();
     assert!(!game.can_act(&state));
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
+}
+
+#[test]
+fn keleres_law_order_suppresses_effects_until_turn_end_and_respects_repeals() {
+    use ti4_core::{
+        agenda::Law,
+        game::Component,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let first = game.turns.active();
+    let keleres = (first + 1) % game.players.len();
+    game.players[keleres].faction = "keleresx".into();
+    game.players[keleres].commodities = 1;
+    let planet = state.planet_owners.keys().next().unwrap().clone();
+    let base_resources = state.production.resources[&planet];
+    *state.production.resources.get_mut(&planet).unwrap() += 2;
+    state.enforced_travel_ban = true;
+    for (alias, target) in [
+        ("travel_ban", "for".to_string()),
+        ("censure", "player:0".to_string()),
+        ("core_mining", format!("planet:{}", planet.1)),
+    ] {
+        let mut card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap_or(&game.agenda.deck[0])
+            .clone();
+        card.alias = alias.into();
+        game.agenda.laws.push(Law { card, target });
+    }
+    let points = game.players[0].points;
+    game.players[0].points += 1;
+    assert!(!game.can_play_actions(0));
+    game.turns.complete_action(false).unwrap();
+    game.end_turn(&mut state).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::KeleresLawOrder { .. })
+    ));
+    game.resolve_choice(
+        &mut state,
+        &board,
+        keleres,
+        ResolutionDecision::LawPayment(Some(false)),
+    )
+    .unwrap();
+    assert_eq!(game.players[keleres].commodities, 0);
+    assert!(!state.enforced_travel_ban);
+    assert_eq!(state.production.resources[&planet], base_resources);
+    assert!(game.can_play_actions(0));
+    let active = game.turns.active();
+    let mut card = rider_card("repeal_test");
+    card.name = "Repeal Law".into();
+    game.players[active].actions.push(card);
+    game.component(
+        &mut state,
+        &board,
+        Component::RepealLaw {
+            card: "repeal_test".into(),
+            law: "censure".into(),
+        },
+    )
+    .unwrap();
+    game.end_turn(&mut state).unwrap();
+    assert!(state.enforced_travel_ban);
+    assert_eq!(state.production.resources[&planet], base_resources + 2);
+    assert_eq!(game.players[0].points, points + 1);
+    assert!(game.can_play_actions(0));
+    assert!(!game.agenda.has_law("censure"));
 }
 
 #[test]
@@ -252,7 +327,7 @@ fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() 
     }
     let first = game.turns.active();
     game.turns.use_strategy(1, false).unwrap();
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     let seat = game.turns.active();
     assert_ne!(first, seat);
     game.players[seat].faction = "xxcha".into();
@@ -1657,7 +1732,7 @@ fn arborec_mitosis_precedes_status_scoring_and_can_deploy_a_mech() {
         {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -1802,7 +1877,7 @@ fn last_player_to_pass_can_score_prove_endurance() {
         if let Some(card) = unused {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break seat;
         }
@@ -1846,7 +1921,7 @@ fn strategy_resolution_is_atomic_and_rotates_secondary_offers() {
     assert_eq!(game.strategy.as_ref().unwrap().actor, 1);
     game.decline().unwrap();
     game.decline().unwrap();
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     assert_eq!(game.turns.active(), 1);
 }
 
@@ -1869,7 +1944,7 @@ fn status_and_public_scoring_validate_payments() {
         if let Some(card) = unused {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -2567,14 +2642,14 @@ fn start_turn_notes_resolve_before_actions_and_return_to_their_owners() {
     let strategic = game.players[next].strategic;
     let card = game.turns.cards(current).unwrap()[0];
     game.turns.use_strategy(card, false).unwrap();
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     assert_eq!(game.turns.active(), next);
     assert_eq!(
         game.pending_turn_note(),
         Some((Kind::MilitarySupport, other, next))
     );
     assert!(!game.can_act(&state));
-    assert!(game.end_turn(&state).is_err());
+    assert!(game.end_turn(&mut state).is_err());
     let planet = game.military_support_planets(&state, other)[0].clone();
     let before = state
         .units
@@ -2656,7 +2731,7 @@ fn cybernetic_enhancements_adds_one_status_token_before_allocation() {
         {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -2846,7 +2921,7 @@ fn multi_trait_planets_choose_one_exploration_deck() {
         .trait_name
         .eq_ignore_ascii_case("HAZARDOUS"));
     assert!(game.exploration.trait_choices.is_empty());
-    assert!(game.end_turn(&state).is_err());
+    assert!(game.end_turn(&mut state).is_err());
     let _ = (&board, &mut state);
 }
 
@@ -3096,7 +3171,7 @@ fn focused_research_and_impersonation_use_their_required_payments() {
     assert!(state.technology.has(seat, &technology));
     assert_eq!(state.production.trade_goods[&seat], 0);
 
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     let seat = game.turns.active();
     game.players[seat].actions.push(card("Impersonation"));
     state.production.trade_goods.insert(seat, 3);
@@ -3702,7 +3777,7 @@ fn political_censure_awards_a_point_blocks_cards_and_loses_point_on_repeal() {
         .is_err());
     let strategy = game.turns.cards(seat).unwrap()[0];
     game.turns.use_strategy(strategy, false).unwrap();
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     let next = game.turns.active();
     game.players[next].actions.push(card("Repeal Law"));
     let points = game.players[seat].points;
@@ -4282,7 +4357,7 @@ fn letnev_hero_ignores_fleet_limits_only_for_the_current_round() {
             }
         }
         // Other players' turns cannot finish with a fleet violation, which is still ignored for Letnev.
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -4374,7 +4449,7 @@ fn nomad_hero_allows_only_flagship_to_leave_activated_systems_until_status() {
                 game.turns.use_strategy(card, false).unwrap();
             }
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -4495,7 +4570,7 @@ fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
     state.planet_owners.insert(planet.clone(), active);
     let card = game.turns.cards(active).unwrap()[0];
     game.turns.use_strategy(card, false).unwrap();
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     assert!(
         matches!(game.pending_resolution(), Some(ResolutionChoice::NaazAgent { seat, target }) if *seat == naaz && *target == active)
     );
@@ -4515,7 +4590,7 @@ fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
         .insert(planet.clone(), next_active);
     let card = declined.turns.cards(next_active).unwrap()[0];
     declined.turns.use_strategy(card, false).unwrap();
-    declined.end_turn(&declined_state).unwrap();
+    declined.end_turn(&mut declined_state).unwrap();
     assert!(
         matches!(declined.pending_resolution(), Some(ResolutionChoice::NaazAgent { seat, target }) if *seat == naaz && *target == next_active)
     );
@@ -5443,7 +5518,7 @@ fn classified_document_leaks_converts_a_scored_secret_and_preserves_scoring() {
         {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -5551,7 +5626,7 @@ fn classified_document_leaks_repeal_retires_the_objective() {
 #[test]
 fn leaked_action_objective_uses_its_event_window_and_home_control() {
     use ti4_core::game::Card;
-    let Some((_, state, mut game)) = setup() else {
+    let Some((_, mut state, mut game)) = setup() else {
         return;
     };
     draft(&mut game);
@@ -5570,7 +5645,7 @@ fn leaked_action_objective_uses_its_event_window_and_home_control() {
         {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break seat;
         }
@@ -5607,7 +5682,7 @@ fn leaked_action_objective_uses_its_event_window_and_home_control() {
         {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             assert_eq!(seat, last);
             break;
@@ -6368,7 +6443,7 @@ fn hacan_agent_exhausts_without_spending_an_action_and_readies_at_status() {
         {
             game.turns.use_strategy(card, false).unwrap();
         }
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
         if game.turns.phase() == &Phase::Status {
             break;
         }
@@ -7504,10 +7579,10 @@ fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() 
         .unwrap();
     assert!(game.commander_unlocked(&state, seat));
     game.finish_tactical(&mut state, activation).unwrap();
-    game.end_turn(&state).unwrap();
+    game.end_turn(&mut state).unwrap();
     while game.turns.active() != seat {
         game.turns.complete_action(false).unwrap();
-        game.end_turn(&state).unwrap();
+        game.end_turn(&mut state).unwrap();
     }
     game.players[seat].strategic = 1;
     let before = state.production.trade_goods[&seat];
