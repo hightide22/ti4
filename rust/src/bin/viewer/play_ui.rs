@@ -31,6 +31,7 @@ enum Mode {
     PeaceAccords,
     Directive,
     GalacticThreat,
+    Quash,
     Pillage,
     PoliticalSecret,
     Antivirus,
@@ -109,6 +110,7 @@ enum Op {
     DirectiveGain(Option<ti4_core::agenda::TechnologyGain>),
     DirectivePlace(bool),
     Predict(Option<String>),
+    Quash(bool),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
@@ -1549,6 +1551,21 @@ impl PlayUi {
                 }
                 format!("Seat {} | Play strategy", seat + 1)
             }
+            Mode::Quash => {
+                let seat = game.pending_quash().unwrap_or(0);
+                let name = game
+                    .agenda
+                    .session
+                    .as_ref()
+                    .map(|s| s.card.name.as_str())
+                    .unwrap_or("");
+                rows.push(row(
+                    "Spend 1 strategy token to discard and reveal a new agenda",
+                    Op::Quash(true),
+                ));
+                rows.push(row("Keep this agenda", Op::Quash(false)));
+                format!("Seat {} | Quash | {name}", seat + 1)
+            }
             Mode::GalacticThreat => {
                 let seat = game.pending_galactic_threat().unwrap_or(0);
                 for (id, label) in game.agenda_options(state) {
@@ -2500,6 +2517,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Quash(play) => {
+                if let Some(seat) = game.pending_quash() {
+                    match game.resolve_quash(board, seat, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Predict(outcome) => {
                 if let Some(seat) = game.pending_galactic_threat() {
                     match game.predict_galactic_threat(state, seat, outcome.as_deref()) {
@@ -2783,9 +2808,14 @@ impl PlayUi {
         if game.pending_pillage().is_some() && !matches!(self.mode, Mode::Pillage) {
             self.mode(Mode::Pillage);
         }
-        if game.pending_political_secret().is_some() && !matches!(self.mode, Mode::PoliticalSecret)
+        if game.pending_political_secret().is_some()
+            && game.pending_quash().is_none()
+            && !matches!(self.mode, Mode::PoliticalSecret)
         {
             self.mode(Mode::PoliticalSecret);
+        }
+        if game.pending_quash().is_some() && !matches!(self.mode, Mode::Quash) {
+            self.mode(Mode::Quash);
         }
         if game.pending_political_secret().is_none() && game.turns.phase() == &Phase::Agenda {
             if let Some(seat) = game.agenda.current(game.speaker) {
@@ -2918,6 +2948,7 @@ impl PlayUi {
                 | Mode::PeaceAccords
                 | Mode::Directive
                 | Mode::GalacticThreat
+                | Mode::Quash
                 | Mode::Pillage
                 | Mode::PoliticalSecret
                 | Mode::Antivirus
@@ -2953,6 +2984,7 @@ impl PlayUi {
                         | Mode::PeaceAccords
                         | Mode::Directive
                         | Mode::GalacticThreat
+                        | Mode::Quash
                         | Mode::Pillage
                         | Mode::PoliticalSecret
                         | Mode::Antivirus

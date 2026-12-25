@@ -307,6 +307,17 @@ impl Bot {
             game.resolve_turn_note(state, holder, play, planet, card)?;
             return Ok(true);
         }
+        if let Some(seat) = game.pending_quash() {
+            if seat == human {
+                return Ok(false);
+            }
+            let play =
+                game.agenda.session.as_ref().is_some_and(|s| {
+                    matches!(s.card.alias.as_str(), "fleet_regulations" | "mutiny")
+                });
+            game.resolve_quash(board, seat, play)?;
+            return Ok(true);
+        }
         if let Some((_, holder, _)) = game.pending_political_secret() {
             if holder == human {
                 return Ok(false);

@@ -137,6 +137,7 @@ async fn main() {
     let ambush_smoke = args.iter().any(|a| a == "--ambush-smoke-test");
     let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
     let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
+    let quash_smoke = args.iter().any(|a| a == "--quash-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -230,6 +231,7 @@ async fn main() {
         || ambush_smoke
         || harrow_smoke
         || nekro_smoke
+        || quash_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -4382,11 +4384,12 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if nekro_smoke {
+        if nekro_smoke || quash_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game.as_mut().expect("Nekro smoke test requires a game");
-                g.players[0].faction = "nekro".into();
+                g.players[0].faction = if quash_smoke { "xxcha" } else { "nekro" }.into();
+                g.players[0].strategic = 1;
                 let card = g
                     .agenda
                     .deck
@@ -4403,6 +4406,7 @@ async fn main() {
                     pending_outcome: None,
                     prediction_decided: false,
                     prediction: None,
+                    quash_decided: !quash_smoke,
                 });
                 human = Some(0);
                 play = play_ui::PlayUi::default();
@@ -4411,8 +4415,15 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                get_screen_data()
-                    .export_png(&directory.join("rust-nekro-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if quash_smoke {
+                            "rust-quash-smoke.png"
+                        } else {
+                            "rust-nekro-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

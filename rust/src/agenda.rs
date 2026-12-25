@@ -205,6 +205,8 @@ pub struct Session {
     pub prediction_decided: bool,
     #[serde(default)]
     pub prediction: Option<(Seat, String)>,
+    #[serde(default)]
+    pub quash_decided: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -279,6 +281,7 @@ impl State {
             pending_outcome: None,
             prediction_decided: false,
             prediction: None,
+            quash_decided: false,
         });
         Ok(())
     }
@@ -308,6 +311,40 @@ impl State {
 }
 
 impl Game {
+    /// Quash is offered when an agenda is revealed and replaces that reveal.
+    pub fn pending_quash(&self) -> Option<Seat> {
+        let session = self.agenda.session.as_ref()?;
+        if session.quash_decided || !session.votes.is_empty() || session.prediction_decided {
+            return None;
+        }
+        self.players.iter().enumerate().find_map(|(seat, p)| {
+            (p.faction == "xxcha" && p.strategic > 0 && self.can_use_faction_ability(seat))
+                .then_some(seat)
+        })
+    }
+
+    pub fn resolve_quash(
+        &mut self,
+        board: &Board,
+        seat: Seat,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        if self.pending_quash() != Some(seat) {
+            return Err("Quash unavailable");
+        }
+        if !play {
+            self.agenda.session.as_mut().unwrap().quash_decided = true;
+            return Ok(());
+        }
+        let mut next = self.clone();
+        let old = next.agenda.session.take().ok_or("No agenda")?;
+        next.players[seat].strategic -= 1;
+        next.open_agenda(board, old.number)?;
+        next.agenda.discard.push(old.card);
+        *self = next;
+        Ok(())
+    }
+
     pub(crate) fn nekro_can_vote(&self, seat: Seat) -> bool {
         self.notes.iter().any(|n| {
             n.kind == crate::promissory::Kind::Alliance
@@ -322,6 +359,9 @@ impl Game {
 
     /// Galactic Threat is offered after each reveal until a prediction is made.
     pub fn pending_galactic_threat(&self) -> Option<Seat> {
+        if self.pending_quash().is_some() {
+            return None;
+        }
         let session = self.agenda.session.as_ref()?;
         if self.agenda.galactic_threat_used
             || session.prediction_decided
@@ -942,6 +982,9 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
     ) -> Result<(), &'static str> {
+        if self.pending_quash().is_some() {
+            return Err("Resolve Quash first");
+        }
         if self.pending_galactic_threat().is_some() {
             return Err("Resolve Galactic Threat first");
         }

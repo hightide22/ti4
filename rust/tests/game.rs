@@ -4395,6 +4395,9 @@ fn commanders_unlock_and_modify_agenda_votes() {
         enter_agenda(&board, &mut state, &mut game);
         let seat = game.agenda.current(game.speaker).unwrap();
         game.players[seat].faction = faction.into();
+        if game.pending_quash() == Some(seat) {
+            game.resolve_quash(&board, seat, false).unwrap();
+        }
         let key = state
             .planet_owners
             .iter()
@@ -4455,6 +4458,9 @@ fn xxcha_commander_can_vote_after_public_execution() {
     enter_agenda(&board, &mut state, &mut game);
     let target = game.agenda.current(game.speaker).unwrap();
     game.players[target].faction = "xxcha".into();
+    if game.pending_quash() == Some(target) {
+        game.resolve_quash(&board, target, false).unwrap();
+    }
     let key = state
         .planet_owners
         .iter()
@@ -5069,4 +5075,49 @@ fn winnu_reclamation_offers_each_structure_after_taking_mecatol() {
                 system,
                 planet: "mr".into()
             })));
+}
+
+#[test]
+fn quash_replaces_the_revealed_agenda_before_predictions_and_votes() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "xxcha".into();
+    game.players[1].faction = "nekro".into();
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "rep_govt")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second.clone(), first.clone()];
+    enter_agenda(&board, &mut state, &mut game);
+    game.players[0].strategic = 2;
+    assert_eq!(game.pending_quash(), Some(0));
+    assert_eq!(game.pending_galactic_threat(), None);
+    let voter = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote(&mut state, &board, voter, None, &BTreeSet::new())
+        .is_err());
+    let tokens = game.players[0].strategic;
+    game.resolve_quash(&board, 0, true).unwrap();
+    assert_eq!(game.players[0].strategic, tokens - 1);
+    assert_eq!(
+        game.agenda.session.as_ref().unwrap().card.alias,
+        second.alias
+    );
+    assert!(game.agenda.discard.iter().any(|c| c.alias == first.alias));
+    if game.pending_quash().is_some() {
+        game.resolve_quash(&board, 0, false).unwrap();
+    }
+    assert_eq!(game.pending_galactic_threat(), Some(1));
 }
