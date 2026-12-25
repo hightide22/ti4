@@ -91,6 +91,7 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    DirectiveNote(usize),
     WinnuCard(u8),
     ReadOnly,
     StartingTechnology(Option<String>),
@@ -740,6 +741,17 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::NaaluNote { hero, .. } => {
+                            for (index, note) in game.notes.iter().enumerate().filter(|(_, n)| {
+                                n.holder == seat && !n.in_play && n.kind.available()
+                            }) {
+                                rows.push(row(
+                                    format!("Give {} to seat {}", note.kind.name(), hero + 1),
+                                    Op::DirectiveNote(index),
+                                ));
+                            }
+                            format!("Seat {} | The Oracle | Choose a promissory note", seat + 1)
+                        }
                         ResolutionChoice::YssarilShow { hero, .. } => {
                             for (index, card) in game.players[seat].actions.iter().enumerate() {
                                 rows.push(row(
@@ -1356,6 +1368,9 @@ impl PlayUi {
                 if game.can_use_yssaril_hero(state, seat) {
                     rows.push(row("Guild of Spies", Op::Component("yssaril_hero".into())));
                 }
+                if game.can_use_naalu_hero(state, seat) {
+                    rows.push(row("The Oracle", Op::Component("naalu_hero".into())));
+                }
                 if game.can_use_winnu_hero(state, seat) {
                     rows.push(row("Reclamation", Op::Component("winnu_hero".into())));
                 }
@@ -1445,6 +1460,10 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "naalu_hero" => rows.push(row(
+                        "Request a promissory note from each other player",
+                        Op::Submit,
+                    )),
                     "winnu_hero" => {
                         for card in 1..=8 {
                             rows.push(row(
@@ -2166,6 +2185,7 @@ impl PlayUi {
                         "nekro_hero" => "Polymorphic Algorithm",
                         "yssaril_hero" => "Guild of Spies",
                         "winnu_hero" => "Reclamation",
+                        "naalu_hero" => "The Oracle",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2791,6 +2811,7 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "naalu_hero" => Some(Component::NaaluHero),
                     "winnu_hero" => self.form.winnu_card.map(|card| Component::WinnuHero {
                         card,
                         invited: self.form.free.clone(),
@@ -3051,6 +3072,19 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::DirectiveNote(index) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::Note(index),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::WinnuCard(card) => self.form.winnu_card = Some(card),
             Op::ReadOnly => {}
             Op::StartingTechnology(alias) => {

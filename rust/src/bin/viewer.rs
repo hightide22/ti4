@@ -129,6 +129,7 @@ async fn main() {
     let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
     let sardakk_agent_smoke = args.iter().any(|a| a == "--sardakk-agent-smoke-test");
     let yssaril_hero_smoke = args.iter().any(|a| a == "--yssaril-hero-smoke-test");
+    let naalu_hero_smoke = args.iter().any(|a| a == "--naalu-hero-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
     let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
     let committee_smoke = args.iter().any(|a| a == "--committee-smoke-test");
@@ -291,6 +292,7 @@ async fn main() {
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
+        || naalu_hero_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -5393,6 +5395,39 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if naalu_hero_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Naalu smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let hero = g.turns.active();
+                g.players[hero].faction = "naalu".into();
+                g.players[hero]
+                    .scored_public
+                    .extend(["a".into(), "b".into(), "c".into()]);
+                g.component(&mut tactical, &board, ti4_core::game::Component::NaaluHero)
+                    .unwrap();
+                assert!(g.pending_resolution().is_some());
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-naalu-hero-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

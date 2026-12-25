@@ -106,6 +106,43 @@ fn winnu_hero_resolves_any_primary_and_only_invited_secondaries() {
 }
 
 #[test]
+fn naalu_hero_lets_each_player_choose_a_note_and_applies_receipt_effects() {
+    use ti4_core::{game::Component, promissory::Kind, resolution::ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let hero = game.turns.active();
+    game.players[hero].faction = "naalu".into();
+    game.players[hero]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let others: Vec<_> = (0..game.players.len()).filter(|&s| s != hero).collect();
+    let points = game.players[hero].points;
+    game.component(&mut state, &board, Component::NaaluHero)
+        .unwrap();
+    for &other in &others {
+        assert_eq!(game.pending_resolution().unwrap().seat(), other);
+        let index = game
+            .notes
+            .iter()
+            .position(|n| n.holder == other && n.kind == Kind::SupportForTheThrone && !n.in_play)
+            .unwrap();
+        let invalid = game.notes.iter().position(|n| n.holder == hero).unwrap();
+        assert!(game
+            .resolve_choice(&mut state, &board, other, ResolutionDecision::Note(invalid))
+            .is_err());
+        game.resolve_choice(&mut state, &board, other, ResolutionDecision::Note(index))
+            .unwrap();
+        assert_eq!(game.notes[index].holder, hero);
+        assert!(game.notes[index].in_play);
+    }
+    assert_eq!(game.players[hero].points, points + others.len() as u8);
+    assert!(game.pending_resolution().is_none());
+    assert!(!game.hero_unlocked(hero));
+}
+
+#[test]
 fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() {
     use ti4_core::tactical::Location;
     let Some((board, mut state, mut game)) = setup() else {

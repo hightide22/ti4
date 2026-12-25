@@ -281,6 +281,7 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    NaaluHero,
     WinnuHero {
         card: u8,
         invited: Vec<Seat>,
@@ -1865,6 +1866,27 @@ impl Game {
             }
         }
         match choice {
+            Component::NaaluHero => {
+                if !game.can_use_naalu_hero(&next, seat) {
+                    return Err("The Oracle unavailable");
+                }
+                let n = game.players.len();
+                for other in (1..n).map(|offset| (seat + offset) % n) {
+                    if game
+                        .notes
+                        .iter()
+                        .any(|n| n.holder == other && !n.in_play && n.kind.available())
+                    {
+                        game.resolutions.push_back(
+                            crate::resolution::ResolutionChoice::NaaluNote {
+                                seat: other,
+                                hero: seat,
+                            },
+                        );
+                    }
+                }
+                game.purged_heroes.insert(seat);
+            }
             Component::WinnuHero { card, invited } => {
                 if !game.can_use_winnu_hero(&next, seat) || !(1..=8).contains(&card) {
                     return Err("Reclamation unavailable");

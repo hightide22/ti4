@@ -123,6 +123,10 @@ pub enum ResolutionChoice {
         player: Seat,
         card: String,
     },
+    NaaluNote {
+        seat: Seat,
+        hero: Seat,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -160,6 +164,7 @@ impl ResolutionChoice {
             | Self::SardakkInfantry { seat, .. }
             | Self::YssarilShow { seat, .. }
             | Self::YssarilChoice { seat, .. }
+            | Self::NaaluNote { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -169,6 +174,7 @@ pub enum ResolutionDecision {
     Token(TokenPool),
     DiscardAction(usize),
     ShowAction(usize),
+    Note(usize),
     ReplaceShip(Kind),
     Planet(Hex, String),
     Unit(u64),
@@ -257,6 +263,17 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (ResolutionChoice::NaaluNote { hero, .. }, ResolutionDecision::Note(index)) => {
+                if !game
+                    .notes
+                    .get(index)
+                    .is_some_and(|n| n.holder == seat && !n.in_play && n.kind.available())
+                {
+                    return Err("Choose a promissory note from your hand");
+                }
+                game.receive_note(index, hero);
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::YssarilShow { hero, .. }, ResolutionDecision::ShowAction(index)) => {
                 let card = game.players[seat]
                     .actions

@@ -182,6 +182,14 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::NaaluNote { .. } => {
+                    let index = game
+                        .notes
+                        .iter()
+                        .position(|n| n.holder == seat && !n.in_play && n.kind.available())
+                        .ok_or("No note to give")?;
+                    ResolutionDecision::Note(index)
+                }
                 ResolutionChoice::YssarilShow { .. } => ResolutionDecision::ShowAction(0),
                 ResolutionChoice::YssarilChoice { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::SardakkAgent { target, .. } => {
@@ -806,6 +814,10 @@ impl Bot {
                     return Ok(true);
                 }
                 if self.expand(game, state, board, seat)? {
+                    return Ok(true);
+                }
+                if game.can_use_naalu_hero(state, seat) {
+                    game.component(state, board, Component::NaaluHero)?;
                     return Ok(true);
                 }
                 if game.can_use_winnu_hero(state, seat)
