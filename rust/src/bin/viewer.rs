@@ -139,6 +139,7 @@ async fn main() {
     let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
     let quash_smoke = args.iter().any(|a| a == "--quash-smoke-test");
     let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
+    let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -234,6 +235,7 @@ async fn main() {
         || nekro_smoke
         || quash_smoke
         || foresight_smoke
+        || devotion_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -333,6 +335,8 @@ async fn main() {
     let mut ambush_selection = BTreeSet::new();
     let mut harrow_picker = false;
     let mut harrow_selection = BTreeSet::new();
+    let mut devotion_sacrifice: Option<u64> = None;
+    let mut devotion_target_choice: Option<u64> = None;
     let mut combat_menu = false;
     let mut fire_team: Option<(usize, String)> = None;
     let mut fire_team_selected = BTreeSet::new();
@@ -1471,9 +1475,52 @@ async fn main() {
                 }
             }
         }
+        let devotion_input = battle
+            .as_ref()
+            .is_some_and(|b| b.devotion_side().is_some() || b.devotion_target().is_some());
+        if let Some(b) = battle.as_mut().filter(|_| devotion_input && !combat_input) {
+            if let Some(side) = b.devotion_side() {
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    let column = usize::from(mouse.x >= size.x * 0.5);
+                    let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+                    if row >= 0 {
+                        if column == 0 {
+                            devotion_sacrifice =
+                                b.devotion_ships(&tactical).get(row as usize).copied();
+                        } else {
+                            devotion_target_choice = b
+                                .side(1 - side)
+                                .and_then(|s| s.keys().nth(row as usize))
+                                .copied();
+                        }
+                    }
+                }
+                if is_key_pressed(KeyCode::D) {
+                    let _ = b.use_devotion(&tactical, None);
+                    devotion_sacrifice = None;
+                    devotion_target_choice = None;
+                } else if is_key_pressed(KeyCode::Enter) {
+                    if let (Some(ship), Some(target)) = (devotion_sacrifice, devotion_target_choice)
+                    {
+                        match b.use_devotion(&tactical, Some((ship, target))) {
+                            Ok(()) => notice = "Devotion used".into(),
+                            Err(e) => notice = e.into(),
+                        }
+                        devotion_sacrifice = None;
+                        devotion_target_choice = None;
+                    }
+                }
+            } else if b.devotion_target().is_some() {
+                if !b.devotion_can_sustain() || is_key_pressed(KeyCode::D) {
+                    let _ = b.resolve_devotion_hit(false);
+                } else if is_key_pressed(KeyCode::S) {
+                    let _ = b.resolve_devotion_hit(true);
+                }
+            }
+        }
         if let Some(b) = battle
             .as_mut()
-            .filter(|b| !combat_input && b.sustain_reaction().is_none())
+            .filter(|b| !combat_input && !devotion_input && b.sustain_reaction().is_none())
         {
             let mut ambush_resolved = false;
             let mut harrow_resolved = false;
@@ -2456,7 +2503,62 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
-            if harrow_picker && b.harrow_ready() {
+            if let Some(side) = b.devotion_side() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("YIN DEVOTION", 32.0, 42.0, 28.0, SKYBLUE);
+                draw_text("Sacrifice a ship", 32.0, 126.0, 20.0, GOLD);
+                draw_text("Assign a hit to", size.x * 0.5 + 32.0, 126.0, 20.0, GOLD);
+                for (row, id) in b.devotion_ships(&tactical).iter().enumerate() {
+                    let selected = devotion_sacrifice == Some(*id);
+                    let kind = tactical
+                        .units
+                        .get(id)
+                        .map(|u| format!("{:?}", u.kind))
+                        .unwrap_or_default();
+                    draw_text(
+                        &format!("{} {kind} #{id}", if selected { ">" } else { " " }),
+                        32.0,
+                        169.0 + row as f32 * 25.0,
+                        18.0,
+                        if selected { GOLD } else { WHITE },
+                    );
+                }
+                if let Some(units) = b.side(1 - side) {
+                    for (row, id) in units.keys().enumerate() {
+                        let selected = devotion_target_choice == Some(*id);
+                        let kind = tactical
+                            .units
+                            .get(id)
+                            .map(|u| format!("{:?}", u.kind))
+                            .unwrap_or_default();
+                        draw_text(
+                            &format!("{} {kind} #{id}", if selected { ">" } else { " " }),
+                            size.x * 0.5 + 32.0,
+                            169.0 + row as f32 * 25.0,
+                            18.0,
+                            if selected { GOLD } else { WHITE },
+                        );
+                    }
+                }
+                draw_text(
+                    "Click both ships | Enter: confirm | D: decline",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if let Some((_, id)) = b.devotion_target() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("YIN DEVOTION HIT", 32.0, 42.0, 28.0, SKYBLUE);
+                draw_text(&format!("Ship #{id}"), 32.0, 100.0, 20.0, WHITE);
+                draw_text(
+                    "S: sustain damage | D: destroy",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if harrow_picker && b.harrow_ready() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("HARROW", 32.0, 42.0, 28.0, SKYBLUE);
                 for (i, (id, ability)) in b.harrow_weapons().iter().enumerate() {
@@ -4497,6 +4599,54 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if devotion_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Devotion smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                g.players[0].faction = "yin".into();
+                tactical.technology.factions.insert(0, "yin".into());
+                let h = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(h));
+                for (id, owner) in [(10000, 0), (10001, 0), (10002, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.location = Location::Space(h);
+                    ship.combat_dice = 1;
+                    tactical.units.insert(id, ship.clone());
+                }
+                let b = Battle::space(&tactical, h, 0).unwrap().unwrap();
+                let mut b = prepare_combat(b, Some(g), &tactical, &board);
+                b.decline_retreat(1).unwrap();
+                b.decline_retreat(0).unwrap();
+                b.roll([&[1, 1], &[1]], [0, 0]).unwrap();
+                b.finish_space_round(&mut tactical, &board).unwrap();
+                assert_eq!(b.devotion_side(), Some(0));
+                battle = Some(b);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-devotion-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

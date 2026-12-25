@@ -105,6 +105,9 @@ pub struct Battle {
     destroyed_sides: BTreeSet<usize>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
+    devotion_enabled: [bool; 2],
+    devotion_side: Option<usize>,
+    devotion_target: Option<(usize, UnitId)>,
 }
 
 impl Battle {
@@ -317,6 +320,9 @@ impl Battle {
             destroyed_sides: BTreeSet::new(),
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
+            devotion_enabled: [false; 2],
+            devotion_side: None,
+            devotion_target: None,
         })
     }
 
@@ -367,6 +373,93 @@ impl Battle {
     /// Destruction triggers are consumed once, even if the opportunity is declined.
     pub fn take_destroyed_sides(&mut self) -> BTreeSet<usize> {
         std::mem::take(&mut self.destroyed_sides)
+    }
+
+    pub(crate) fn enable_devotion(&mut self, side: usize) {
+        self.devotion_enabled[side] = true;
+    }
+
+    pub fn devotion_side(&self) -> Option<usize> {
+        self.devotion_side
+    }
+    pub fn devotion_target(&self) -> Option<(usize, UnitId)> {
+        self.devotion_target
+    }
+
+    pub fn devotion_ships(&self, state: &TacticalState) -> Vec<UnitId> {
+        let Some(side) = self.devotion_side else {
+            return Vec::new();
+        };
+        self.sides[side]
+            .keys()
+            .filter(|id| {
+                state.units.get(id).is_some_and(|u| {
+                    matches!(
+                        u.kind,
+                        crate::tactical::Kind::Cruiser | crate::tactical::Kind::Destroyer
+                    )
+                })
+            })
+            .copied()
+            .collect()
+    }
+
+    /// Yin selects both the sacrificed ship and the enemy ship receiving the hit.
+    pub fn use_devotion(
+        &mut self,
+        state: &TacticalState,
+        selection: Option<(UnitId, UnitId)>,
+    ) -> Result<(), &'static str> {
+        let side = self.devotion_side.ok_or("Devotion unavailable")?;
+        if let Some((sacrifice, target)) = selection {
+            if !self.devotion_ships(state).contains(&sacrifice)
+                || !self.sides[1 - side].contains_key(&target)
+            {
+                return Err("Invalid Devotion ships");
+            }
+            self.sides[side].remove(&sacrifice);
+            self.destroyed_sides.insert(side);
+            self.devotion_target = Some((1 - side, target));
+        }
+        self.devotion_side = None;
+        if self.devotion_target.is_none() {
+            self.begin_next_space_round();
+        }
+        Ok(())
+    }
+
+    pub fn devotion_can_sustain(&self) -> bool {
+        self.devotion_target.is_some_and(|(side, id)| {
+            self.sides[side]
+                .get(&id)
+                .is_some_and(|u| self.sustain_allowed(side, u))
+        })
+    }
+
+    pub fn resolve_devotion_hit(&mut self, sustain: bool) -> Result<(), &'static str> {
+        let (side, id) = self.devotion_target.ok_or("No Devotion hit")?;
+        if sustain && !self.devotion_can_sustain() {
+            return Err("This ship cannot sustain damage");
+        }
+        if sustain {
+            self.sides[side].get_mut(&id).unwrap().damaged = true;
+            if !self.direct_hit_immune.contains(&id) {
+                self.last_sustain = Some((side, id));
+            }
+        } else {
+            self.sides[side].remove(&id);
+            self.destroyed_sides.insert(side);
+        }
+        self.devotion_target = None;
+        self.begin_next_space_round();
+        Ok(())
+    }
+
+    fn begin_next_space_round(&mut self) {
+        if self.sides.iter().all(|side| !side.is_empty()) {
+            self.repair_round_start();
+            self.retreat_stage = Some(1);
+        }
     }
 
     pub fn owner(&self, side: usize) -> Option<Seat> {
@@ -976,8 +1069,23 @@ impl Battle {
                 return Ok(moved.then_some((owner, destination)));
             }
         }
-        self.repair_round_start();
-        self.retreat_stage = Some(1);
+        for side in 0..2 {
+            if self.devotion_enabled[side]
+                && !self.sides[1 - side].is_empty()
+                && self.sides[side].keys().any(|id| {
+                    state.units.get(id).is_some_and(|u| {
+                        matches!(
+                            u.kind,
+                            crate::tactical::Kind::Cruiser | crate::tactical::Kind::Destroyer
+                        )
+                    })
+                })
+            {
+                self.devotion_side = Some(side);
+                return Ok(None);
+            }
+        }
+        self.begin_next_space_round();
         Ok(None)
     }
 
@@ -990,6 +1098,8 @@ impl Battle {
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
         if side > 1
+            || self.devotion_side.is_some()
+            || self.devotion_target.is_some()
             || self.ambush_side.is_some()
             || (self.barrage_pending() && self.pending == [0; 2] && self.last_sustain.is_none())
             || (self.space_rolls.is_some() && self.munitions.iter().any(|&v| v))
@@ -1037,6 +1147,9 @@ impl Battle {
     }
 
     pub fn outcome(&self) -> Outcome {
+        if self.devotion_side.is_some() || self.devotion_target.is_some() {
+            return Outcome::Ongoing;
+        }
         if self.pending != [0, 0] || self.last_sustain.is_some() || self.harrow_ready() {
             return Outcome::Ongoing;
         }
@@ -1243,7 +1356,9 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.barrage_pending()
+        if self.devotion_side.is_some()
+            || self.devotion_target.is_some()
+            || self.barrage_pending()
             || self.harrow_ready()
             || self.ambush_side.is_some()
             || self.retreat_stage.is_some()

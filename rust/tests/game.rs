@@ -5195,3 +5195,53 @@ fn naalu_foresight_moves_ships_and_cargo_before_combat() {
     assert_eq!(game.players[naalu].strategic, 1);
     assert!(!game.open_foresight(&state, &board, &mut activation));
 }
+
+#[test]
+fn yin_devotion_sacrifices_a_ship_and_allows_sustain() {
+    use ti4_core::{
+        combat::{Battle, Outcome},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "yin".into();
+    state.technology.factions.insert(0, "yin".into());
+    let h = board.tiles().next().unwrap().position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| u.location != Location::Space(h));
+    for (id, owner) in [(10000, 0), (10001, 0), (10002, 1)] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = Location::Space(h);
+        ship.combat_dice = 1;
+        ship.sustain = owner == 1;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1, 1], &[1]], [0, 0]).unwrap();
+    battle.finish_space_round(&mut state, &board).unwrap();
+    assert_eq!(battle.devotion_side(), Some(0));
+    assert!(battle.use_devotion(&state, Some((10002, 10000))).is_err());
+    battle.use_devotion(&state, Some((10000, 10002))).unwrap();
+    assert!(battle.devotion_can_sustain());
+    battle.resolve_devotion_hit(true).unwrap();
+    assert_eq!(battle.sustain_reaction(), Some((1, 10002)));
+    battle.close_sustain_reaction();
+    assert_eq!(battle.outcome(), Outcome::Ongoing);
+    assert_eq!(battle.retreat_stage(), Some(1));
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1], &[1]], [0, 0]).unwrap();
+    battle.finish_space_round(&mut state, &board).unwrap();
+    battle.use_devotion(&state, None).unwrap();
+    assert_eq!(battle.retreat_stage(), Some(1));
+}

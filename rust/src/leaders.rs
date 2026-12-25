@@ -247,6 +247,9 @@ impl Game {
                     battle.disable_harrow();
                 }
             }
+            if self.players[seat].faction == "yin" && self.can_use_faction_ability(seat) {
+                battle.enable_devotion(side);
+            }
             if self.players[seat].faction == "winnu" {
                 if mecatol {
                     self.unlocked_commanders.insert(seat);
@@ -264,7 +267,7 @@ impl Game {
         state: &TacticalState,
         battle: &mut Battle,
     ) {
-        if self.pending_directive().is_some() {
+        if self.pending_directive().is_some() || battle.devotion_target().is_some() {
             return;
         }
         let destroyed = battle.take_destroyed_sides();
