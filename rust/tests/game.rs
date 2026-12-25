@@ -561,6 +561,93 @@ fn conventions_and_travel_ban_apply_both_outcomes() {
 }
 
 #[test]
+fn elected_planet_agendas_apply_to_units_and_values() {
+    use std::collections::BTreeSet;
+    use ti4_core::tactical::{Kind, Location};
+    for alias in ["disarmament", "core_mining", "demilitarized_zone"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let first = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone();
+        let second = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "economic_equality")
+            .unwrap()
+            .clone();
+        game.agenda.deck = vec![second, first];
+        enter_agenda(&board, &mut state, &mut game);
+        let (key, owner) = state
+            .planet_owners
+            .iter()
+            .next()
+            .map(|(k, &s)| (k.clone(), s))
+            .unwrap();
+        let location = Location::Planet {
+            system: key.0,
+            planet: key.1.clone(),
+        };
+        state.units.retain(|_, u| u.location != location);
+        let template = state.units.values().next().unwrap().clone();
+        for (id, kind) in [
+            (10000, Kind::Infantry),
+            (10001, Kind::Infantry),
+            (10002, Kind::Mech),
+            (10003, Kind::Pds),
+        ] {
+            let mut unit = template.clone();
+            unit.id = id;
+            unit.owner = owner;
+            unit.kind = kind;
+            unit.location = location.clone();
+            state.units.insert(id, unit);
+        }
+        let resources = state.production.resources[&key];
+        let goods = *state.production.trade_goods.get(&owner).unwrap_or(&0);
+        for _ in 0..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        game.break_agenda_tie(
+            &mut state,
+            &board,
+            game.speaker,
+            &format!("planet:{}", key.1),
+        )
+        .unwrap();
+        match alias {
+            "disarmament" => {
+                assert!(
+                    !state.units.contains_key(&10000)
+                        && !state.units.contains_key(&10001)
+                        && !state.units.contains_key(&10002)
+                );
+                assert!(state.units.contains_key(&10003));
+                assert_eq!(state.production.trade_goods[&owner], goods + 3);
+            }
+            "core_mining" => {
+                assert_eq!(state.production.resources[&key], resources + 2);
+                assert!(!state.units.contains_key(&10000));
+                assert!(state.units.contains_key(&10001));
+                assert_eq!(state.planet_info[&key].attachments, 1);
+            }
+            _ => {
+                assert!(state.planet_info[&key].blocked);
+                assert!((10000..=10003).all(|id| !state.units.contains_key(&id)));
+            }
+        }
+    }
+}
+
+#[test]
 fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

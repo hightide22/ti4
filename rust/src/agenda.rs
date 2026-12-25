@@ -32,6 +32,11 @@ const SUPPORTED: &[&str] = &[
     "incentive",
     "conventions",
     "travel_ban",
+    "disarmament",
+    "core_mining",
+    "demilitarized_zone",
+    "shared_research",
+    "conscription",
     "mutiny",
     "unconventional",
     "plowshares",
@@ -189,9 +194,10 @@ impl Game {
                 .map(|(i, p)| (format!("player:{i}"), p.faction.clone()))
                 .collect(),
             "Elect Planet" => state
-                .planet_owners
-                .keys()
-                .map(|(_, p)| (format!("planet:{p}"), p.clone()))
+                .planets
+                .values()
+                .flatten()
+                .map(|p| (format!("planet:{p}"), p.clone()))
                 .collect(),
             _ => Vec::new(),
         }
@@ -363,6 +369,72 @@ impl Game {
             .collect();
         match alias {
             "incentive" => self.reveal_bonus_public(if outcome == "for" { 1 } else { 2 }),
+            "disarmament" | "core_mining" | "demilitarized_zone" => {
+                let planet = outcome
+                    .strip_prefix("planet:")
+                    .ok_or("Missing elected planet")?;
+                let system = state
+                    .planets
+                    .iter()
+                    .find_map(|(&h, planets)| planets.contains(planet).then_some(h))
+                    .ok_or("Planet unavailable")?;
+                let key = (system, planet.to_owned());
+                let on_planet = |u: &crate::tactical::Unit| {
+                    matches!(&u.location,
+                    Location::Planet { system: h, planet: p } if *h == system && p == planet)
+                };
+                if alias == "disarmament" {
+                    let destroyed: Vec<_> = state
+                        .units
+                        .values()
+                        .filter(|u| on_planet(u) && matches!(u.kind, Kind::Infantry | Kind::Mech))
+                        .map(|u| u.id)
+                        .collect();
+                    let count = destroyed.len() as u16;
+                    for id in destroyed {
+                        state.units.remove(&id);
+                    }
+                    if let Some(&owner) = state.planet_owners.get(&key) {
+                        *state.production.trade_goods.entry(owner).or_default() += count;
+                    }
+                } else {
+                    let info = state.planet_info.entry(key.clone()).or_default();
+                    info.attachments = info.attachments.saturating_add(1);
+                    if alias == "demilitarized_zone" {
+                        info.blocked = true;
+                        state.units.retain(|_, u| !on_planet(u));
+                    } else {
+                        *state.production.resources.entry(key).or_default() += 2;
+                        if let Some(id) = state
+                            .units
+                            .values()
+                            .find(|u| on_planet(u) && u.kind == Kind::Infantry)
+                            .map(|u| u.id)
+                        {
+                            state.units.remove(&id);
+                        }
+                    }
+                }
+            }
+            "conscription" => state.regulated_conscription = outcome == "for",
+            "shared_research" => {
+                if outcome == "for" {
+                    state.shared_research = true;
+                } else {
+                    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+                    homes.sort_by_key(|t| t.position);
+                    for (seat, home) in homes.into_iter().enumerate() {
+                        if self.reinforcements(state, seat) > 0
+                            && !state
+                                .tokens
+                                .get(&home.position)
+                                .is_some_and(|s| s.contains(&seat))
+                        {
+                            state.tokens.entry(home.position).or_default().insert(seat);
+                        }
+                    }
+                }
+            }
             "conventions" => {
                 if outcome == "for" {
                     state.conventions_of_war = true;
@@ -535,10 +607,11 @@ impl Game {
                     .strip_prefix("planet:")
                     .ok_or("Missing elected planet")?;
                 let key = state
-                    .planet_owners
-                    .keys()
-                    .find(|k| k.1 == planet)
-                    .cloned()
+                    .planets
+                    .iter()
+                    .find_map(|(&h, planets)| {
+                        planets.contains(planet).then(|| (h, planet.to_owned()))
+                    })
                     .ok_or("Planet unavailable")?;
                 *state
                     .production

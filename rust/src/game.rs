@@ -879,6 +879,15 @@ impl Game {
         kind: Kind,
         location: Location,
     ) -> Result<(), &'static str> {
+        if let Location::Planet { system, planet } = &location {
+            if state
+                .planet_info
+                .get(&(*system, planet.clone()))
+                .is_some_and(|p| p.blocked)
+            {
+                return Err("Planet is blocked");
+            }
+        }
         if crate::production::limit(kind).is_some_and(|max| {
             state
                 .units

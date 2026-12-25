@@ -147,13 +147,6 @@ impl TacticalState {
         if count == 0 || count > u32::from(capacity) {
             return Err("Invalid production count");
         }
-        if count < u32::from(capacity)
-            && [Kind::Fighter, Kind::Infantry]
-                .iter()
-                .any(|k| order.units.get(k).copied().unwrap_or(0) % 2 != 0)
-        {
-            return Err("Produce fighters and infantry in pairs unless one slot remains");
-        }
         let blocked = self
             .units
             .values()
@@ -177,7 +170,16 @@ impl TacticalState {
                 .profiles
                 .get(&(owner, kind))
                 .ok_or("Missing unit profile")?;
-            halves += u32::from(profile.cost_halves) * u32::from(quantity);
+            if matches!(kind, Kind::Fighter | Kind::Infantry) && profile.cost_halves == 1 {
+                let purchases = if self.regulated_conscription {
+                    u32::from(quantity)
+                } else {
+                    (u32::from(quantity) + 1) / 2
+                };
+                halves += purchases * 2;
+            } else {
+                halves += u32::from(profile.cost_halves) * u32::from(quantity);
+            }
             if let Some(max) = limit(kind) {
                 let deployed = self
                     .units

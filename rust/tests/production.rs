@@ -92,3 +92,29 @@ fn invalid_order_does_not_spend_resources() {
     assert_eq!(state.units.len(), 1);
     assert!(state.production.exhausted.is_empty());
 }
+
+#[test]
+fn paired_costs_round_each_unit_type_and_conscription_changes_the_rate() {
+    let (board, mut state, h) = setup();
+    let mut fighter = state.production.profiles[&(0, Kind::Infantry)].clone();
+    fighter.capacity_used = 0;
+    state
+        .production
+        .profiles
+        .insert((0, Kind::Fighter), fighter);
+    let _activation = state.activate(&board, 0, h).unwrap();
+    let order = Order {
+        units: BTreeMap::from([(Kind::Infantry, 1), (Kind::Fighter, 1)]),
+        planet: Some("jord".into()),
+        pay_planets: ["jord".into()].into(),
+        trade_goods: 0,
+    };
+    assert_eq!(state.quote_production(0, h, &order).unwrap().cost, 2);
+    let order = Order {
+        units: BTreeMap::from([(Kind::Infantry, 2)]),
+        ..order
+    };
+    assert_eq!(state.quote_production(0, h, &order).unwrap().cost, 1);
+    state.regulated_conscription = true;
+    assert_eq!(state.quote_production(0, h, &order).unwrap().cost, 2);
+}

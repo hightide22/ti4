@@ -140,6 +140,37 @@ fn travel_ban_blocks_only_wormhole_movement() {
 }
 
 #[test]
+fn shared_research_allows_movement_through_nebulae() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .units
+        .insert(1, unit(1, Kind::Carrier, Location::Space(hex(0))));
+    state.terrain.insert(
+        hex(1),
+        Terrain {
+            nebula: true,
+            ..Default::default()
+        },
+    );
+    assert!(state
+        .route(&board, 1, hex(2), &Abilities::default(), false)
+        .is_none());
+    state.shared_research = true;
+    assert_eq!(
+        state
+            .route(&board, 1, hex(2), &Abilities::default(), false)
+            .unwrap(),
+        vec![hex(0), hex(1), hex(2)]
+    );
+    state.units.get_mut(&1).unwrap().location = Location::Space(hex(1));
+    state.units.get_mut(&1).unwrap().move_value = 1;
+    assert!(state
+        .route(&board, 1, hex(2), &Abilities::default(), false)
+        .is_some());
+}
+
+#[test]
 fn pickup_along_route_respects_command_tokens() {
     let board = board();
     let mut state = TacticalState::new(BTreeMap::from([(0, 2)]));

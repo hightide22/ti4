@@ -120,6 +120,10 @@ pub struct TacticalState {
     pub conventions_of_war: bool,
     #[serde(default)]
     pub enforced_travel_ban: bool,
+    #[serde(default)]
+    pub shared_research: bool,
+    #[serde(default)]
+    pub regulated_conscription: bool,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -152,6 +156,8 @@ impl TacticalState {
             technology: Default::default(),
             conventions_of_war: false,
             enforced_travel_ban: false,
+            shared_research: false,
+            regulated_conscription: false,
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,
@@ -263,6 +269,13 @@ impl TacticalState {
             .is_some_and(|p| p.contains(planet))
         {
             return Err("Unknown planet");
+        }
+        if self
+            .planet_info
+            .get(&(activation.target, planet.into()))
+            .is_some_and(|p| p.blocked)
+        {
+            return Err("Planet is blocked");
         }
         let mut friendly = false;
         for u in self.units.values() {
@@ -385,7 +398,7 @@ impl TacticalState {
                 if (enemy
                     && !abilities.light_wave
                     && !(active_effects && self.effects.silence_origin == Some(origin)))
-                    || (terrain.nebula && !abilities.ignore_nebula)
+                    || (terrain.nebula && !abilities.ignore_nebula && !self.shared_research)
                 {
                     continue;
                 }
