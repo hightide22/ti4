@@ -470,7 +470,7 @@ pub struct Game {
     status_pending: Option<BTreeMap<Seat, u8>>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
-    rng: u64,
+    pub(crate) rng: u64,
 }
 
 impl Game {
@@ -817,6 +817,7 @@ impl Game {
             && self.action_secret_windows.is_empty()
             && self.strategy.is_none()
             && self.exploration.pending.is_empty()
+            && self.exploration.trait_choices.is_empty()
             && self.custodians.is_none()
             && self.status_pending.is_none()
             && self
@@ -1224,14 +1225,8 @@ impl Game {
                 continue;
             };
             if let Some(traits) = &info.trait_name {
-                if let Some(trait_name) = traits
-                    .split(',')
-                    .map(str::trim)
-                    .find(|t| matches!(*t, "CULTURAL" | "HAZARDOUS" | "INDUSTRIAL"))
-                {
-                    self.exploration
-                        .draw(seat, system, Some(planet), trait_name, &mut self.rng);
-                }
+                self.exploration
+                    .explore_planet(seat, system, planet, traits, &mut self.rng);
             }
         }
         // Dark Energy Tap explores a frontier token when a ship is in the
@@ -2974,6 +2969,7 @@ impl Game {
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
         if state.fleet_violation().is_some()
+            || !self.exploration.trait_choices.is_empty()
             || self.pending_trade_agreement().is_some()
             || self.has_pending_discards()
             || self.strategy.is_some()
@@ -3051,7 +3047,10 @@ impl Game {
         state: &mut TacticalState,
         choice: Option<&str>,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards() || self.pending_trade_agreement().is_some() {
+        if self.has_pending_discards()
+            || self.pending_trade_agreement().is_some()
+            || !self.exploration.trait_choices.is_empty()
+        {
             return Err("Resolve card discards first");
         }
         let mut game = self.clone();

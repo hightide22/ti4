@@ -1181,6 +1181,42 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
 }
 
 #[test]
+fn multi_trait_planets_choose_one_exploration_deck() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let system = *state.planets.keys().next().unwrap();
+    let mut rng = 42;
+    game.exploration.explore_planet(
+        seat,
+        system,
+        "test".into(),
+        "CULTURAL, HAZARDOUS, INDUSTRIAL",
+        &mut rng,
+    );
+    assert!(game.exploration.pending.is_empty());
+    assert!(!game.can_act(&state));
+    assert!(game
+        .choose_exploration_trait((seat + 1) % game.players.len(), "CULTURAL")
+        .is_err());
+    assert!(game.choose_exploration_trait(seat, "FRONTIER").is_err());
+    game.choose_exploration_trait(seat, "HAZARDOUS").unwrap();
+    assert!(game
+        .exploration
+        .pending
+        .front()
+        .unwrap()
+        .card
+        .trait_name
+        .eq_ignore_ascii_case("HAZARDOUS"));
+    assert!(game.exploration.trait_choices.is_empty());
+    assert!(game.end_turn(&state).is_err());
+    let _ = (&board, &mut state);
+}
+
+#[test]
 fn custodians_are_paid_before_ground_forces_land() {
     use ti4_core::{
         game::Payment,

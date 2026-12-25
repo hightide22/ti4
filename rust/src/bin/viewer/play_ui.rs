@@ -20,6 +20,7 @@ enum Mode {
     Draft,
     Winner,
     Explore,
+    ExploreTrait,
     Custodians,
     HacanAgent(Seat),
     TradeAgreement,
@@ -78,6 +79,7 @@ enum Op {
     StatusScore(String),
     SecretScore(String),
     Explore(String),
+    ExploreTrait(String),
     Unit(Kind),
     Influence,
     Fragment(usize),
@@ -422,6 +424,19 @@ impl PlayUi {
                     format!("Seat {} | Explore: {}", offer.seat + 1, offer.card.name)
                 } else {
                     "Exploration".into()
+                }
+            }
+            Mode::ExploreTrait => {
+                if let Some(choice) = game.exploration.trait_choices.front() {
+                    for trait_name in &choice.traits {
+                        rows.push(row(
+                            trait_name.clone(),
+                            Op::ExploreTrait(trait_name.clone()),
+                        ));
+                    }
+                    format!("Seat {} | Explore {}", choice.seat + 1, choice.planet)
+                } else {
+                    "Choose exploration deck".into()
                 }
             }
             Mode::Custodians => {
@@ -2051,6 +2066,15 @@ impl PlayUi {
                 }
             }
             Op::Explore(choice) if choice == "produce" => self.mode(Mode::Freelancers),
+            Op::ExploreTrait(trait_name) => {
+                if let Some(choice) = game.exploration.trait_choices.front() {
+                    let seat = choice.seat;
+                    match game.choose_exploration_trait(seat, &trait_name) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Explore(choice) => match game.resolve_exploration(state, Some(&choice)) {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
@@ -2304,6 +2328,9 @@ impl PlayUi {
         board: &Board,
         busy: bool,
     ) -> bool {
+        if !game.exploration.trait_choices.is_empty() && !matches!(self.mode, Mode::ExploreTrait) {
+            self.mode(Mode::ExploreTrait);
+        }
         if game.pending_trade_agreement().is_some() && !matches!(self.mode, Mode::TradeAgreement) {
             self.mode(Mode::TradeAgreement);
         }
@@ -2435,7 +2462,7 @@ impl PlayUi {
         }
         if is_key_pressed(KeyCode::Escape) {
             match self.mode.clone() {
-                Mode::TradeAgreement | Mode::PoliticalSecret => {}
+                Mode::TradeAgreement | Mode::PoliticalSecret | Mode::ExploreTrait => {}
                 Mode::Strategies => self.mode(Mode::Idle),
                 Mode::Score(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
@@ -2461,6 +2488,7 @@ impl PlayUi {
                         | Mode::Strategies
                         | Mode::TradeAgreement
                         | Mode::PoliticalSecret
+                        | Mode::ExploreTrait
                         | Mode::Status(_)
                 ))
         {

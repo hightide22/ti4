@@ -167,6 +167,15 @@ impl Bot {
             game.resolve_political_secret(holder, true)?;
             return Ok(true);
         }
+        if let Some(choice) = game.exploration.trait_choices.front() {
+            if choice.seat == human {
+                return Ok(false);
+            }
+            let seat = choice.seat;
+            let trait_name = choice.traits[0].clone();
+            game.choose_exploration_trait(seat, &trait_name)?;
+            return Ok(true);
+        }
         if let Some((seat, cards)) = game.starting_secret_choice() {
             if seat == human {
                 return Ok(false);

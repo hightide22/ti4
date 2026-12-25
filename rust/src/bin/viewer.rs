@@ -136,6 +136,7 @@ async fn main() {
     let political_smoke = args.iter().any(|a| a == "--political-secret-smoke-test");
     let convoys_smoke = args.iter().any(|a| a == "--convoys-smoke-test");
     let terraform_smoke = args.iter().any(|a| a == "--terraform-smoke-test");
+    let trait_smoke = args.iter().any(|a| a == "--exploration-trait-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -218,6 +219,7 @@ async fn main() {
         || political_smoke
         || convoys_smoke
         || terraform_smoke
+        || trait_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -2883,6 +2885,36 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-indoctrination-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if trait_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Trait smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                let system = *tactical.planets.keys().next().unwrap();
+                let mut rng = 42;
+                g.exploration.explore_planet(
+                    seat,
+                    system,
+                    "Test planet".into(),
+                    "CULTURAL, HAZARDOUS, INDUSTRIAL",
+                    &mut rng,
+                );
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-exploration-trait-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

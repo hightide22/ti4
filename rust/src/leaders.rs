@@ -19,6 +19,7 @@ impl Game {
             && self.strategy.is_none()
             && self.custodians.is_none()
             && self.exploration.pending.is_empty()
+            && self.exploration.trait_choices.is_empty()
             && !self.has_pending_discards()
             && self.action_secret_window().is_none()
             && state.active.is_none()

@@ -46,6 +46,7 @@ impl Game {
             || state.active.is_some()
             || self.custodians.is_some()
             || !self.exploration.pending.is_empty()
+            || !self.exploration.trait_choices.is_empty()
             || partner == active
             || partner >= self.players.len()
             || self.traded_with.contains(&partner)

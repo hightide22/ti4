@@ -30,6 +30,14 @@ pub struct Offer {
     pub card: Card,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TraitChoice {
+    pub seat: Seat,
+    pub system: Hex,
+    pub planet: String,
+    pub traits: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Decks {
     pub decks: BTreeMap<String, Vec<Card>>,
@@ -37,9 +45,41 @@ pub struct Decks {
     pub fragments: BTreeMap<Seat, Vec<Card>>,
     pub pending: VecDeque<Offer>,
     pub face_up: Vec<Offer>,
+    #[serde(default)]
+    pub trait_choices: VecDeque<TraitChoice>,
 }
 
 impl Decks {
+    /// A planet with multiple traits lets its controller choose the deck.
+    pub fn explore_planet(
+        &mut self,
+        seat: Seat,
+        system: Hex,
+        planet: String,
+        traits: &str,
+        rng: &mut u64,
+    ) {
+        let mut options: Vec<String> = Vec::new();
+        for name in traits.split(',').map(str::trim) {
+            let name = name.to_uppercase();
+            if matches!(name.as_str(), "CULTURAL" | "HAZARDOUS" | "INDUSTRIAL")
+                && !options.contains(&name)
+            {
+                options.push(name);
+            }
+        }
+        match options.as_slice() {
+            [] => (),
+            [trait_name] => self.draw(seat, system, Some(planet), trait_name, rng),
+            _ => self.trait_choices.push_back(TraitChoice {
+                seat,
+                system,
+                planet,
+                traits: options,
+            }),
+        }
+    }
+
     pub fn load(resources: &Path) -> Result<Self, String> {
         let mut result = Self::default();
         for file in ["explores.json", "codex3.json"] {
@@ -98,6 +138,32 @@ impl Decks {
                 .or_default()
                 .push(offer.card),
         }
+    }
+}
+
+impl crate::game::Game {
+    pub fn choose_exploration_trait(
+        &mut self,
+        seat: Seat,
+        trait_name: &str,
+    ) -> Result<(), &'static str> {
+        let choice = self
+            .exploration
+            .trait_choices
+            .front()
+            .ok_or("No exploration trait choice")?;
+        if choice.seat != seat || !choice.traits.iter().any(|t| t == trait_name) {
+            return Err("Invalid exploration trait");
+        }
+        let choice = self.exploration.trait_choices.pop_front().unwrap();
+        self.exploration.draw(
+            seat,
+            choice.system,
+            Some(choice.planet),
+            trait_name,
+            &mut self.rng,
+        );
+        Ok(())
     }
 }
 
