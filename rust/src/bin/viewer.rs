@@ -97,6 +97,7 @@ async fn main() {
     let action_discard_smoke = args.iter().any(|a| a == "--action-discard-smoke-test");
     let mitosis_smoke = args.iter().any(|a| a == "--mitosis-smoke-test");
     let fleet_smoke = args.iter().any(|a| a == "--fleet-smoke-test");
+    let munitions_smoke = args.iter().any(|a| a == "--munitions-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -158,6 +159,7 @@ async fn main() {
         || action_discard_smoke
         || mitosis_smoke
         || fleet_smoke
+        || munitions_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -1076,7 +1078,61 @@ async fn main() {
         } else {
             Vec::new()
         };
-        let combat_input = combat_menu || fire_team.is_some() || skilled_retreat.is_some();
+        let munitions_side = battle
+            .as_ref()
+            .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
+        let combat_input = combat_menu
+            || fire_team.is_some()
+            || skilled_retreat.is_some()
+            || munitions_side.is_some();
+        if !combat_input && is_key_pressed(KeyCode::U) {
+            if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                if let Some(side) = (0..2).find(|&s| g.can_use_munitions(&tactical, b, s)) {
+                    match g.use_munitions(&mut tactical, b, side) {
+                        Ok(()) => {
+                            fire_team_selected.clear();
+                            fire_team_cursor = 0;
+                            notice = "Munitions Reserves paid. Roll combat dice".into();
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
+        }
+        if let Some(side) = munitions_side {
+            let count = battle
+                .as_ref()
+                .and_then(|b| b.munitions_dice(side))
+                .map_or(0, |d| d.len());
+            if count > 0 {
+                fire_team_cursor %= count;
+                if is_key_pressed(KeyCode::Down) {
+                    fire_team_cursor = (fire_team_cursor + 1) % count;
+                }
+                if is_key_pressed(KeyCode::Up) {
+                    fire_team_cursor = (fire_team_cursor + count - 1) % count;
+                }
+                if is_key_pressed(KeyCode::Space) && !fire_team_selected.remove(&fire_team_cursor) {
+                    fire_team_selected.insert(fire_team_cursor);
+                }
+            }
+            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::D) {
+                if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                    if is_key_pressed(KeyCode::D) {
+                        fire_team_selected.clear();
+                    }
+                    let rolls: Vec<_> = fire_team_selected.iter().map(|_| g.roll_d10()).collect();
+                    match b.reroll_munitions(side, &fire_team_selected, &rolls) {
+                        Ok(()) => {
+                            fire_team_selected.clear();
+                            fire_team_cursor = 0;
+                            notice = "Munitions Reserves resolved".into();
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
+        }
         if combat_menu {
             if is_key_pressed(KeyCode::Escape) {
                 combat_menu = false;
@@ -2062,6 +2118,11 @@ async fn main() {
                 } else {
                     "Enter: resolve battle"
                 }
+            } else if game
+                .as_ref()
+                .is_some_and(|g| (0..2).any(|s| g.can_use_munitions(&tactical, b, s)))
+            {
+                "U: Munitions Reserves (2 trade goods) | R: roll | K: cards"
             } else if b.pending(0) != Some(0) || b.pending(1) != Some(0) {
                 "Click unit | S: sustain | D: destroy | K: cards"
             } else {
@@ -2190,6 +2251,40 @@ async fn main() {
             }
             draw_text(
                 "Up/Down: select | Space: toggle | Enter: reroll | Escape: cancel",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
+        if let Some(side) = munitions_side {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("MUNITIONS RESERVES", 32.0, 45.0, 28.0, SKYBLUE);
+            if let Some(dice) = battle.as_ref().and_then(|b| b.munitions_dice(side)) {
+                for (i, die) in dice.iter().enumerate() {
+                    draw_text(
+                        &format!(
+                            "{} [{}] Die {} | {} | {}+ | {}",
+                            if i == fire_team_cursor { ">" } else { " " },
+                            if fire_team_selected.contains(&i) {
+                                "x"
+                            } else {
+                                " "
+                            },
+                            i + 1,
+                            die.value,
+                            die.threshold,
+                            if die.hit() { "hit" } else { "miss" }
+                        ),
+                        32.0,
+                        110.0 + i as f32 * 25.0,
+                        18.0,
+                        if i == fire_team_cursor { GOLD } else { WHITE },
+                    );
+                }
+            }
+            draw_text(
+                "Up/Down: select | Space: toggle | Enter: reroll | D: keep all",
                 32.0,
                 size.y - 30.0,
                 20.0,
@@ -2408,6 +2503,49 @@ async fn main() {
                         .join("rust-invasion-card-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if munitions_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Munitions smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "letnev".into();
+                tactical.production.trade_goods.insert(0, 2);
+                let system = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind.is_ship())
+                    .unwrap()
+                    .clone();
+                tactical.units.clear();
+                ship.kind = Kind::Cruiser;
+                ship.location = Location::Space(system);
+                ship.combat_hits_on = 8;
+                ship.combat_dice = 1;
+                ship.id = 1;
+                ship.owner = 0;
+                tactical.units.insert(1, ship.clone());
+                ship.id = 2;
+                ship.owner = 1;
+                tactical.units.insert(2, ship);
+                let mut b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                b.decline_retreat(1).unwrap();
+                b.decline_retreat(0).unwrap();
+                g.use_munitions(&mut tactical, &mut b, 0).unwrap();
+                b.roll([&[3], &[4]], [0, 0]).unwrap();
+                battle = Some(b);
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-munitions-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

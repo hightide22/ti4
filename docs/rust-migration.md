@@ -43,6 +43,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Naaz-Rokha Fabrication exchanges one fragment for a command token or two matching fragments for a relic. Choose the command pool when exchanging one fragment.
 - Arborec Mitosis places an infantry at the start of the status phase. You may deploy a mech instead. Arborec ground units contribute production, and infantry requires ground production.
 - Fleet limits apply when movement ends and after command-pool changes. Choose which excess ships to return to reinforcements. Letnev Armada adds two to the fleet limit.
+- During space combat, press **U** to spend two trade goods on Letnev Munitions Reserves. Roll normally, then select any dice to reroll.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Component actions also support Frontline Deployment, Rise of a Messiah, Industrial Initiative, Mining Initiative, Economic Initiative, Forward Supply Base, Unexpected Action, Ghost Ship, and Cripple Defenses. Select any required target and press **Enter** to resolve the card.

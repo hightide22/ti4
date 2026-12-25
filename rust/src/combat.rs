@@ -42,11 +42,21 @@ pub enum Outcome {
 pub struct GroundDie {
     pub value: u8,
     pub threshold: i16,
+    pub extra_hits_on_nine: bool,
 }
 
 impl GroundDie {
     pub fn hit(self) -> bool {
         i16::from(self.value) >= self.threshold
+    }
+
+    fn hits(self) -> u32 {
+        u32::from(self.hit())
+            + if self.extra_hits_on_nine && self.value >= 9 {
+                2
+            } else {
+                0
+            }
     }
 }
 
@@ -78,6 +88,8 @@ pub struct Battle {
     played_cards: BTreeSet<(usize, String)>,
     direct_hit_immune: BTreeSet<UnitId>,
     ground_rolls: Option<[Vec<GroundDie>; 2]>,
+    space_rolls: Option<[Vec<GroundDie>; 2]>,
+    munitions: [bool; 2],
     skilled_retreat: bool,
     retreat_draw: bool,
 }
@@ -228,6 +240,8 @@ impl Battle {
             played_cards: BTreeSet::new(),
             direct_hit_immune: BTreeSet::new(),
             ground_rolls: None,
+            space_rolls: None,
+            munitions: [false; 2],
             skilled_retreat: false,
             retreat_draw: false,
         })
@@ -362,6 +376,64 @@ impl Battle {
             return None;
         }
         self.ground_rolls.as_ref().map(|r| r[side].as_slice())
+    }
+
+    pub fn can_use_munitions(&self, side: usize) -> bool {
+        side < 2
+            && self.space
+            && !self.barrage_pending
+            && self.retreat_stage.is_none()
+            && !self.round_end_pending
+            && self.pending == [0; 2]
+            && self.last_sustain.is_none()
+            && self.outcome() == Outcome::Ongoing
+            && !self.munitions[side]
+    }
+
+    pub(crate) fn enable_munitions(&mut self, side: usize) -> Result<(), &'static str> {
+        if !self.can_use_munitions(side) {
+            return Err("Munitions Reserves unavailable");
+        }
+        self.munitions[side] = true;
+        Ok(())
+    }
+
+    pub fn munitions_dice(&self, side: usize) -> Option<&[GroundDie]> {
+        if side > 1 || !self.munitions[side] {
+            return None;
+        }
+        self.space_rolls
+            .as_ref()
+            .map(|rolls| rolls[side].as_slice())
+    }
+
+    pub fn reroll_munitions(
+        &mut self,
+        side: usize,
+        selected: &BTreeSet<usize>,
+        values: &[u8],
+    ) -> Result<(), &'static str> {
+        let dice = self
+            .munitions_dice(side)
+            .ok_or("Munitions Reserves unavailable")?;
+        if selected.iter().any(|&i| i >= dice.len())
+            || values.len() != selected.len()
+            || values.iter().any(|v| !(1..=10).contains(v))
+        {
+            return Err("Choose valid combat dice");
+        }
+        let rolls = self.space_rolls.as_mut().unwrap();
+        for (&index, &value) in selected.iter().zip(values) {
+            rolls[side][index].value = value;
+        }
+        let hits = rolls
+            .each_ref()
+            .map(|dice| dice.iter().map(|d| d.hits()).sum::<u32>());
+        for side in 0..2 {
+            self.pending[side] = hits[1 - side].min(self.hit_points(side));
+        }
+        self.munitions[side] = false;
+        Ok(())
     }
 
     pub fn validate_fire_team(
@@ -507,6 +579,7 @@ impl Battle {
         self.retreat = Some((side, destination));
         self.retreat_stage = None;
         self.skilled_retreat = true;
+        self.munitions = [false; 2];
         self.round_end_pending = true;
         Ok(())
     }
@@ -544,10 +617,11 @@ impl Battle {
         state: &mut TacticalState,
         board: &Board,
     ) -> Result<Option<(Seat, Hex)>, &'static str> {
-        if !self.round_end_pending || self.pending != [0, 0] {
+        if !self.round_end_pending || self.pending != [0, 0] || self.munitions.iter().any(|&v| v) {
             return Err("Space round is not ready");
         }
         self.round_end_pending = false;
+        self.space_rolls = None;
         let announced = self.retreat.take();
         if self.outcome() != Outcome::Ongoing {
             return Ok(None);
@@ -688,11 +762,18 @@ impl Battle {
     }
 
     pub fn round_needs_finish(&self) -> bool {
-        self.round_end_pending && self.pending == [0, 0] && self.last_sustain.is_none()
+        self.round_end_pending
+            && self.pending == [0, 0]
+            && self.last_sustain.is_none()
+            && !self.munitions.iter().any(|&v| v)
     }
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
-        if side > 1 || self.barrage_pending || self.outcome() != Outcome::Ongoing {
+        if side > 1
+            || self.barrage_pending
+            || (self.space_rolls.is_some() && self.munitions.iter().any(|&v| v))
+            || self.outcome() != Outcome::Ongoing
+        {
             return Err("Combat card unavailable");
         }
         if self.played_cards.contains(&(side, name.to_owned())) {
@@ -858,6 +939,7 @@ impl Battle {
                     };
                     let die = GroundDie {
                         value: *rolls.next().unwrap(),
+                        extra_hits_on_nine: self.extra_hits_on_nine.contains(id),
                         threshold: i16::from(unit.hits_on)
                             - i16::from(modifiers[side])
                             - i16::from(self.bonus[side])
@@ -869,15 +951,8 @@ impl Battle {
                             })
                             - i16::from(fighter_bonus),
                     };
-                    if !self.space {
-                        ground_rolls[side].push(die);
-                    }
-                    if die.hit() {
-                        hits[side] += 1;
-                    }
-                    if die.value >= 9 && self.extra_hits_on_nine.contains(id) {
-                        hits[side] += 2;
-                    }
+                    ground_rolls[side].push(die);
+                    hits[side] += die.hits();
                 }
             }
         }
@@ -890,6 +965,8 @@ impl Battle {
         }
         self.round += 1;
         self.played_cards.clear();
+        self.space_rolls =
+            (self.space && self.munitions.iter().any(|&v| v)).then_some(ground_rolls.clone());
         self.ground_rolls = (!self.space).then_some(ground_rolls);
         self.round_end_pending = self.space;
         Ok(())
@@ -901,7 +978,11 @@ impl Battle {
         id: UnitId,
         sustain: bool,
     ) -> Result<(), &'static str> {
-        if side > 1 || self.pending[side] == 0 || self.last_sustain.is_some() {
+        if side > 1
+            || self.pending[side] == 0
+            || self.last_sustain.is_some()
+            || self.munitions.iter().any(|&v| v)
+        {
             return Err("No hit to assign");
         }
         let unit = self.sides[side].get(&id).ok_or("Unknown combatant")?;
@@ -920,5 +1001,56 @@ impl Battle {
         self.pending[side] -= 1;
         self.ground_rolls = None;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod munitions_tests {
+    use super::*;
+    use crate::tactical::{Kind, Unit};
+
+    #[test]
+    fn reroll_updates_hits_before_casualties() {
+        let system = Hex { q: 0, r: 0 };
+        let mut state = TacticalState::new(BTreeMap::new());
+        for (id, owner) in [(1, 0), (2, 1)] {
+            state.units.insert(
+                id,
+                Unit {
+                    id,
+                    owner,
+                    kind: Kind::Cruiser,
+                    location: Location::Space(system),
+                    move_value: 1,
+                    capacity: 0,
+                    capacity_used: 1,
+                    combat_hits_on: 8,
+                    combat_dice: 1,
+                    sustain: false,
+                    damaged: false,
+                },
+            );
+        }
+        let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+        battle.decline_retreat(1).unwrap();
+        battle.decline_retreat(0).unwrap();
+        battle.enable_munitions(0).unwrap();
+        assert!(battle.enable_munitions(0).is_err());
+        battle.roll([&[2], &[10]], [0, 0]).unwrap();
+        assert_eq!(battle.pending(0), Some(1));
+        assert!(battle.assign_hit(0, 1, false).is_err());
+        assert!(battle.reroll_munitions(0, &[2].into(), &[9]).is_err());
+        battle.reroll_munitions(0, &[0].into(), &[9]).unwrap();
+        assert_eq!(battle.pending(1), Some(1));
+        assert!(battle.munitions_dice(0).is_none());
+        battle.assign_hit(0, 1, false).unwrap();
+        battle.assign_hit(1, 2, false).unwrap();
+        battle
+            .finish_space_round(
+                &mut state,
+                &Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"}]}"#).unwrap(),
+            )
+            .unwrap();
+        assert_eq!(battle.outcome(), Outcome::MutualDestruction);
     }
 }

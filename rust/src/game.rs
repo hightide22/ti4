@@ -1765,6 +1765,40 @@ impl Game {
         Ok(())
     }
 
+    pub fn can_use_munitions(
+        &self,
+        state: &TacticalState,
+        battle: &crate::combat::Battle,
+        side: usize,
+    ) -> bool {
+        battle.owner(side).is_some_and(|seat| {
+            self.players[seat].faction == "letnev"
+                && state
+                    .production
+                    .trade_goods
+                    .get(&seat)
+                    .copied()
+                    .unwrap_or(0)
+                    >= 2
+                && battle.can_use_munitions(side)
+        })
+    }
+
+    pub fn use_munitions(
+        &mut self,
+        state: &mut TacticalState,
+        battle: &mut crate::combat::Battle,
+        side: usize,
+    ) -> Result<(), &'static str> {
+        if !self.can_use_munitions(state, battle, side) {
+            return Err("Munitions Reserves unavailable");
+        }
+        let seat = battle.owner(side).unwrap();
+        battle.enable_munitions(side)?;
+        *state.production.trade_goods.get_mut(&seat).unwrap() -= 2;
+        Ok(())
+    }
+
     pub fn combat_card(
         &mut self,
         state: &mut TacticalState,
