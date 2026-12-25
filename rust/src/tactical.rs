@@ -86,6 +86,9 @@ pub struct Abilities {
     pub pass_supernova: bool,
     pub ignore_nebula: bool,
     pub exit_activated: bool,
+    pub slipstream: bool,
+    pub quantum_entanglement: bool,
+    pub enter_supernova: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -356,7 +359,24 @@ impl TacticalState {
                 && (second.contains("ALPHA") || second.contains("BETA")))
     }
 
-    fn movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
+    fn movement_adjacent(&self, board: &Board, hex: Hex, quantum_entanglement: bool) -> Vec<Hex> {
+        let mut result = self.base_movement_adjacent(board, hex);
+        let holes = self.terrain_at(hex).wormholes;
+        if quantum_entanglement && (holes.contains("ALPHA") || holes.contains("BETA")) {
+            for tile in board.tiles() {
+                let other = self.terrain_at(tile.position).wormholes;
+                if tile.position != hex
+                    && !result.contains(&tile.position)
+                    && (other.contains("ALPHA") || other.contains("BETA"))
+                {
+                    result.push(tile.position);
+                }
+            }
+        }
+        result
+    }
+
+    fn base_movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
         if !self.enforced_travel_ban || self.wormhole_reconstruction {
             return self.adjacent(board, hex);
         }
@@ -412,8 +432,13 @@ impl TacticalState {
             unit.move_value as usize
         };
         let active_effects = self.active.is_some_and(|(owner, _)| owner == unit.owner);
+        let slipstream = abilities.slipstream
+            && (board.get(origin).is_some_and(|t| t.id == "51")
+                || start_terrain.wormholes.contains("ALPHA")
+                || start_terrain.wormholes.contains("BETA"));
         let budget = base
             + usize::from(use_gravity_drive)
+            + usize::from(slipstream)
             + usize::from(active_effects && self.effects.flank_speed);
         let mut queue = VecDeque::from([(vec![origin], start_terrain.gravity_rift)]);
         let mut seen = BTreeSet::from([(origin, start_terrain.gravity_rift)]);
@@ -422,9 +447,14 @@ impl TacticalState {
                 continue;
             }
             let current = *path.last()?;
-            for next in self.movement_adjacent(board, current) {
+            for next in self.movement_adjacent(board, current, abilities.quantum_entanglement) {
                 let terrain = self.terrain_at(next);
-                if (terrain.supernova && (!abilities.pass_supernova || next == target))
+                if (terrain.supernova
+                    && if next == target {
+                        !abilities.enter_supernova
+                    } else {
+                        !abilities.pass_supernova
+                    })
                     || (terrain.asteroid && !abilities.antimass)
                 {
                     continue;
@@ -576,6 +606,19 @@ impl Activation {
                 owner == self.owner
                     && key.0 == self.target
                     && !self.before.planet_owners.contains_key(*key)
+            })
+            .map(|(key, _)| key.clone())
+            .collect()
+    }
+    /// Planets gained from either neutral space or another player.
+    pub fn gained_control(&self, state: &TacticalState) -> Vec<(Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter(|(key, &owner)| {
+                owner == self.owner
+                    && key.0 == self.target
+                    && self.before.planet_owners.get(*key) != Some(&owner)
             })
             .map(|(key, _)| key.clone())
             .collect()

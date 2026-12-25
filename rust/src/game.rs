@@ -1234,10 +1234,16 @@ impl Game {
             .complete_action(state.technology.has(self.turns.active(), "fl"))?;
         let activation_target = activation.target();
         let new_planets = activation.newly_controlled(state);
+        let gained_planets = activation.gained_control(state);
         let seat = self.turns.active();
         self.return_play_area_notes(seat, &activation);
         self.return_ceasefire(&activation);
         activation.finish(state);
+        if self.players[seat].faction == "saar" {
+            for _ in &gained_planets {
+                state.production.gain_trade_goods(seat, 1);
+            }
+        }
         for (system, planet) in new_planets {
             if self.agenda.owned_by("minister_exploration", seat) {
                 state.production.gain_trade_goods(seat, 1);
@@ -3345,12 +3351,14 @@ impl Game {
         } else {
             home.position
         };
-        if !state.planets.get(&home_hex).is_some_and(|planets| {
-            !planets.is_empty()
-                && planets
-                    .iter()
-                    .all(|p| state.planet_owners.get(&(home_hex, p.clone())) == Some(&seat))
-        }) {
+        if self.players[seat].faction != "nekro"
+            && !state.planets.get(&home_hex).is_some_and(|planets| {
+                !planets.is_empty()
+                    && planets
+                        .iter()
+                        .all(|p| state.planet_owners.get(&(home_hex, p.clone())) == Some(&seat))
+            })
+        {
             return Err("Control all home planets to score a public objective");
         }
         let cost = objectives::requirement(alias, state, board, seat)

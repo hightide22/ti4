@@ -128,10 +128,16 @@ impl Research {
     }
 
     pub fn movement(&self, seat: Seat) -> Abilities {
+        let faction = self.factions.get(&seat).map(String::as_str);
         Abilities {
             antimass: self.has(seat, "amd"),
             light_wave: self.has(seat, "lwd"),
             gravity_drive: self.has(seat, "gd"),
+            slipstream: faction == Some("ghost"),
+            quantum_entanglement: faction == Some("ghost"),
+            ignore_nebula: faction == Some("empyrean"),
+            pass_supernova: faction == Some("muaat"),
+            enter_supernova: self.has(seat, "mr"),
             ..Abilities::default()
         }
     }

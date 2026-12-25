@@ -616,7 +616,7 @@ impl Battle {
             let terrain = state.terrain.get(h).cloned().unwrap_or_default();
             !terrain.nebula
                 && (!terrain.asteroid || abilities.antimass)
-                && (!terrain.supernova || abilities.pass_supernova)
+                && (!terrain.supernova || abilities.enter_supernova)
                 && !state.units.values().any(|u| {
                     u.owner != owner && u.kind.is_ship() && u.location == Location::Space(*h)
                 })

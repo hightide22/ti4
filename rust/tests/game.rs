@@ -1187,6 +1187,36 @@ fn terraform_attaches_to_a_non_home_planet_and_stays_in_play() {
 }
 
 #[test]
+fn saar_scavenge_triggers_on_enemy_control_without_exploring() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let enemy = (seat + 1) % game.players.len();
+    game.players[seat].faction = "saar".into();
+    let key = state
+        .planets
+        .iter()
+        .filter(|(h, _)| board.get(**h).is_some_and(|t| t.faction.is_none()))
+        .flat_map(|(&h, ps)| ps.iter().map(move |p| (h, p.clone())))
+        .find(|k| !state.planet_owners.contains_key(k) && k.1 != "mr")
+        .unwrap();
+    state.planet_owners.insert(key.clone(), enemy);
+    let before = state
+        .production
+        .trade_goods
+        .get(&seat)
+        .copied()
+        .unwrap_or(0);
+    let activation = game.activate(&mut state, &board, key.0).unwrap();
+    state.planet_owners.insert(key, seat);
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert_eq!(state.production.trade_goods[&seat], before + 1);
+    assert!(game.exploration.pending.is_empty());
+}
+
+#[test]
 fn pillage_reacts_to_transactions_and_respects_promise_of_protection() {
     use ti4_core::{
         game::TradeOffer,

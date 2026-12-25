@@ -169,6 +169,69 @@ fn wormhole_reconstruction_connects_alpha_and_beta_even_with_travel_ban() {
 }
 
 #[test]
+fn faction_movement_distinguishes_wormholes_nebulae_and_supernovas() {
+    let board = board();
+    let mut state = TacticalState::new(BTreeMap::new());
+    let mut ship = unit(1, Kind::Carrier, Location::Space(hex(0)));
+    ship.move_value = 1;
+    state.units.insert(1, ship);
+    for (h, hole) in [(hex(0), "ALPHA"), (hex(2), "BETA")] {
+        state.terrain.insert(
+            h,
+            Terrain {
+                wormholes: [hole.into()].into(),
+                ..Default::default()
+            },
+        );
+    }
+    state.enforced_travel_ban = true;
+    state.technology.factions.insert(0, "ghost".into());
+    let ghost = state.technology.movement(0);
+    assert_eq!(
+        state.route(&board, 1, hex(2), &ghost, false),
+        Some(vec![hex(0), hex(2)])
+    );
+    state.terrain.remove(&hex(0));
+    state.terrain.remove(&hex(2));
+    state.terrain.insert(
+        hex(1),
+        Terrain {
+            supernova: true,
+            ..Default::default()
+        },
+    );
+    state.units.get_mut(&1).unwrap().move_value = 2;
+    state.technology.factions.insert(0, "muaat".into());
+    let muaat = state.technology.movement(0);
+    assert!(state.route(&board, 1, hex(2), &muaat, false).is_some());
+    assert!(state.route(&board, 1, hex(1), &muaat, false).is_none());
+    state.technology.factions.insert(0, "nekro".into());
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("mr".into());
+    let magmus = state.technology.movement(0);
+    assert!(state.route(&board, 1, hex(1), &magmus, false).is_some());
+    assert!(state.route(&board, 1, hex(2), &magmus, false).is_none());
+    state.terrain.insert(
+        hex(1),
+        Terrain {
+            nebula: true,
+            ..Default::default()
+        },
+    );
+    state.technology.factions.insert(0, "empyrean".into());
+    assert!(state
+        .route(&board, 1, hex(2), &state.technology.movement(0), false)
+        .is_some());
+    assert!(state
+        .route(&board, 1, hex(2), &Abilities::default(), false)
+        .is_none());
+}
+
+#[test]
 fn shared_research_allows_movement_through_nebulae() {
     let board = board();
     let mut state = TacticalState::new(BTreeMap::new());
