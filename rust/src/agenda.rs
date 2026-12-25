@@ -61,6 +61,7 @@ const SUPPORTED: &[&str] = &[
     "cladenstine",
     "rearmament",
     "arms_reduction",
+    "articles_war",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -401,6 +402,7 @@ impl Game {
             "travel_ban" => state.enforced_travel_ban = false,
             "wormhole_recon" => state.wormhole_reconstruction = false,
             "shared_research" => state.shared_research = false,
+            "articles_war" => state.articles_of_war = false,
             "conscription" => state.regulated_conscription = false,
             "core_mining"
             | "demilitarized_zone"
@@ -706,6 +708,15 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "articles_war" => {
+                if outcome == "for" {
+                    state.articles_of_war = true;
+                } else {
+                    for seat in for_voters {
+                        state.production.gain_trade_goods(seat, 3);
+                    }
+                }
+            }
             "arms_reduction" => {
                 if outcome == "for" {
                     for seat in 0..self.players.len() {

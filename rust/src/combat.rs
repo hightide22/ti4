@@ -71,6 +71,9 @@ pub struct Battle {
     unit_bonus: BTreeMap<UnitId, i8>,
     flagship_ids: [Option<UnitId>; 2],
     mentak_suppression: [bool; 2],
+    mentak_mechs: [BTreeSet<UnitId>; 2],
+    jolnar_mechs: [BTreeSet<UnitId>; 2],
+    jolnar_infantry: [BTreeSet<UnitId>; 2],
     extra_hits_on_nine: BTreeSet<UnitId>,
     repair_at_round_start: BTreeSet<UnitId>,
     fighter_bonus: [i8; 2],
@@ -224,6 +227,9 @@ impl Battle {
             unit_bonus: BTreeMap::new(),
             flagship_ids: [None; 2],
             mentak_suppression: [false; 2],
+            mentak_mechs: Default::default(),
+            jolnar_mechs: Default::default(),
+            jolnar_infantry: Default::default(),
             extra_hits_on_nine: BTreeSet::new(),
             repair_at_round_start: BTreeSet::new(),
             fighter_bonus: [0; 2],
@@ -274,12 +280,19 @@ impl Battle {
         } else {
             0
         };
+        let mech_support = i16::from(
+            self.jolnar_infantry[side].contains(&id)
+                && self.jolnar_mechs[side]
+                    .iter()
+                    .any(|m| self.sides[side].contains_key(m)),
+        );
         Some(
             i16::from(unit.hits_on)
                 - i16::from(modifier)
                 - i16::from(self.bonus[side])
                 - i16::from(self.faction_bonus[side])
                 - i16::from(flagship)
+                - mech_support
                 - i16::from(fighter),
         )
     }
@@ -336,6 +349,9 @@ impl Battle {
 
     fn set_unit_modifiers(&mut self, state: &TacticalState, system: Hex) {
         use crate::tactical::Kind;
+        self.mentak_mechs = Default::default();
+        self.jolnar_mechs = Default::default();
+        self.jolnar_infantry = Default::default();
         self.flagship_ids = self.owners.map(|owner| {
             owner.and_then(|seat| {
                 state
@@ -354,9 +370,23 @@ impl Battle {
                 .and_then(|s| state.technology.factions.get(&s))
                 .map(String::as_str);
             self.mentak_suppression[side] = self.space && faction == Some("mentak");
+            let has_mech = !self.space
+                && !state.articles_of_war
+                && self.sides[side]
+                    .keys()
+                    .any(|id| state.units[id].kind == Kind::Mech);
             for (id, unit) in &mut self.sides[side] {
                 let kind = state.units[id].kind;
                 match (faction, kind) {
+                    (Some("mentak"), Kind::Mech) if has_mech => {
+                        self.mentak_mechs[side].insert(*id);
+                    }
+                    (Some("jolnar"), Kind::Mech) if has_mech => {
+                        self.jolnar_mechs[side].insert(*id);
+                    }
+                    (Some("jolnar"), Kind::Infantry) if has_mech => {
+                        self.jolnar_infantry[side].insert(*id);
+                    }
                     (Some("sardakk"), k)
                         if self.space
                             && self.flagship_ids[side].is_some()
@@ -389,6 +419,9 @@ impl Battle {
         unit.sustain
             && !unit.damaged
             && !(self.mentak_suppression[1 - side] && self.flagship_present(1 - side))
+            && !self.mentak_mechs[1 - side]
+                .iter()
+                .any(|id| self.sides[1 - side].contains_key(id))
     }
 
     fn hit_points(&self, side: usize) -> u32 {

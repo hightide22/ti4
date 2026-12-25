@@ -2,6 +2,54 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn ground_mechs_modify_combat_until_destroyed_and_articles_disable_them() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state.technology.factions.insert(0, "jolnar".into());
+    state.technology.factions.insert(1, "mentak".into());
+    for (id, owner, kind) in [
+        (1, 0, Kind::Infantry),
+        (2, 0, Kind::Mech),
+        (3, 1, Kind::Mech),
+    ] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind,
+                location: Location::Planet {
+                    system: h,
+                    planet: "test".into(),
+                },
+                move_value: 0,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 6,
+                combat_dice: 1,
+                sustain: kind == Kind::Mech,
+            },
+        );
+    }
+    let mut battle = Battle::ground(&state, h, "test", 0).unwrap().unwrap();
+    assert_eq!(battle.hit_threshold(0, 1), Some(6));
+    battle.roll([&[1, 1], &[10]], [0, 0]).unwrap();
+    assert!(battle.assign_hit(0, 2, true).is_err());
+    battle.assign_hit(0, 2, false).unwrap();
+    assert_eq!(battle.hit_threshold(0, 1), Some(7));
+    state.articles_of_war = true;
+    let mut battle = Battle::ground(&state, h, "test", 0).unwrap().unwrap();
+    assert_eq!(battle.hit_threshold(0, 1), Some(7));
+    battle.roll([&[1, 1], &[10]], [0, 0]).unwrap();
+    battle.assign_hit(0, 2, true).unwrap();
+}
+
+#[test]
 fn simultaneous_hits_allow_sustain_then_destruction() {
     let unit = Combatant {
         hits_on: 5,

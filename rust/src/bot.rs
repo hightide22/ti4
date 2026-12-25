@@ -346,12 +346,14 @@ impl Bot {
                 .values()
                 .filter(|u| u.owner == seat && u.kind == Kind::Mech)
                 .count();
-            let kind =
-                if mech_count < 4 && state.production.profiles.contains_key(&(seat, Kind::Mech)) {
-                    Kind::Mech
-                } else {
-                    Kind::Infantry
-                };
+            let kind = if !state.articles_of_war
+                && mech_count < 4
+                && state.production.profiles.contains_key(&(seat, Kind::Mech))
+            {
+                Kind::Mech
+            } else {
+                Kind::Infantry
+            };
             game.resolve_mitosis(state, seat, system, &planet, kind)?;
             return Ok(true);
         }

@@ -776,6 +776,7 @@ impl Game {
         if self.pending_mitosis() != Some(seat)
             || !self.action_secret_windows.is_empty()
             || !matches!(kind, Kind::Infantry | Kind::Mech)
+            || (kind == Kind::Mech && state.articles_of_war)
             || state.planet_owners.get(&(system, planet.to_owned())) != Some(&seat)
         {
             return Err("Choose a controlled planet and an available unit for Mitosis");
@@ -2296,6 +2297,7 @@ impl Game {
             .into_iter()
             .filter(|&(kind, cost)| {
                 influence >= cost
+                    && !(kind == Kind::Mech && state.articles_of_war)
                     && state.production.profiles.contains_key(&(seat, kind))
                     && !crate::production::limit(kind).is_some_and(|max| {
                         state

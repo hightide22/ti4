@@ -440,6 +440,107 @@ fn arms_reduction_selects_ships_and_exhausts_specialties_after_reading() {
     }
 }
 
+#[test]
+fn articles_of_war_enacts_or_rewards_for_voters() {
+    use std::collections::BTreeSet;
+    for result in ["for", "against"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "articles_war")
+            .unwrap()
+            .clone();
+        let second = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "economic_equality")
+            .unwrap()
+            .clone();
+        game.agenda.deck = vec![second, card];
+        enter_agenda(&board, &mut state, &mut game);
+        let first = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find_map(|(k, &s)| {
+                (s == first && state.production.influence.get(k).copied().unwrap_or(0) > 0)
+                    .then(|| k.1.clone())
+            })
+            .unwrap();
+        if result == "against" {
+            let key = state
+                .planet_owners
+                .keys()
+                .find(|k| k.1 == planet)
+                .unwrap()
+                .clone();
+            state.production.influence.insert(key, 1);
+        }
+        let before = state
+            .production
+            .trade_goods
+            .get(&first)
+            .copied()
+            .unwrap_or(0);
+        game.cast_vote(&mut state, &board, first, Some("for"), &[planet].into())
+            .unwrap();
+        if result == "against" {
+            let second = game.agenda.current(game.speaker).unwrap();
+            let planet = state
+                .planet_owners
+                .iter()
+                .find_map(|(k, &s)| {
+                    (s == second && state.production.influence.get(k).copied().unwrap_or(0) > 0)
+                        .then(|| k.1.clone())
+                })
+                .unwrap();
+            let key = state
+                .planet_owners
+                .keys()
+                .find(|k| k.1 == planet)
+                .unwrap()
+                .clone();
+            state.production.influence.insert(key, 1);
+            game.cast_vote(
+                &mut state,
+                &board,
+                second,
+                Some("against"),
+                &[planet].into(),
+            )
+            .unwrap();
+        }
+        while game
+            .agenda
+            .session
+            .as_ref()
+            .is_some_and(|s| s.number == 1 && s.tied.is_empty())
+        {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        if game
+            .agenda
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.tied.is_empty())
+        {
+            game.break_agenda_tie(&mut state, &board, game.speaker, result)
+                .unwrap();
+        }
+        assert_eq!(state.articles_of_war, result == "for");
+        if result == "against" {
+            assert_eq!(state.production.trade_goods[&first], before + 3);
+        }
+    }
+}
+
 fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -856,6 +957,15 @@ fn arborec_mitosis_precedes_status_scoring_and_can_deploy_a_mech() {
     let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
     let (loaded, _) = ti4_core::save::decode(&board, &snapshot).unwrap();
     assert_eq!(loaded.pending_mitosis(), Some(0));
+    let mut articles = state.clone();
+    let mut restricted = game.clone();
+    articles.articles_of_war = true;
+    assert!(restricted
+        .resolve_mitosis(&mut articles, 0, system, &planet, Kind::Mech)
+        .is_err());
+    restricted
+        .resolve_mitosis(&mut articles, 0, system, &planet, Kind::Infantry)
+        .unwrap();
     game.resolve_mitosis(&mut state, 0, system, &planet, Kind::Mech)
         .unwrap();
     assert_eq!(game.pending_mitosis(), None);
@@ -2492,6 +2602,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         "travel_ban",
         "wormhole_recon",
         "shared_research",
+        "articles_war",
         "conscription",
         "core_mining",
         "demilitarized_zone",
@@ -2516,6 +2627,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         state.wormhole_reconstruction = true;
         state.shared_research = true;
         state.regulated_conscription = true;
+        state.articles_of_war = true;
         let info = state.planet_info.get_mut(&key).unwrap();
         info.attachments = 2;
         info.blocked = true;
@@ -2558,6 +2670,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
             "wormhole_recon" => assert!(!state.wormhole_reconstruction),
             "shared_research" => assert!(!state.shared_research),
             "conscription" => assert!(!state.regulated_conscription),
+            "articles_war" => assert!(!state.articles_of_war),
             "core_mining" => {
                 assert_eq!(state.production.resources[&key], resources - 2);
                 assert_eq!(state.planet_info[&key].attachments, 1);

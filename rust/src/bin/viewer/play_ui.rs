@@ -382,7 +382,8 @@ impl PlayUi {
                         }
                         for kind in [Kind::Infantry, Kind::Mech] {
                             if kind == Kind::Mech
-                                && (mech_count >= 4
+                                && (state.articles_of_war
+                                    || mech_count >= 4
                                     || !state.production.profiles.contains_key(&(seat, kind)))
                             {
                                 continue;
