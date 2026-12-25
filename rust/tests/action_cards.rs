@@ -19,6 +19,80 @@ fn card(alias: &str, name: &str) -> Card {
 }
 
 #[test]
+fn plagiarize_requires_a_neighbor_and_pays_influence_without_prerequisites() {
+    use std::collections::BTreeSet;
+    use ti4_core::game::{Component, Payment};
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let map =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let mut state = load_tactical(&map, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&map, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    for card in [1, 2, 3, 4, 5, 6] {
+        game.pick(card).unwrap();
+    }
+    let board = Board::from_json(
+        r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"},{"q":2,"r":0,"id":"03"}]}"#,
+    )
+    .unwrap();
+    let h = |q| Hex { q, r: 0 };
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 1;
+    ship.owner = 0;
+    ship.location = Location::Space(h(0));
+    let mut enemy = ship.clone();
+    enemy.id = 2;
+    enemy.owner = 1;
+    enemy.location = Location::Space(h(2));
+    state.units.clear();
+    state.planet_owners.clear();
+    state.terrain.clear();
+    state.units.insert(1, ship);
+    state.units.insert(2, enemy);
+    state.technology.owned.entry(0).or_default().remove("gd");
+    state
+        .technology
+        .owned
+        .entry(1)
+        .or_default()
+        .insert("gd".into());
+    state.production.trade_goods.insert(0, 5);
+    game.players[0].actions = vec![card("plagiarize", "Plagiarize")];
+    let choice = || Component::Plagiarize {
+        card: "plagiarize".into(),
+        technology: "gd".into(),
+        payment: Payment {
+            planets: BTreeSet::new(),
+            goods: 5,
+        },
+    };
+    assert!(game.component(&mut state, &board, choice()).is_err());
+    state.units.get_mut(&2).unwrap().location = Location::Space(h(1));
+    game.component(&mut state, &board, choice()).unwrap();
+    assert!(state.technology.has(0, "gd"));
+    assert_eq!(state.production.trade_goods[&0], 0);
+    assert!(game.players[0].actions.is_empty());
+}
+
+#[test]
 fn salvage_converts_the_defeated_players_commodities_to_trade_goods() {
     use ti4_core::combat::{Battle, Outcome};
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

@@ -37,6 +37,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
 - If War Machine is in hand, press **W** in tactical production to apply it. At the start of an invasion, players may play Blitz, Bunker or Disable when eligible.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
+- Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Press **E** to end the turn or pass when eligible. Press **F5** between actions to save and **F9** to load. Loading replaces the current game. The local save is `saves/rust-game.json` and includes hidden decks and random state. Keep it private.
 - After the custodians token is removed, two agendas are resolved after each status phase. Select an outcome and ready planets to exhaust for votes. Press **Enter** to vote or **D** to abstain. The speaker breaks ties.
 

@@ -240,11 +240,30 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
-    WarEffort { card: String, system: Hex },
-    Refit { card: String, infantry: Vec<u64> },
-    FighterConscription { card: String },
-    OrbitalDrop { system: Hex, planet: String },
-    StarForge { system: Hex, kind: Kind },
+    WarEffort {
+        card: String,
+        system: Hex,
+    },
+    Refit {
+        card: String,
+        infantry: Vec<u64>,
+    },
+    FighterConscription {
+        card: String,
+    },
+    Plagiarize {
+        card: String,
+        technology: String,
+        payment: Payment,
+    },
+    OrbitalDrop {
+        system: Hex,
+        planet: String,
+    },
+    StarForge {
+        system: Hex,
+        kind: Kind,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -868,10 +887,40 @@ impl Game {
         Ok(())
     }
 
+    pub fn plagiarize_targets(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Vec<String> {
+        let mut targets = BTreeSet::new();
+        for other in 0..self.players.len() {
+            if !self.are_neighbors(state, board, seat, other) {
+                continue;
+            }
+            if let Some(owned) = state.technology.owned.get(&other) {
+                for alias in owned {
+                    if state
+                        .technology
+                        .catalog
+                        .cards
+                        .get(alias)
+                        .is_some_and(|c| c.faction.is_none())
+                        && state.technology.can_gain(seat, alias)
+                    {
+                        targets.insert(alias.clone());
+                    }
+                }
+            }
+        }
+        targets.into_iter().collect()
+    }
+
     /// Resolve an action-phase component ability as a single transaction.
     pub fn component(
         &mut self,
         state: &mut TacticalState,
+        board: &Board,
         choice: Component,
     ) -> Result<(), &'static str> {
         if !self.can_act(state) || state.active.is_some() {
@@ -883,6 +932,7 @@ impl Game {
         let card = match &choice {
             Component::WarEffort { card, .. }
             | Component::Refit { card, .. }
+            | Component::Plagiarize { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -890,6 +940,7 @@ impl Game {
             let expected = match &choice {
                 Component::WarEffort { .. } => "War Effort",
                 Component::Refit { .. } => "Refit Troops",
+                Component::Plagiarize { .. } => "Plagiarize",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -926,6 +977,20 @@ impl Game {
                     next.units.remove(&id);
                     Self::place_unit(&mut next, seat, Kind::Mech, unit.location)?;
                 }
+            }
+            Component::Plagiarize {
+                technology,
+                payment,
+                ..
+            } => {
+                if !game
+                    .plagiarize_targets(&next, board, seat)
+                    .contains(&technology)
+                {
+                    return Err("Choose a non-faction technology owned by a neighbor");
+                }
+                game.pay(&mut next, seat, &payment, 5, true)?;
+                next.gain_technology(seat, &technology)?;
             }
             Component::FighterConscription { .. } => {
                 let systems: BTreeSet<_> = next

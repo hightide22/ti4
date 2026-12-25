@@ -108,16 +108,17 @@ impl Research {
     }
 
     pub fn available(&self, seat: Seat, alias: &str) -> bool {
+        self.factions.get(&seat).is_some_and(|f| f != "nekro") && self.can_gain(seat, alias)
+    }
+
+    pub fn can_gain(&self, seat: Seat, alias: &str) -> bool {
         let Some(faction) = self.factions.get(&seat) else {
             return false;
         };
         let Some(card) = self.catalog.cards.get(alias) else {
             return false;
         };
-        if faction == "nekro"
-            || self.has(seat, alias)
-            || !faction_matches(faction, card.faction.as_deref())
-        {
+        if self.has(seat, alias) || !faction_matches(faction, card.faction.as_deref()) {
             return false;
         }
         !self.catalog.cards.values().any(|t| {
@@ -216,7 +217,22 @@ impl TacticalState {
             return Err("Prerequisites not met");
         }
 
-        let upgrade = tech.is_upgrade();
+        self.gain_technology(seat, alias)?;
+        for planet in exhaust {
+            self.production.exhausted.insert((seat, planet));
+        }
+        if use_aida {
+            self.technology.exhausted.insert((seat, "aida".into()));
+        }
+        Ok(())
+    }
+
+    /// Gain a technology without researching it or satisfying prerequisites.
+    pub fn gain_technology(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
+        if !self.technology.can_gain(seat, alias) {
+            return Err("Technology unavailable");
+        }
+        let upgrade = self.technology.catalog.cards[alias].is_upgrade();
         let faction = self.technology.factions[&seat].as_str();
         let profile = if upgrade {
             self.technology
@@ -237,12 +253,6 @@ impl TacticalState {
             .entry(seat)
             .or_default()
             .insert(alias.into());
-        for planet in exhaust {
-            self.production.exhausted.insert((seat, planet));
-        }
-        if use_aida {
-            self.technology.exhausted.insert((seat, "aida".into()));
-        }
         match alias {
             "ws" => {
                 self.production.war_sun.insert(seat);

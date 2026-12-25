@@ -403,7 +403,7 @@ impl PlayUi {
                 for card in &game.players[seat].actions {
                     if matches!(
                         card.name.as_str(),
-                        "War Effort" | "Refit Troops" | "Fighter Conscription"
+                        "War Effort" | "Refit Troops" | "Fighter Conscription" | "Plagiarize"
                     ) {
                         rows.push(row(card.name.clone(), Op::Component(card.alias.clone())));
                     }
@@ -481,6 +481,40 @@ impl PlayUi {
                                     Op::System(h),
                                 ));
                             }
+                        } else if name == Some("Plagiarize") {
+                            for tech in game.plagiarize_targets(state, board, seat) {
+                                rows.push(row(
+                                    format!(
+                                        "{} Technology: {tech}",
+                                        mark(self.form.tech.as_ref() == Some(&tech))
+                                    ),
+                                    Op::Tech(tech),
+                                ));
+                            }
+                            for (key, &owner) in &state.planet_owners {
+                                if owner == seat
+                                    && !state.production.exhausted.contains(&(seat, key.1.clone()))
+                                {
+                                    let value =
+                                        state.production.influence.get(key).copied().unwrap_or(0);
+                                    rows.push(row(
+                                        format!(
+                                            "{} {} | {value} influence",
+                                            mark(self.form.payment.planets.contains(&key.1)),
+                                            key.1
+                                        ),
+                                        Op::PayPlanet(key.1.clone(), 0),
+                                    ));
+                                }
+                            }
+                            rows.push(row(
+                                format!("Trade goods + ({})", self.form.payment.goods),
+                                Op::Goods(0, 1),
+                            ));
+                            rows.push(row(
+                                format!("Trade goods - ({})", self.form.payment.goods),
+                                Op::Goods(0, -1),
+                            ));
                         } else if name == Some("Refit Troops") {
                             for u in state
                                 .units
@@ -1001,6 +1035,16 @@ impl PlayUi {
                         card: id,
                         infantry: self.form.units.clone(),
                     }),
+                    _ if card_name == Some("Plagiarize") => {
+                        self.form
+                            .tech
+                            .clone()
+                            .map(|technology| Component::Plagiarize {
+                                card: id,
+                                technology,
+                                payment: self.form.payment.clone(),
+                            })
+                    }
                     _ if card_name == Some("Fighter Conscription") => {
                         Some(Component::FighterConscription { card: id })
                     }
@@ -1008,7 +1052,7 @@ impl PlayUi {
                 };
                 choice
                     .ok_or("Choose a target")
-                    .and_then(|c| game.component(state, c))
+                    .and_then(|c| game.component(state, board, c))
             }
             _ => return,
         };
