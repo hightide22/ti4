@@ -30,6 +30,7 @@ enum Mode {
     TurnNote,
     PeaceAccords,
     Directive,
+    GalacticThreat,
     Pillage,
     PoliticalSecret,
     Terraform(usize),
@@ -104,6 +105,8 @@ enum Op {
     DirectiveToken(ti4_core::agenda::TokenPool),
     DirectivePlanet(Hex, String),
     DirectiveUnit(u64),
+    DirectiveGain(Option<ti4_core::agenda::TechnologyGain>),
+    Predict(Option<String>),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
@@ -655,6 +658,25 @@ impl PlayUi {
                                 "Seat {} | Anti-Intellectual Revolution | Destroy a ship",
                                 seat + 1
                             )
+                        }
+                        DirectiveChoice::GainTechnology { options, .. } => {
+                            for gain in options {
+                                let token = match gain.token {
+                                    Some(0) => " | Valefar X",
+                                    Some(_) => " | Valefar Y",
+                                    None => "",
+                                };
+                                rows.push(row(
+                                    format!(
+                                        "Gain {} from seat {}{token}",
+                                        gain.alias,
+                                        gain.source + 1
+                                    ),
+                                    Op::DirectiveGain(Some(gain.clone())),
+                                ));
+                            }
+                            rows.push(row("Decline technology", Op::DirectiveGain(None)));
+                            format!("Seat {} | Nekro technology", seat + 1)
                         }
                     }
                 } else {
@@ -1506,6 +1528,14 @@ impl PlayUi {
                     }
                 }
                 format!("Seat {} | Play strategy", seat + 1)
+            }
+            Mode::GalacticThreat => {
+                let seat = game.pending_galactic_threat().unwrap_or(0);
+                for (id, label) in game.agenda_options(state) {
+                    rows.push(row(format!("Predict {label}"), Op::Predict(Some(id))));
+                }
+                rows.push(row("Decline prediction", Op::Predict(None)));
+                format!("Seat {} | Galactic Threat", seat + 1)
             }
             Mode::Agenda => {
                 let Some(session) = game.agenda.session.as_ref() else {
@@ -2417,6 +2447,26 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DirectiveGain(gain) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    let decision = gain.map_or(
+                        ti4_core::agenda::DirectiveDecision::Decline,
+                        ti4_core::agenda::DirectiveDecision::Technology,
+                    );
+                    match game.resolve_directive(state, board, seat, decision) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::Predict(outcome) => {
+                if let Some(seat) = game.pending_galactic_threat() {
+                    match game.predict_galactic_threat(state, seat, outcome.as_deref()) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PeaceAccords(target) => {
                 if let Some(seat) = game.pending_peace_accords() {
                     match game.resolve_peace_accords(state, board, seat, target) {
@@ -2680,6 +2730,12 @@ impl PlayUi {
         if game.pending_directive().is_some() && !matches!(self.mode, Mode::Directive) {
             self.mode(Mode::Directive);
         }
+        if game.pending_directive().is_none()
+            && game.pending_galactic_threat().is_some()
+            && !matches!(self.mode, Mode::GalacticThreat)
+        {
+            self.mode(Mode::GalacticThreat);
+        }
         if game.pending_pillage().is_some() && !matches!(self.mode, Mode::Pillage) {
             self.mode(Mode::Pillage);
         }
@@ -2817,6 +2873,7 @@ impl PlayUi {
                 | Mode::TurnNote
                 | Mode::PeaceAccords
                 | Mode::Directive
+                | Mode::GalacticThreat
                 | Mode::Pillage
                 | Mode::PoliticalSecret
                 | Mode::ExploreTrait => {}
@@ -2850,6 +2907,7 @@ impl PlayUi {
                         | Mode::TurnNote
                         | Mode::PeaceAccords
                         | Mode::Directive
+                        | Mode::GalacticThreat
                         | Mode::Pillage
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait
@@ -3011,6 +3069,7 @@ impl PlayUi {
         }
         draw_text(&self.error, 32.0, screen_height() - 55.0, 18.0, ORANGE);
         let hint = match self.mode {
+            Mode::GalacticThreat => "Click / Space / Enter: choose prediction | Arrows: navigate",
             Mode::Agenda if game.agenda.single_vote() => {
                 "Select outcome | Enter: cast 1 vote | D: abstain"
             }

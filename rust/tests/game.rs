@@ -4814,3 +4814,73 @@ fn seed_empire_requires_speaker_to_choose_tied_players() {
     assert_eq!(game.players[1].points, 1);
     assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
 }
+
+#[test]
+fn galactic_threat_predicts_once_and_gains_only_from_matching_voters() {
+    use std::collections::BTreeSet;
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let nekro = 0;
+    game.players[nekro].faction = "nekro".into();
+    state.technology.factions.insert(nekro, "nekro".into());
+    state.technology.owned.insert(nekro, BTreeSet::new());
+    state.technology.owned.insert(1, ["amd".into()].into());
+    state.technology.owned.insert(2, ["gd".into()].into());
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "rep_govt")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![card.clone(), card];
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.pending_galactic_threat(), Some(nekro));
+    let current = game.agenda.current(game.speaker).unwrap();
+    assert_ne!(current, nekro);
+    assert!(game
+        .cast_vote(&mut state, &board, current, None, &BTreeSet::new())
+        .is_err());
+    game.predict_galactic_threat(&state, nekro, Some("for"))
+        .unwrap();
+    assert!(game
+        .predict_galactic_threat(&state, nekro, Some("against"))
+        .is_err());
+    while let Some(seat) = game.agenda.current(game.speaker) {
+        let key = state
+            .planet_owners
+            .iter()
+            .find(|(_, &s)| s == seat)
+            .unwrap()
+            .0
+            .clone();
+        state
+            .production
+            .influence
+            .insert(key.clone(), if seat == 1 { 2 } else { 1 });
+        let outcome = if seat == 1 { "for" } else { "against" };
+        game.cast_vote(&mut state, &board, seat, Some(outcome), &[key.1].into())
+            .unwrap();
+        if game.pending_directive().is_some() {
+            break;
+        }
+    }
+    let Some(DirectiveChoice::GainTechnology { seat, options }) = game.pending_directive().cloned()
+    else {
+        panic!("Missing technology choice");
+    };
+    assert_eq!(seat, nekro);
+    assert!(options.iter().all(|g| g.source == 1 && g.alias == "amd"));
+    game.resolve_directive(
+        &mut state,
+        &board,
+        nekro,
+        DirectiveDecision::Technology(options[0].clone()),
+    )
+    .unwrap();
+    assert!(state.technology.has(nekro, "amd"));
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+    assert_eq!(game.pending_galactic_threat(), None);
+}

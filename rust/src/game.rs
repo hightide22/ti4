@@ -3774,6 +3774,16 @@ impl Game {
                 self.agenda.discard.append(&mut skipped);
                 self.agenda
                     .open(board, self.speaker, self.players.len(), number)?;
+                if let Some(seat) = self.players.iter().position(|p| p.faction == "nekro") {
+                    if !self.nekro_can_vote(seat) {
+                        self.agenda
+                            .session
+                            .as_mut()
+                            .unwrap()
+                            .order
+                            .retain(|&s| s != seat);
+                    }
+                }
                 if let Some(seat) = self.players.iter().position(|p| p.faction == "argent") {
                     if let Some(session) = self.agenda.session.as_mut() {
                         if let Some(index) = session.order.iter().position(|&s| s == seat) {

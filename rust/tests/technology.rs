@@ -93,6 +93,59 @@ fn research_validates_before_exhausting_and_upgrades_existing_units() {
 }
 
 #[test]
+fn valefar_tokens_replace_faction_tech_and_restore_unit_profiles() {
+    let mut state = setup();
+    state.technology.factions.insert(0, "nekro".into());
+    state.technology.factions.insert(1, "sol".into());
+    let catalog = Arc::make_mut(&mut state.technology.catalog);
+    for (alias, faction, upgrade) in [("solcarrier", "sol", true), ("solinf", "sol", false)] {
+        let mut tech = card(
+            alias,
+            if upgrade {
+                &["UNITUPGRADE"]
+            } else {
+                &["BIOTIC"]
+            },
+            None,
+        );
+        tech.faction = Some(faction.into());
+        catalog.cards.insert(alias.into(), tech);
+    }
+    catalog.upgrades.push(Upgrade {
+        technology: "solcarrier".into(),
+        faction: Some("sol".into()),
+        kind: Kind::Carrier,
+        profile: Profile {
+            move_value: 3,
+            capacity: 8,
+            ..Profile::default()
+        },
+    });
+    state.production.profiles.insert(
+        (0, Kind::Carrier),
+        Profile {
+            move_value: 1,
+            capacity: 4,
+            ..Profile::default()
+        },
+    );
+    state.technology.owned.insert(
+        1,
+        ["solcarrier".into(), "solinf".into(), "cv2".into()].into(),
+    );
+    state.gain_from_player(0, 1, "solcarrier", Some(0)).unwrap();
+    assert_eq!(state.units[&1].capacity, 8);
+    assert!(state.gain_from_player(0, 1, "solinf", None).is_err());
+    state.gain_from_player(0, 1, "cv2", None).unwrap();
+    assert_eq!(state.units[&1].capacity, 8);
+    state.gain_from_player(0, 1, "solinf", Some(0)).unwrap();
+    assert!(!state.technology.has(0, "solcarrier"));
+    assert!(state.technology.has(0, "solinf"));
+    assert_eq!(state.units[&1].capacity, 6);
+    assert!(state.gain_from_player(0, 1, "solinf", Some(1)).is_err());
+}
+
+#[test]
 fn schematics_only_waives_war_sun_prerequisites_after_a_technology_is_owned() {
     let mut state = setup();
     let catalog = Arc::make_mut(&mut state.technology.catalog);

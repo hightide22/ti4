@@ -148,6 +148,17 @@ pub enum DirectiveChoice {
     DestroyNonFighter {
         seat: Seat,
     },
+    GainTechnology {
+        seat: Seat,
+        options: Vec<TechnologyGain>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct TechnologyGain {
+    pub source: Seat,
+    pub alias: String,
+    pub token: Option<u8>,
 }
 
 impl DirectiveChoice {
@@ -159,7 +170,8 @@ impl DirectiveChoice {
             | Self::DestroyPds { seat, .. }
             | Self::ReadyPlanet { seat, .. }
             | Self::ExhaustPlanet { seat, .. }
-            | Self::DestroyNonFighter { seat } => seat,
+            | Self::DestroyNonFighter { seat }
+            | Self::GainTechnology { seat, .. } => seat,
         }
     }
 }
@@ -168,6 +180,8 @@ pub enum DirectiveDecision {
     Token(TokenPool),
     Planet(Hex, String),
     Unit(u64),
+    Technology(TechnologyGain),
+    Decline,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -179,6 +193,10 @@ pub struct Session {
     pub tied: Vec<String>,
     #[serde(default)]
     pub pending_outcome: Option<String>,
+    #[serde(default)]
+    pub prediction_decided: bool,
+    #[serde(default)]
+    pub prediction: Option<(Seat, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -205,6 +223,8 @@ pub struct State {
     pub ready_selection_pending: bool,
     #[serde(default)]
     pub exhaust_for_technology: bool,
+    #[serde(default)]
+    pub galactic_threat_used: bool,
 }
 
 impl State {
@@ -249,6 +269,8 @@ impl State {
             votes: Vec::new(),
             tied: Vec::new(),
             pending_outcome: None,
+            prediction_decided: false,
+            prediction: None,
         });
         Ok(())
     }
@@ -278,6 +300,107 @@ impl State {
 }
 
 impl Game {
+    pub(crate) fn nekro_can_vote(&self, seat: Seat) -> bool {
+        self.notes.iter().any(|n| {
+            n.kind == crate::promissory::Kind::Alliance
+                && n.in_play
+                && n.holder == seat
+                && self
+                    .players
+                    .get(n.owner)
+                    .is_some_and(|p| p.faction == "xxcha")
+        })
+    }
+
+    /// Galactic Threat is offered after each reveal until a prediction is made.
+    pub fn pending_galactic_threat(&self) -> Option<Seat> {
+        let session = self.agenda.session.as_ref()?;
+        if self.agenda.galactic_threat_used
+            || session.prediction_decided
+            || !session.votes.is_empty()
+            || !session.tied.is_empty()
+        {
+            return None;
+        }
+        self.players.iter().position(|p| p.faction == "nekro")
+    }
+
+    pub fn predict_galactic_threat(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        outcome: Option<&str>,
+    ) -> Result<(), &'static str> {
+        if self.pending_galactic_threat() != Some(seat) {
+            return Err("Galactic Threat unavailable");
+        }
+        if let Some(outcome) = outcome {
+            if !self
+                .agenda_options(state)
+                .iter()
+                .any(|(id, _)| id == outcome)
+            {
+                return Err("Invalid prediction");
+            }
+            self.agenda.galactic_threat_used = true;
+        }
+        let session = self.agenda.session.as_mut().ok_or("No agenda")?;
+        session.prediction_decided = true;
+        session.prediction = outcome.map(|o| (seat, o.into()));
+        Ok(())
+    }
+
+    /// List technologies a Nekro player can gain from the specified voters or opponent.
+    pub fn technology_gains(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        sources: &[Seat],
+    ) -> Vec<TechnologyGain> {
+        let mut options = Vec::new();
+        for &source in sources {
+            for alias in state.technology.owned.get(&source).into_iter().flatten() {
+                if state.technology.has(seat, alias) {
+                    continue;
+                }
+                let faction = state
+                    .technology
+                    .catalog
+                    .cards
+                    .get(alias)
+                    .is_some_and(|c| c.faction.is_some());
+                let tokens: Vec<_> = if faction {
+                    vec![Some(0), Some(1)]
+                } else {
+                    vec![None]
+                };
+                for token in tokens {
+                    if state
+                        .clone()
+                        .gain_from_player(seat, source, alias, token)
+                        .is_ok()
+                    {
+                        options.push(TechnologyGain {
+                            source,
+                            alias: alias.clone(),
+                            token,
+                        });
+                    }
+                }
+            }
+        }
+        options
+    }
+
+    pub(crate) fn queue_nekro_gain(&mut self, state: &TacticalState, seat: Seat, sources: &[Seat]) {
+        let options = self.technology_gains(state, seat, sources);
+        if !options.is_empty() {
+            self.agenda
+                .directives
+                .push_back(DirectiveChoice::GainTechnology { seat, options });
+        }
+    }
+
     pub fn directive_exhaust_targets(
         &self,
         state: &TacticalState,
@@ -571,6 +694,19 @@ impl Game {
                 next.return_ships(seat, &[id])?;
                 game.agenda.directives.pop_front();
             }
+            (
+                DirectiveChoice::GainTechnology { options, .. },
+                DirectiveDecision::Technology(gain),
+            ) => {
+                if !options.contains(&gain) {
+                    return Err("Invalid technology choice");
+                }
+                next.gain_from_player(seat, gain.source, &gain.alias, gain.token)?;
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::GainTechnology { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
             _ => return Err("Invalid directive choice"),
         }
         if game.agenda.directives.is_empty() {
@@ -767,6 +903,14 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
     ) -> Result<(), &'static str> {
+        if self.pending_galactic_threat().is_some() {
+            return Err("Resolve Galactic Threat first");
+        }
+        if self.players.get(seat).is_some_and(|p| p.faction == "nekro")
+            && !self.nekro_can_vote(seat)
+        {
+            return Err("Nekro cannot vote on agendas");
+        }
         if self.political_secret_blocks(seat) && outcome.is_some() {
             return Err("Political Secret prevents voting");
         }
@@ -1388,6 +1532,19 @@ impl Game {
             }
             _ => return Err("Unsupported agenda"),
         }
+        if let Some((nekro, predicted)) = &session.prediction {
+            if predicted == outcome {
+                let voters: Vec<_> = session
+                    .votes
+                    .iter()
+                    .filter(|v| {
+                        v.votes > 0 && v.outcome.as_deref() == Some(outcome) && v.seat != *nekro
+                    })
+                    .map(|v| v.seat)
+                    .collect();
+                self.queue_nekro_gain(state, *nekro, &voters);
+            }
+        }
         if session.card.kind == "Law" && (session.card.target != "For/Against" || outcome == "for")
         {
             self.agenda.laws.push(Law {
@@ -1423,6 +1580,7 @@ impl Game {
         if number == 1 {
             self.open_agenda(board, 2)?;
         } else {
+            self.agenda.galactic_threat_used = false;
             if self.agenda.ready_three {
                 self.agenda.ready_three = false;
                 self.agenda.ready_selection_pending = true;

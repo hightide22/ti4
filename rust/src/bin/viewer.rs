@@ -136,6 +136,7 @@ async fn main() {
     let revolution_smoke = args.iter().any(|a| a == "--revolution-smoke-test");
     let ambush_smoke = args.iter().any(|a| a == "--ambush-smoke-test");
     let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
+    let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -226,6 +227,7 @@ async fn main() {
         || revolution_smoke
         || ambush_smoke
         || harrow_smoke
+        || nekro_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -4295,6 +4297,40 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if nekro_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Nekro smoke test requires a game");
+                g.players[0].faction = "nekro".into();
+                let card = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .find(|c| c.alias == "rep_govt")
+                    .unwrap()
+                    .clone();
+                g.agenda.session = Some(ti4_core::agenda::Session {
+                    card,
+                    number: 1,
+                    order: vec![1, 2],
+                    votes: vec![],
+                    tied: vec![],
+                    pending_outcome: None,
+                    prediction_decided: false,
+                    prediction: None,
+                });
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-nekro-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

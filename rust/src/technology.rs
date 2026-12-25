@@ -66,6 +66,12 @@ pub struct Research {
     pub exhausted: BTreeSet<(Seat, String)>,
     #[serde(with = "crate::serde_pairs")]
     pub specialties: BTreeMap<Planet, Vec<String>>,
+    /// The technology currently copied by each Valefar token (0 = X, 1 = Y).
+    #[serde(default, with = "crate::serde_pairs")]
+    pub assimilators: BTreeMap<(Seat, u8), String>,
+    /// Printed profiles retained while a faction upgrade is copied.
+    #[serde(default, with = "crate::serde_pairs")]
+    pub assimilator_base: BTreeMap<(Seat, Kind), Profile>,
 }
 
 fn color(name: &str) -> Option<char> {
@@ -144,6 +150,180 @@ impl Research {
 }
 
 impl TacticalState {
+    fn apply_upgrade_profile(&mut self, seat: Seat, kind: Kind, p: Profile) {
+        for unit in self
+            .units
+            .values_mut()
+            .filter(|u| u.owner == seat && u.kind == kind)
+        {
+            unit.move_value = p.move_value;
+            unit.capacity = p.capacity;
+            unit.capacity_used = p.capacity_used;
+            unit.combat_hits_on = p.combat_hits_on;
+            unit.combat_dice = p.combat_dice;
+            unit.sustain = p.sustain;
+        }
+        self.production.profiles.insert((seat, kind), p);
+    }
+
+    fn copied_upgrade(&self, seat: Seat, kind: Kind) -> Option<Upgrade> {
+        self.technology
+            .assimilators
+            .iter()
+            .filter(|((owner, _), _)| *owner == seat)
+            .find_map(|(_, alias)| {
+                self.technology
+                    .catalog
+                    .upgrades
+                    .iter()
+                    .find(|u| &u.technology == alias && u.kind == kind)
+                    .cloned()
+            })
+    }
+
+    fn restore_upgrade_profile(&mut self, seat: Seat, kind: Kind) {
+        let faction = self
+            .technology
+            .factions
+            .get(&seat)
+            .map(String::as_str)
+            .unwrap_or("");
+        let profile = self
+            .copied_upgrade(seat, kind)
+            .map(|u| u.profile)
+            .or_else(|| {
+                self.technology
+                    .catalog
+                    .upgrades
+                    .iter()
+                    .filter(|u| {
+                        u.kind == kind
+                            && self.technology.has(seat, &u.technology)
+                            && faction_matches(faction, u.faction.as_deref())
+                    })
+                    .max_by_key(|u| u.faction.is_some())
+                    .map(|u| u.profile.clone())
+            })
+            .or_else(|| self.technology.assimilator_base.get(&(seat, kind)).cloned());
+        if let Some(profile) = profile {
+            self.apply_upgrade_profile(seat, kind, profile);
+        }
+    }
+
+    /// Gain another player's technology through a Nekro faction ability.
+    /// Faction technologies use a Valefar token, which can replace an earlier copy.
+    pub fn gain_from_player(
+        &mut self,
+        seat: Seat,
+        source: Seat,
+        alias: &str,
+        token: Option<u8>,
+    ) -> Result<(), &'static str> {
+        if seat == source
+            || self.technology.factions.get(&seat).map(String::as_str) != Some("nekro")
+            || !self.technology.has(source, alias)
+            || self.technology.has(seat, alias)
+        {
+            return Err("Technology cannot be gained from this player");
+        }
+        let card = self
+            .technology
+            .catalog
+            .cards
+            .get(alias)
+            .ok_or("Unknown technology")?;
+        if card.faction.is_none() {
+            if token.is_some() {
+                return Err("A generic technology does not use a Valefar token");
+            }
+            return self.gain_technology(seat, alias);
+        }
+        let token = token.filter(|t| *t < 2).ok_or("Choose a Valefar token")?;
+        let upgrade = if card.is_upgrade() {
+            self.technology
+                .catalog
+                .upgrades
+                .iter()
+                .find(|u| u.technology == alias)
+                .cloned()
+                .ok_or("Unit upgrade profile is missing")?
+                .into()
+        } else {
+            None
+        };
+        let upgrade: Option<Upgrade> = upgrade;
+        if let Some(ref u) = upgrade {
+            if let Some((&(_, existing_token), _)) =
+                self.technology
+                    .assimilators
+                    .iter()
+                    .find(|((owner, _), id)| {
+                        *owner == seat
+                            && self
+                                .technology
+                                .catalog
+                                .upgrades
+                                .iter()
+                                .any(|p| &p.technology == *id && p.kind == u.kind)
+                    })
+            {
+                if existing_token != token {
+                    return Err("Use the token copying the previous unit upgrade");
+                }
+            }
+        }
+        if let Some(old) = self.technology.assimilators.remove(&(seat, token)) {
+            self.technology.owned.entry(seat).or_default().remove(&old);
+            let old_kind = self
+                .technology
+                .catalog
+                .upgrades
+                .iter()
+                .find(|u| u.technology == old)
+                .map(|u| u.kind);
+            if let Some(kind) = old_kind {
+                self.restore_upgrade_profile(seat, kind);
+            }
+            if matches!(old.as_str(), "ws" | "pws2")
+                && !self.technology.has(seat, "ws")
+                && !self.technology.has(seat, "pws2")
+            {
+                self.production.war_sun.remove(&seat);
+                self.units
+                    .retain(|_, u| u.owner != seat || u.kind != Kind::WarSun);
+            }
+            if old == "st" {
+                self.production.sarween.remove(&seat);
+            }
+        }
+        if let Some(ref u) = upgrade {
+            if let Some(base) = self.production.profiles.get(&(seat, u.kind)).cloned() {
+                self.technology
+                    .assimilator_base
+                    .entry((seat, u.kind))
+                    .or_insert(base);
+            }
+        }
+        self.technology
+            .assimilators
+            .insert((seat, token), alias.into());
+        self.technology
+            .owned
+            .entry(seat)
+            .or_default()
+            .insert(alias.into());
+        if matches!(alias, "ws" | "pws2") {
+            self.production.war_sun.insert(seat);
+        }
+        if alias == "st" {
+            self.production.sarween.insert(seat);
+        }
+        if let Some(u) = upgrade {
+            self.apply_upgrade_profile(seat, u.kind, u.profile);
+        }
+        Ok(())
+    }
+
     /// Research a card using selected specialty planets and optionally AI
     /// Development Algorithm. All choices are validated before state changes.
     pub fn research(
@@ -279,20 +459,10 @@ impl TacticalState {
             _ => {}
         }
         if let Some(upgrade) = profile {
-            let p = upgrade.profile;
-            for unit in self
-                .units
-                .values_mut()
-                .filter(|u| u.owner == seat && u.kind == upgrade.kind)
-            {
-                unit.move_value = p.move_value;
-                unit.capacity = p.capacity;
-                unit.capacity_used = p.capacity_used;
-                unit.combat_hits_on = p.combat_hits_on;
-                unit.combat_dice = p.combat_dice;
-                unit.sustain = p.sustain;
-            }
-            self.production.profiles.insert((seat, upgrade.kind), p);
+            let p = self
+                .copied_upgrade(seat, upgrade.kind)
+                .map_or(upgrade.profile, |u| u.profile);
+            self.apply_upgrade_profile(seat, upgrade.kind, p);
         }
         Ok(())
     }

@@ -225,6 +225,12 @@ impl Bot {
                         .ok_or("No ship for directive")?;
                     DirectiveDecision::Unit(id)
                 }
+                DirectiveChoice::GainTechnology { options, .. } => DirectiveDecision::Technology(
+                    options
+                        .first()
+                        .ok_or("No technology for directive")?
+                        .clone(),
+                ),
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);
@@ -556,6 +562,18 @@ impl Bot {
                 Ok(false)
             }
             Phase::Agenda => {
+                if let Some(seat) = game.pending_galactic_threat() {
+                    if seat == human {
+                        return Ok(false);
+                    }
+                    let outcome = game
+                        .agenda_options(state)
+                        .into_iter()
+                        .next()
+                        .map(|(id, _)| id);
+                    game.predict_galactic_threat(state, seat, outcome.as_deref())?;
+                    return Ok(true);
+                }
                 let seat = game.agenda.current(game.speaker).ok_or("No agenda vote")?;
                 if seat == human {
                     return Ok(false);

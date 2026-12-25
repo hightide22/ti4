@@ -57,7 +57,7 @@ pub fn requirement(
                 .into_iter()
                 .flatten()
                 .filter_map(|id| state.technology.catalog.cards.get(id))
-                .filter(|t| t.faction.is_some())
+                .filter(|t| t.faction.is_some() && !matches!(t.alias.as_str(), "vax" | "vay"))
                 .count()
                 >= 2
         }

@@ -91,14 +91,17 @@ pub fn requirement(alias: &str, state: &TacticalState, board: &Board, seat: Seat
         }
     }
     let mut colors = BTreeMap::<&str, usize>::new();
-    let mut upgrades = 0;
+    let mut upgrades = BTreeSet::new();
     if let Some(owned) = state.technology.owned.get(&seat) {
         for card in owned
             .iter()
             .filter_map(|id| state.technology.catalog.cards.get(id))
         {
             if card.is_upgrade() {
-                upgrades += 1;
+                // A copied faction upgrade and its generic counterpart upgrade the same unit.
+                if let Some(upgrade) = state.technology.catalog.upgrades.iter().find(|u| u.technology == card.alias) {
+                    upgrades.insert(upgrade.kind);
+                }
             } else {
                 for color in &card.types {
                     *colors.entry(color).or_default() += 1;
@@ -149,8 +152,8 @@ pub fn requirement(alias: &str, state: &TacticalState, board: &Board, seat: Seat
     let ok = match alias {
         "corner" => traits.values().any(|&n| n >= 4),
         "unify_colonies" => traits.values().any(|&n| n >= 6),
-        "develop" => upgrades >= 2,
-        "revolutionize" => upgrades >= 3,
+        "develop" => upgrades.len() >= 2,
+        "revolutionize" => upgrades.len() >= 3,
         "diversify" => color_count(2) >= 2,
         "master_science" => color_count(2) >= 4,
         "expand_borders" => outside >= 6,
