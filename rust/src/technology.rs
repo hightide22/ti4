@@ -161,6 +161,16 @@ impl TacticalState {
         if needed.iter().any(|c| !matches!(c, 'B' | 'G' | 'R' | 'Y')) {
             return Err("Unsupported prerequisite");
         }
+        if self.publicized_schematics
+            && matches!(alias, "ws" | "pws2")
+            && self
+                .technology
+                .owned
+                .values()
+                .any(|owned| owned.contains("ws") || owned.contains("pws2"))
+        {
+            needed.clear();
+        }
         if let Some(owned) = self.technology.owned.get(&seat) {
             for card in owned
                 .iter()
@@ -260,7 +270,7 @@ impl TacticalState {
             .or_default()
             .insert(alias.into());
         match alias {
-            "ws" => {
+            "ws" | "pws2" => {
                 self.production.war_sun.insert(seat);
             }
             "st" => {

@@ -542,6 +542,78 @@ fn articles_of_war_enacts_or_rewards_for_voters() {
 }
 
 #[test]
+fn schematics_agenda_counts_owned_technologies() {
+    use std::collections::BTreeSet;
+    use ti4_core::game::Card;
+    for result in ["for", "against"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "schematics")
+            .unwrap()
+            .clone();
+        let second = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "economic_equality")
+            .unwrap()
+            .clone();
+        game.agenda.deck = vec![second, card.clone()];
+        state
+            .technology
+            .owned
+            .entry(0)
+            .or_default()
+            .insert("pws2".into());
+        let action = Card {
+            alias: "test".into(),
+            name: "Test".into(),
+            text: String::new(),
+            points: 0,
+            phase: String::new(),
+            source: "base".into(),
+        };
+        game.players[0].actions.push(action.clone());
+        game.players[1].actions.push(action.clone());
+        enter_agenda(&board, &mut state, &mut game);
+        let first = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find_map(|(k, &s)| {
+                (s == first && state.production.influence.get(k).copied().unwrap_or(0) > 0)
+                    .then(|| k.1.clone())
+            })
+            .unwrap();
+        game.cast_vote(&mut state, &board, first, Some(result), &[planet].into())
+            .unwrap();
+        while game
+            .agenda
+            .session
+            .as_ref()
+            .is_some_and(|s| s.number == 1 && s.tied.is_empty())
+        {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        assert_eq!(state.publicized_schematics, result == "for");
+        if result == "against" {
+            assert!(game.players[0].actions.is_empty());
+            assert!(game.players[1].actions.iter().any(|c| c.alias == "test"));
+        } else {
+            assert!(game.agenda.has_law("schematics"));
+            assert!(game.agenda.laws.iter().any(|l| l.card.alias == card.alias));
+        }
+    }
+}
+
+#[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
         agenda::{DirectiveChoice, DirectiveDecision, Law},
@@ -2677,6 +2749,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         "wormhole_recon",
         "shared_research",
         "articles_war",
+        "schematics",
         "conscription",
         "core_mining",
         "demilitarized_zone",
@@ -2702,6 +2775,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         state.shared_research = true;
         state.regulated_conscription = true;
         state.articles_of_war = true;
+        state.publicized_schematics = true;
         let info = state.planet_info.get_mut(&key).unwrap();
         info.attachments = 2;
         info.blocked = true;
@@ -2745,6 +2819,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
             "shared_research" => assert!(!state.shared_research),
             "conscription" => assert!(!state.regulated_conscription),
             "articles_war" => assert!(!state.articles_of_war),
+            "schematics" => assert!(!state.publicized_schematics),
             "core_mining" => {
                 assert_eq!(state.production.resources[&key], resources - 2);
                 assert_eq!(state.planet_info[&key].attachments, 1);

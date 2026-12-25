@@ -448,7 +448,7 @@ impl FireWindow {
             .targets(state)
             .iter()
             .filter_map(|id| state.units.get(id))
-            .map(|u| 1 + u32::from(u.sustain && !u.damaged))
+            .map(|u| 1 + u32::from(state.can_sustain(u)))
             .sum();
         self.pending = hits.min(hp);
         if state.technology.has(shooter, "ps") {
@@ -478,10 +478,14 @@ impl FireWindow {
             return Err("Invalid cannon target");
         }
         if sustain {
-            let unit = state.units.get_mut(&id).ok_or("Unknown unit")?;
-            if !unit.sustain || unit.damaged {
+            if !state
+                .units
+                .get(&id)
+                .is_some_and(|unit| state.can_sustain(unit))
+            {
                 return Err("Cannot sustain damage");
             }
+            let unit = state.units.get_mut(&id).ok_or("Unknown unit")?;
             unit.damaged = true;
         } else {
             state.units.remove(&id);

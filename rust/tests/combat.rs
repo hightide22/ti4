@@ -2,6 +2,47 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn schematics_removes_war_sun_sustain_in_space_combat() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    for (id, owner, kind) in [(1, 0, Kind::WarSun), (2, 1, Kind::Cruiser)] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind,
+                location: Location::Space(h),
+                move_value: 1,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 6,
+                combat_dice: 1,
+                sustain: kind == Kind::WarSun,
+            },
+        );
+    }
+    state.publicized_schematics = true;
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1], &[10]], [0, 0]).unwrap();
+    assert!(battle.assign_hit(0, 1, true).is_err());
+    battle.assign_hit(0, 1, false).unwrap();
+    state.publicized_schematics = false;
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1], &[10]], [0, 0]).unwrap();
+    battle.assign_hit(0, 1, true).unwrap();
+}
+
+#[test]
 fn ground_mechs_modify_combat_until_destroyed_and_articles_disable_them() {
     use ti4_core::{
         hex::Hex,

@@ -149,7 +149,10 @@ impl Battle {
                 defender = Some(unit.owner);
                 1
             };
-            let combatant = Combatant::from_unit(unit).ok_or("Missing combat profile")?;
+            let mut combatant = Combatant::from_unit(unit).ok_or("Missing combat profile")?;
+            if state.publicized_schematics && unit.kind == crate::tactical::Kind::WarSun {
+                combatant.sustain = false;
+            }
             sides[side].insert(unit.id, combatant);
         }
         if sides[0].is_empty() || sides[1].is_empty() {

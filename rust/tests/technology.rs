@@ -93,6 +93,30 @@ fn research_validates_before_exhausting_and_upgrades_existing_units() {
 }
 
 #[test]
+fn schematics_only_waives_war_sun_prerequisites_after_a_technology_is_owned() {
+    let mut state = setup();
+    let catalog = Arc::make_mut(&mut state.technology.catalog);
+    catalog
+        .cards
+        .insert("ws".into(), card("ws", &["UNITUPGRADE"], Some("RRRY")));
+    catalog.upgrades.push(Upgrade {
+        technology: "ws".into(),
+        faction: None,
+        kind: Kind::WarSun,
+        profile: Profile::default(),
+    });
+    state.publicized_schematics = true;
+    assert!(state.research(0, "ws", &[], false).is_err());
+    state.technology.owned.insert(1, ["ws".into()].into());
+    state.publicized_schematics = false;
+    assert!(state.research(0, "ws", &[], false).is_err());
+    state.publicized_schematics = true;
+    state.research(0, "ws", &[], false).unwrap();
+    assert!(state.production.war_sun.contains(&0));
+    assert!(state.research(0, "cv2", &[], false).is_err());
+}
+
+#[test]
 fn algorithm_and_specialty_cannot_be_spent_twice() {
     let mut state = setup();
     Arc::make_mut(&mut state.technology.catalog)

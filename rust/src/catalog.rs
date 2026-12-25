@@ -424,7 +424,7 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
             .insert(seat, faction.starting_tech.iter().cloned().collect());
         state.production.fleet_supply.insert(seat, 3);
         state.production.trade_goods.insert(seat, 0);
-        if faction.starting_tech.iter().any(|t| t == "ws") {
+        if alias == "muaat" || faction.starting_tech.iter().any(|t| t == "ws") {
             state.production.war_sun.insert(seat);
         }
         if faction.starting_tech.iter().any(|t| t == "st") {

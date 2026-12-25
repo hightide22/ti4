@@ -34,7 +34,7 @@ fn resolve_cannon(
                 .min_by_key(|id| {
                     let u = &state.units[id];
                     (
-                        if u.sustain && !u.damaged {
+                        if state.can_sustain(u) {
                             0
                         } else if matches!(u.kind, Kind::Fighter | Kind::Infantry) {
                             1
@@ -46,7 +46,7 @@ fn resolve_cannon(
                 })
                 .ok_or("No cannon target")?;
             let u = &state.units[&target];
-            let sustain = u.sustain && !u.damaged;
+            let sustain = state.can_sustain(u);
             window.assign(state, target, sustain)?;
         }
     }

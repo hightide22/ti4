@@ -63,6 +63,7 @@ const SUPPORTED: &[&str] = &[
     "arms_reduction",
     "articles_war",
     "defense_act",
+    "schematics",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -450,6 +451,7 @@ impl Game {
             "wormhole_recon" => state.wormhole_reconstruction = false,
             "shared_research" => state.shared_research = false,
             "articles_war" => state.articles_of_war = false,
+            "schematics" => state.publicized_schematics = false,
             "defense_act" => {
                 state.unlimited_pds = false;
                 let mut counts = BTreeMap::<(Seat, Hex, String), usize>::new();
@@ -776,6 +778,17 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "schematics" => {
+                if outcome == "for" {
+                    state.publicized_schematics = true;
+                } else {
+                    for seat in 0..self.players.len() {
+                        if state.technology.has(seat, "ws") || state.technology.has(seat, "pws2") {
+                            self.discard_actions(seat);
+                        }
+                    }
+                }
+            }
             "defense_act" => {
                 if outcome == "for" {
                     state.unlimited_pds = true;

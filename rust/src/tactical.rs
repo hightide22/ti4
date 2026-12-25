@@ -135,6 +135,8 @@ pub struct TacticalState {
     pub articles_of_war: bool,
     #[serde(default)]
     pub unlimited_pds: bool,
+    #[serde(default)]
+    pub publicized_schematics: bool,
     pub(crate) active: Option<(Seat, Hex)>,
     #[serde(default)]
     pub(crate) effects: TacticalEffects,
@@ -154,6 +156,10 @@ pub struct Activation {
 }
 
 impl TacticalState {
+    pub fn can_sustain(&self, unit: &Unit) -> bool {
+        unit.sustain && !unit.damaged && !(self.publicized_schematics && unit.kind == Kind::WarSun)
+    }
+
     /// Whether a player's units occupy a system, including transported units.
     pub fn has_units_in(&self, seat: Seat, system: Hex) -> bool {
         self.units.values().any(|unit| {
@@ -187,6 +193,7 @@ impl TacticalState {
             regulated_conscription: false,
             articles_of_war: false,
             unlimited_pds: false,
+            publicized_schematics: false,
             active: None,
             effects: TacticalEffects::default(),
             combat_cards_version: 1,
