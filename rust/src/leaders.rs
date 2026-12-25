@@ -86,7 +86,7 @@ impl Game {
             {
                 return Err("Invalid Foresight destination");
             }
-            self.players[seat].strategic -= 1;
+            self.spend_strategy_token(seat)?;
             state.tokens.entry(destination).or_default().insert(seat);
             for unit in state.units.values_mut().filter(|u| {
                 u.owner == seat && u.kind.is_ship() && u.location == Location::Space(origin)
@@ -192,6 +192,21 @@ impl Game {
                 .planet_owners
                 .iter()
                 .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
+            "muaat" => false,
+            "titans" => {
+                state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner == seat
+                            && matches!(
+                                u.kind,
+                                crate::tactical::Kind::Pds | crate::tactical::Kind::SpaceDock
+                            )
+                    })
+                    .count()
+                    >= 5
+            }
             _ => return false,
         };
         self.unlocked_commanders.contains(&seat) || condition
@@ -218,6 +233,54 @@ impl Game {
             if self.commander_unlocked(state, seat) {
                 self.unlocked_commanders.insert(seat);
             }
+        }
+    }
+
+    fn has_unlocked_commander(&self, seat: Seat, faction: &str) -> bool {
+        let unlocked = |owner: Seat| {
+            self.players
+                .get(owner)
+                .is_some_and(|p| p.faction == faction)
+                && self.unlocked_commanders.contains(&owner)
+        };
+        unlocked(seat)
+            || self.notes.iter().any(|n| {
+                n.kind == NoteKind::Alliance && n.in_play && n.holder == seat && unlocked(n.owner)
+            })
+    }
+
+    pub(crate) fn queue_commander_trade_good(&mut self, seat: Seat, faction: &str) {
+        if self.has_unlocked_commander(seat, faction) {
+            self.agenda
+                .directives
+                .push_back(crate::agenda::DirectiveChoice::CommanderTradeGood {
+                    seat,
+                    faction: faction.into(),
+                });
+        }
+    }
+
+    pub(crate) fn spend_strategy_token(&mut self, seat: Seat) -> Result<(), &'static str> {
+        let tokens = &mut self.players[seat].strategic;
+        *tokens = tokens.checked_sub(1).ok_or("No strategy token")?;
+        self.queue_commander_trade_good(seat, "muaat");
+        Ok(())
+    }
+
+    pub(crate) fn record_production(&mut self, state: &TacticalState, seat: Seat, units: &[u64]) {
+        if self.players[seat].faction == "muaat"
+            && units.iter().any(|id| {
+                state
+                    .units
+                    .get(id)
+                    .is_some_and(|u| u.kind == crate::tactical::Kind::WarSun)
+            })
+        {
+            self.unlocked_commanders.insert(seat);
+        }
+        self.refresh_commanders(state);
+        if !units.is_empty() {
+            self.queue_commander_trade_good(seat, "titans");
         }
     }
 

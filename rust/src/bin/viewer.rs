@@ -142,6 +142,7 @@ async fn main() {
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
+    let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
@@ -242,6 +243,7 @@ async fn main() {
         || devotion_smoke
         || warrant_smoke
         || grant_smoke
+        || commander_reward_smoke
         || antivirus_smoke
         || reclamation_smoke
         || agenda_smoke
@@ -4615,6 +4617,31 @@ async fn main() {
                         } else {
                             "rust-nekro-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if commander_reward_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Commander reward smoke test requires a game");
+                g.agenda.directives.push_back(
+                    ti4_core::agenda::DirectiveChoice::CommanderTradeGood {
+                        seat: 0,
+                        faction: "titans".into(),
+                    },
+                );
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-commander-reward-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

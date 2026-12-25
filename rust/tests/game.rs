@@ -5431,3 +5431,118 @@ fn research_grant_ignores_prerequisites_and_removes_available_fleet_tokens() {
     assert!(state.technology.has(target, &alias));
     assert_eq!(state.production.fleet_supply[&target], 0);
 }
+
+#[test]
+fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() {
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        game::Component,
+        production::Order,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "muaat".into();
+    state.technology.factions.insert(seat, "muaat".into());
+    let profile = state.production.profiles[&(seat, Kind::Cruiser)].clone();
+    state
+        .production
+        .profiles
+        .insert((seat, Kind::WarSun), profile);
+    state.production.war_sun.insert(seat);
+    state.production.fleet_supply.insert(seat, 10);
+    state.production.trade_goods.insert(seat, 20);
+    let system = state
+        .units
+        .values()
+        .find_map(|u| match u.location {
+            Location::Planet { system, .. } if u.owner == seat && u.kind == Kind::SpaceDock => {
+                Some(system)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(!game.commander_unlocked(&state, seat));
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    let order = Order {
+        units: [(Kind::WarSun, 1)].into(),
+        trade_goods: 10,
+        ..Order::default()
+    };
+    game.produce_tactical(&mut state, &activation, &order, None)
+        .unwrap();
+    assert!(game.commander_unlocked(&state, seat));
+    game.finish_tactical(&mut state, activation).unwrap();
+    game.end_turn(&state).unwrap();
+    while game.turns.active() != seat {
+        game.turns.complete_action(false).unwrap();
+        game.end_turn(&state).unwrap();
+    }
+    game.players[seat].strategic = 1;
+    let before = state.production.trade_goods[&seat];
+    game.component(
+        &mut state,
+        &board,
+        Component::StarForge {
+            system,
+            kind: Kind::Fighter,
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::CommanderTradeGood { seat: s, .. }) if *s == seat)
+    );
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(true))
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&seat], before + 1);
+}
+
+#[test]
+fn titans_commander_rewards_production_after_five_structures() {
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        production::Order,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "titans".into();
+    state.technology.factions.insert(seat, "titans".into());
+    let dock = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+        .unwrap()
+        .clone();
+    let Location::Planet { system, .. } = dock.location else {
+        panic!("Expected dock")
+    };
+    for id in 99000..99005 {
+        let mut copy = dock.clone();
+        copy.id = id;
+        state.units.insert(id, copy);
+    }
+    state.production.trade_goods.insert(seat, 10);
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    let order = Order {
+        units: [(Kind::Fighter, 2)].into(),
+        trade_goods: 1,
+        ..Order::default()
+    };
+    game.produce_tactical(&mut state, &activation, &order, None)
+        .unwrap();
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::CommanderTradeGood { faction, .. }) if faction == "titans")
+    );
+    let before = state.production.trade_goods[&seat];
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(false))
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&seat], before);
+    game.finish_tactical(&mut state, activation).unwrap();
+}

@@ -1315,6 +1315,7 @@ impl Game {
         next.effects.war_machine = card_index.is_some();
         let units = next.produce(seat, activation.target(), order)?;
         self.resolve_prophecy_production(&mut next, seat, order)?;
+        self.record_production(&next, seat, &units);
         self.refresh_commanders(state);
         if let Some(index) = card_index {
             self.action_discard
@@ -1366,6 +1367,7 @@ impl Game {
         activation: Activation,
     ) -> Result<(), &'static str> {
         if self.pending_foresight.is_some()
+            || self.pending_directive().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
             || self.pending_pillage().is_some()
@@ -2180,7 +2182,7 @@ impl Game {
                 {
                     return Err("Orbital Drop unavailable");
                 }
-                game.players[seat].strategic -= 1;
+                game.spend_strategy_token(seat)?;
                 for _ in 0..2 {
                     Self::place_unit(
                         &mut next,
@@ -2206,7 +2208,7 @@ impl Game {
                 {
                     return Err("Star Forge unavailable");
                 }
-                game.players[seat].strategic -= 1;
+                game.spend_strategy_token(seat)?;
                 for _ in 0..if kind == Kind::Fighter { 2 } else { 1 } {
                     Self::place_unit(&mut next, seat, kind, Location::Space(system))?;
                 }
@@ -2734,7 +2736,7 @@ impl Game {
             if self.players[seat].strategic == 0 {
                 return Err("No strategy token");
             }
-            self.players[seat].strategic -= 1;
+            self.spend_strategy_token(seat)?;
         }
         match (s.card, choice) {
             (
@@ -2891,7 +2893,7 @@ impl Game {
                         },
                     );
                     if !s.primary {
-                        self.players[seat].strategic -= 1;
+                        self.spend_strategy_token(seat)?;
                         state.tokens.entry(h).or_default().insert(seat);
                     }
                 }
@@ -2995,10 +2997,11 @@ impl Game {
                     return Err("Another activation is active");
                 }
                 state.active = Some((seat, system));
-                state.produce(seat, system, &order)?;
+                let units = state.produce(seat, system, &order)?;
                 self.resolve_prophecy_production(state, seat, &order)?;
                 state.active = None;
-                self.players[seat].strategic -= 1;
+                self.record_production(state, seat, &units);
+                self.spend_strategy_token(seat)?;
             }
             (7, Choice::Technology { research }) => {
                 let max = if s.primary || self.players[seat].faction == "jolnar" {
@@ -3620,7 +3623,9 @@ impl Game {
         }
         *state.production.trade_goods.entry(seat).or_default() -= payment.goods;
         *state.reserves.entry(seat).or_default() -= payment.tactical;
-        self.players[seat].strategic -= payment.strategic;
+        for _ in 0..payment.strategic {
+            self.spend_strategy_token(seat)?;
+        }
         Ok(())
     }
 

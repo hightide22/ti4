@@ -747,6 +747,11 @@ impl PlayUi {
                             rows.push(row("Decline placement", Op::DirectivePlace(false)));
                             format!("Seat {} | Reclamation", seat + 1)
                         }
+                        DirectiveChoice::CommanderTradeGood { faction, .. } => {
+                            rows.push(row("Gain 1 trade good", Op::DirectivePlace(true)));
+                            rows.push(row("Decline", Op::DirectivePlace(false)));
+                            format!("Seat {} | {faction} commander", seat + 1)
+                        }
                     }
                 } else {
                     "Agenda directive".into()

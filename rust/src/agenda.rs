@@ -164,6 +164,10 @@ pub enum DirectiveChoice {
         seat: Seat,
         options: Vec<String>,
     },
+    CommanderTradeGood {
+        seat: Seat,
+        faction: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -185,6 +189,7 @@ impl DirectiveChoice {
             | Self::DestroyNonFighter { seat }
             | Self::Reclamation { seat, .. }
             | Self::ResearchGrant { seat, .. }
+            | Self::CommanderTradeGood { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -346,7 +351,7 @@ impl Game {
         }
         let mut next = self.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
-        next.players[seat].strategic -= 1;
+        next.spend_strategy_token(seat)?;
         next.open_agenda(board, old.number)?;
         next.agenda.discard.push(old.card);
         *self = next;
@@ -792,6 +797,12 @@ impl Game {
                 *fleet = fleet.saturating_sub(cost);
                 game.agenda.directives.pop_front();
             }
+            (DirectiveChoice::CommanderTradeGood { .. }, DirectiveDecision::Place(gain)) => {
+                if gain {
+                    next.production.gain_trade_goods(seat, 1);
+                }
+                game.agenda.directives.pop_front();
+            }
             (DirectiveChoice::Reclamation { kind, .. }, DirectiveDecision::Place(place)) => {
                 if place {
                     let system = next
@@ -822,6 +833,7 @@ impl Game {
             }
         }
         game.refresh_commanders(&next);
+        game.collect_pillage(&mut next);
         *self = game;
         *state = next;
         Ok(())
