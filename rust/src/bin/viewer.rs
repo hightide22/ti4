@@ -134,6 +134,7 @@ async fn main() {
     let defense_smoke = args.iter().any(|a| a == "--defense-act-smoke-test");
     let checks_smoke = args.iter().any(|a| a == "--checks-balances-smoke-test");
     let revolution_smoke = args.iter().any(|a| a == "--revolution-smoke-test");
+    let ambush_smoke = args.iter().any(|a| a == "--ambush-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -222,6 +223,7 @@ async fn main() {
     if game_smoke
         || checks_smoke
         || revolution_smoke
+        || ambush_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -316,6 +318,7 @@ async fn main() {
     let mut cargo: Vec<u64> = Vec::new();
     let mut battle: Option<Battle> = None;
     let mut battle_choice: Option<(usize, u64)> = None;
+    let mut ambush_selection = BTreeSet::new();
     let mut combat_menu = false;
     let mut fire_team: Option<(usize, String)> = None;
     let mut fire_team_selected = BTreeSet::new();
@@ -1448,7 +1451,30 @@ async fn main() {
             .as_mut()
             .filter(|b| !combat_input && b.sustain_reaction().is_none())
         {
-            while let Some(side) = b.retreat_stage() {
+            let mut ambush_resolved = false;
+            if b.ambush_side().is_some()
+                && (is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::D))
+            {
+                let ships: Vec<_> = if is_key_pressed(KeyCode::D) {
+                    Vec::new()
+                } else {
+                    ambush_selection.iter().copied().collect()
+                };
+                let dice: Vec<_> = ships
+                    .iter()
+                    .map(|_| {
+                        game.as_mut()
+                            .map_or_else(|| Game::random_d10(&mut rng), |g| g.roll_d10())
+                    })
+                    .collect();
+                match b.roll_ambush(&ships, &dice) {
+                    Ok(hits) => notice = format!("Ambush: {hits} hits"),
+                    Err(e) => notice = e.into(),
+                }
+                ambush_selection.clear();
+                ambush_resolved = true;
+            }
+            while let Some(side) = b.retreat_stage().filter(|_| !ambush_resolved) {
                 let destinations = b.retreat_destinations(&tactical, &board, side);
                 if destinations.is_empty() {
                     let _ = b.decline_retreat(side);
@@ -1487,7 +1513,9 @@ async fn main() {
                 }
                 break;
             }
-            if !retreat_picker
+            if !ambush_resolved
+                && b.ambush_side().is_none()
+                && !retreat_picker
                 && b.retreat_stage().is_none()
                 && !b.round_needs_finish()
                 && b.outcome() == Outcome::Ongoing
@@ -1523,13 +1551,22 @@ async fn main() {
             if is_mouse_button_pressed(MouseButton::Left) {
                 let side = usize::from(mouse.x >= size.x * 0.5);
                 let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
-                if row >= 0 && b.pending(side).unwrap_or(0) > 0 {
+                if row >= 0 && b.ambush_side() == Some(side) {
+                    if let Some((&id, _)) = b.side(side).and_then(|s| s.iter().nth(row as usize)) {
+                        if b.ambush_candidates().contains(&id)
+                            && !ambush_selection.remove(&id)
+                            && ambush_selection.len() < 2
+                        {
+                            ambush_selection.insert(id);
+                        }
+                    }
+                } else if row >= 0 && b.pending(side).unwrap_or(0) > 0 {
                     if let Some((&id, _)) = b.side(side).and_then(|s| s.iter().nth(row as usize)) {
                         battle_choice = Some((side, id));
                     }
                 }
             }
-            if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D) {
+            if !ambush_resolved && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D)) {
                 if let Some((side, id)) = battle_choice {
                     if let Err(e) = b.assign_hit(side, id, is_key_pressed(KeyCode::S)) {
                         notice = e.into();
@@ -2302,11 +2339,17 @@ async fn main() {
                 if let Some(units) = b.side(side) {
                     for (row, (id, unit)) in units.iter().enumerate() {
                         let y = 169.0 + row as f32 * 25.0;
-                        let selected = battle_choice == Some((side, *id));
+                        let selected =
+                            battle_choice == Some((side, *id)) || ambush_selection.contains(id);
                         draw_text(
                             &format!(
-                                "{} Unit {} | {}+ {}",
+                                "{} {} {} | {}+ {}",
                                 if selected { ">" } else { " " },
+                                tactical
+                                    .units
+                                    .get(id)
+                                    .map(|u| format!("{:?}", u.kind))
+                                    .unwrap_or_default(),
                                 id,
                                 b.hit_threshold(side, *id)
                                     .unwrap_or(i16::from(unit.hits_on)),
@@ -2320,7 +2363,9 @@ async fn main() {
                     }
                 }
             }
-            let hint = if b.barrage_pending() {
+            let hint = if b.ambush_side().is_some() {
+                "Ambush | Click up to 2 cruisers or destroyers | R: roll | D: decline"
+            } else if b.barrage_pending() {
                 "R: roll anti-fighter barrage"
             } else if b.sustain_reaction().is_some() {
                 "K: Direct Hit | D: continue"
@@ -4160,6 +4205,47 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if ambush_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Ambush smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                g.players[0].faction = "mentak".into();
+                tactical.technology.factions.insert(0, "mentak".into());
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                let system = board.tiles().next().unwrap().position;
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                for (id, owner) in [(10000, 0), (10001, 0), (10002, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.location = Location::Space(system);
+                    tactical.units.insert(id, ship.clone());
+                }
+                let b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                battle = Some(prepare_combat(b, Some(g), &tactical, &board));
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data()
+                    .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

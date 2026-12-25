@@ -79,8 +79,10 @@ pub struct Battle {
     fighter_bonus: [i8; 2],
     prophecy_bonus: [bool; 2],
     fighters: std::collections::BTreeSet<UnitId>,
-    barrage: [Vec<Ability>; 2],
+    barrage: [Vec<(UnitId, Ability)>; 2],
     barrage_pending: bool,
+    ambush_side: Option<usize>,
+    ambush_units: BTreeMap<UnitId, u8>,
     space: bool,
     system: Option<Hex>,
     retreat_stage: Option<usize>,
@@ -133,7 +135,7 @@ impl Battle {
         target: crate::hex::Hex,
         attacker: usize,
     ) -> Result<Option<Self>, &'static str> {
-        use crate::tactical::Location;
+        use crate::tactical::{Kind, Location};
         let mut sides = [BTreeMap::new(), BTreeMap::new()];
         let mut defender = None;
         for unit in state
@@ -197,11 +199,28 @@ impl Battle {
                     .get(&(unit.owner, unit.kind))
                     .and_then(|p| p.barrage)
                 {
-                    battle.barrage[side].push(ability);
+                    battle.barrage[side].push((*id, ability));
                 }
             }
         }
         battle.barrage_pending = battle.barrage.iter().any(|a| !a.is_empty());
+        for side in 0..2 {
+            if battle.owners[side]
+                .and_then(|s| state.technology.factions.get(&s))
+                .map(String::as_str)
+                == Some("mentak")
+            {
+                for id in battle.sides[side].keys() {
+                    let unit = &state.units[id];
+                    if matches!(unit.kind, Kind::Cruiser | Kind::Destroyer) {
+                        battle.ambush_units.insert(*id, unit.combat_hits_on);
+                    }
+                }
+                if !battle.ambush_units.is_empty() {
+                    battle.ambush_side = Some(side);
+                }
+            }
+        }
         Ok(Some(battle))
     }
 
@@ -241,6 +260,8 @@ impl Battle {
             fighters: Default::default(),
             barrage: Default::default(),
             barrage_pending: false,
+            ambush_side: None,
+            ambush_units: BTreeMap::new(),
             space: false,
             system: None,
             retreat_stage: None,
@@ -485,7 +506,8 @@ impl Battle {
     pub fn can_use_munitions(&self, side: usize) -> bool {
         side < 2
             && self.space
-            && !self.barrage_pending
+            && !self.barrage_pending()
+            && self.ambush_side.is_none()
             && self.retreat_stage.is_none()
             && !self.round_end_pending
             && self.pending == [0; 2]
@@ -580,7 +602,12 @@ impl Battle {
     }
 
     pub fn retreat_stage(&self) -> Option<usize> {
-        if self.barrage_pending || self.outcome() != Outcome::Ongoing {
+        if self.barrage_pending()
+            || self.ambush_side.is_some()
+            || self.pending != [0; 2]
+            || self.last_sustain.is_some()
+            || self.outcome() != Outcome::Ongoing
+        {
             None
         } else {
             self.retreat_stage
@@ -638,7 +665,8 @@ impl Battle {
     ) -> Vec<Hex> {
         if !self.space
             || side > 1
-            || self.barrage_pending
+            || self.barrage_pending()
+            || self.ambush_side.is_some()
             || self.round_end_pending
             || self.pending != [0, 0]
             || self.last_sustain.is_some()
@@ -874,7 +902,8 @@ impl Battle {
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
         if side > 1
-            || self.barrage_pending
+            || self.ambush_side.is_some()
+            || (self.barrage_pending() && self.pending == [0; 2] && self.last_sustain.is_none())
             || (self.space_rolls.is_some() && self.munitions.iter().any(|&v| v))
             || self.outcome() != Outcome::Ongoing
         {
@@ -935,18 +964,66 @@ impl Battle {
 
     pub fn barrage_pending(&self) -> bool {
         self.barrage_pending
+            && self.ambush_side.is_none()
+            && self.pending == [0; 2]
+            && self.last_sustain.is_none()
+            && self.outcome() == Outcome::Ongoing
+            && (0..2).any(|side| {
+                self.barrage[side]
+                    .iter()
+                    .any(|(id, _)| self.sides[side].contains_key(id))
+            })
+    }
+
+    pub fn ambush_side(&self) -> Option<usize> {
+        self.ambush_side
+    }
+    pub fn ambush_candidates(&self) -> Vec<UnitId> {
+        self.ambush_units.keys().copied().collect()
+    }
+    pub(crate) fn disable_ambush(&mut self, side: usize) {
+        if self.ambush_side == Some(side) {
+            self.ambush_side = None;
+            self.ambush_units.clear();
+        }
+    }
+    /// Resolve up to two selected cruisers or destroyers before anti-fighter barrage.
+    pub fn roll_ambush(&mut self, ships: &[UnitId], dice: &[u8]) -> Result<u32, &'static str> {
+        let side = self.ambush_side.ok_or("Ambush unavailable")?;
+        if ships.len() > 2
+            || ships.len() != dice.len()
+            || ships.iter().collect::<BTreeSet<_>>().len() != ships.len()
+            || ships.iter().any(|id| !self.ambush_units.contains_key(id))
+            || dice.iter().any(|d| !(1..=10).contains(d))
+        {
+            return Err("Invalid ambush selection or dice");
+        }
+        let hits = ships
+            .iter()
+            .zip(dice)
+            .filter(|(id, die)| **die >= self.ambush_units[id])
+            .count() as u32;
+        self.pending[1 - side] = hits.min(self.hit_points(1 - side));
+        self.ambush_side = None;
+        self.ambush_units.clear();
+        Ok(hits)
     }
 
     pub fn barrage_dice(&self, side: usize) -> usize {
         self.barrage
             .get(side)
-            .map(|v| v.iter().map(|a| usize::from(a.dice)).sum())
+            .map(|v| {
+                v.iter()
+                    .filter(|(id, _)| self.sides[side].contains_key(id))
+                    .map(|(_, a)| usize::from(a.dice))
+                    .sum()
+            })
             .unwrap_or(0)
     }
 
     /// Both sides roll before either side's fighters are removed.
     pub fn roll_barrage(&mut self, dice: [&[u8]; 2]) -> Result<[u32; 2], &'static str> {
-        if !self.barrage_pending {
+        if !self.barrage_pending() {
             return Err("Barrage is not available");
         }
         let mut hits = [0u32; 2];
@@ -957,7 +1034,10 @@ impl Battle {
                 return Err("Invalid barrage dice");
             }
             let mut rolls = dice[side].iter();
-            for ability in &self.barrage[side] {
+            for (_, ability) in self.barrage[side]
+                .iter()
+                .filter(|(id, _)| self.sides[side].contains_key(id))
+            {
                 for _ in 0..ability.dice {
                     if *rolls.next().unwrap() >= ability.hits_on {
                         hits[side] += 1;
@@ -1017,7 +1097,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.barrage_pending
+        if self.barrage_pending()
+            || self.ambush_side.is_some()
             || self.retreat_stage.is_some()
             || self.round_end_pending
             || self.last_sustain.is_some()

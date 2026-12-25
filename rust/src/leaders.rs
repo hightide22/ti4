@@ -133,6 +133,9 @@ impl Game {
             let Some(seat) = battle.owner(side) else {
                 continue;
             };
+            if !self.can_use_faction_ability(seat) {
+                battle.disable_ambush(side);
+            }
             if self.players[seat].faction == "winnu" {
                 if mecatol {
                     self.unlocked_commanders.insert(seat);

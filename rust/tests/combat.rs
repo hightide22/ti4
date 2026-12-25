@@ -2,6 +2,63 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn ambush_resolves_before_barrage_and_destroyed_ships_do_not_barrage() {
+    use ti4_core::{
+        hex::Hex,
+        production::{Ability, Profile},
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state.technology.factions.insert(0, "mentak".into());
+    for (id, owner, kind) in [
+        (1, 0, Kind::Cruiser),
+        (2, 0, Kind::Destroyer),
+        (3, 0, Kind::Cruiser),
+        (4, 1, Kind::Destroyer),
+        (5, 1, Kind::Fighter),
+    ] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind,
+                location: Location::Space(h),
+                move_value: 1,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 8,
+                combat_dice: 1,
+                sustain: false,
+            },
+        );
+    }
+    state.production.profiles.insert(
+        (1, Kind::Destroyer),
+        Profile {
+            barrage: Some(Ability {
+                hits_on: 9,
+                dice: 2,
+            }),
+            ..Profile::default()
+        },
+    );
+    let mut b = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert_eq!(b.ambush_side(), Some(0));
+    assert!(!b.barrage_pending());
+    assert!(b.roll_ambush(&[1, 1], &[10, 10]).is_err());
+    assert!(b.roll_ambush(&[1, 2, 3], &[10, 10, 10]).is_err());
+    assert_eq!(b.roll_ambush(&[1, 2], &[10, 1]).unwrap(), 1);
+    assert_eq!(b.pending(1), Some(1));
+    assert!(!b.barrage_pending());
+    b.assign_hit(1, 4, false).unwrap();
+    assert!(!b.barrage_pending());
+    assert_eq!(b.retreat_stage(), Some(1));
+}
+
+#[test]
 fn prophecy_bonus_applies_to_fighters_in_every_combat_round() {
     use ti4_core::{
         hex::Hex,
