@@ -388,7 +388,8 @@ impl Bot {
                             })
                         })
                         .or_else(|| options.first());
-                    let commander = game.commander_unlocked(state, seat);
+                    let xxcha = game.can_use_commander(state, seat, "xxcha");
+                    let hacan = game.can_use_commander(state, seat, "hacan");
                     let planets: BTreeSet<_> = state
                         .planet_owners
                         .iter()
@@ -396,12 +397,12 @@ impl Bot {
                             owner == seat
                                 && !state.production.exhausted.contains(&(seat, key.1.clone()))
                                 && (state.production.influence.get(*key).copied().unwrap_or(0) > 0
-                                    || (commander && game.players[seat].faction == "xxcha"))
+                                    || xxcha)
                         })
                         .map(|(key, _)| key.1.clone())
                         .collect();
                     let single = game.agenda.single_vote();
-                    let goods = if commander && game.players[seat].faction == "hacan" && !single {
+                    let goods = if hacan && !single {
                         state
                             .production
                             .trade_goods

@@ -1215,31 +1215,28 @@ impl PlayUi {
                     }
                 }
                 if session.tied.is_empty() && !game.agenda.single_vote() {
-                    let commander = game.commander_unlocked(state, seat);
+                    let xxcha = game.can_use_commander(state, seat, "xxcha");
+                    let hacan = game.can_use_commander(state, seat, "hacan");
                     for (key, &owner) in &state.planet_owners {
                         if owner == seat
                             && !state.production.exhausted.contains(&(seat, key.1.clone()))
                         {
                             let influence =
                                 state.production.influence.get(key).copied().unwrap_or(0);
-                            if influence > 0 || (commander && game.players[seat].faction == "xxcha")
-                            {
+                            if influence > 0 || xxcha {
                                 rows.push(row(
                                     format!(
                                         "{} {} ({} votes)",
                                         mark(self.form.payment.planets.contains(&key.1)),
                                         key.1,
-                                        influence
-                                            + u16::from(
-                                                commander && game.players[seat].faction == "xxcha"
-                                            )
+                                        influence + u16::from(xxcha)
                                     ),
                                     Op::PayPlanet(key.1.clone(), 5),
                                 ));
                             }
                         }
                     }
-                    if commander && game.players[seat].faction == "hacan" {
+                    if hacan {
                         let goods = self.form.payment.goods;
                         rows.push(row(
                             format!("Commander trade goods + ({goods})"),

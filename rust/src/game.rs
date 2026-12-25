@@ -472,9 +472,7 @@ pub struct Game {
 impl Game {
     /// Populate the agenda deck when loading a save from before agendas existed.
     pub fn migrate_agendas(&mut self, resources: &Path) -> Result<(), String> {
-        if self.notes.is_empty() {
-            self.notes = crate::promissory::starting_notes(self.players.len());
-        }
+        crate::promissory::add_missing_notes(&mut self.notes, self.players.len());
         if !self.public_reserve_initialized {
             let path = resources.join("data/public_objectives/public_objectives.json");
             let data = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1195,7 +1193,7 @@ impl Game {
         let activation_target = activation.target();
         let new_planets = activation.newly_controlled(state);
         let seat = self.turns.active();
-        self.return_support_on_activation(seat, &activation);
+        self.return_play_area_notes(seat, &activation);
         activation.finish(state);
         for (system, planet) in new_planets {
             if self.agenda.owned_by("minister_exploration", seat) {

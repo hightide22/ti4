@@ -377,9 +377,8 @@ impl Game {
             if single_vote && (!planets.is_empty() || goods > 0) {
                 return Err("Additional votes are prohibited under Representative Government");
             }
-            let commander = self.commander_unlocked(state, seat);
-            let hacan = commander && self.players[seat].faction == "hacan";
-            let xxcha = commander && self.players[seat].faction == "xxcha";
+            let hacan = self.can_use_commander(state, seat, "hacan");
+            let xxcha = self.can_use_commander(state, seat, "xxcha");
             if goods > 0
                 && (!hacan
                     || state
@@ -539,8 +538,7 @@ impl Game {
                         .ok_or("Invalid speaker")?;
                     self.speaker = order[(index + 1) % order.len()];
                 }
-                if !(self.players[seat].faction == "xxcha" && self.commander_unlocked(state, seat))
-                {
+                if !self.can_use_commander(state, seat, "xxcha") {
                     self.agenda.cannot_vote.insert(seat);
                 }
             }

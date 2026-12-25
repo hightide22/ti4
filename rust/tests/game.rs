@@ -860,6 +860,51 @@ fn support_can_win_the_game_on_receipt() {
 }
 
 #[test]
+fn alliance_grants_only_an_unlocked_commander_and_returns_on_activation() {
+    use ti4_core::{game::TradeOffer, promissory::Kind, tactical::Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let owner = (active + 1) % game.players.len();
+    game.players[active].faction = "sol".into();
+    game.players[owner].faction = "hacan".into();
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.owner == owner && n.kind == Kind::Alliance)
+        .unwrap();
+    game.trade(
+        &mut state,
+        &board,
+        TradeOffer {
+            partner: owner,
+            take_notes: [index].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    assert!(game.notes[index].in_play);
+    assert!(!game.can_use_commander(&state, active, "hacan"));
+    state.production.trade_goods.insert(owner, 10);
+    assert!(game.can_use_commander(&state, active, "hacan"));
+    let system = state
+        .units
+        .values()
+        .find_map(|u| match u.location {
+            Location::Space(h) | Location::Planet { system: h, .. } if u.owner == owner => Some(h),
+            _ => None,
+        })
+        .unwrap();
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert_eq!(game.notes[index].holder, owner);
+    assert!(!game.notes[index].in_play);
+    assert!(!game.can_use_commander(&state, active, "hacan"));
+}
+
+#[test]
 fn custodians_are_paid_before_ground_forces_land() {
     use ti4_core::{
         game::Payment,

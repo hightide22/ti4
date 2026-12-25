@@ -3,6 +3,7 @@ use crate::{
     board::Board,
     combat::Battle,
     game::Game,
+    promissory::Kind as NoteKind,
     tactical::{Seat, TacticalState},
     turns::Phase,
 };
@@ -83,6 +84,22 @@ impl Game {
         self.unlocked_commanders.contains(&seat) || condition
     }
 
+    /// Alliance grants access to the original owner's unlocked commander.
+    pub fn can_use_commander(&self, state: &TacticalState, seat: Seat, faction: &str) -> bool {
+        let own = self.players.get(seat).is_some_and(|p| p.faction == faction)
+            && self.commander_unlocked(state, seat);
+        own || self.notes.iter().any(|n| {
+            n.kind == NoteKind::Alliance
+                && n.in_play
+                && n.holder == seat
+                && self
+                    .players
+                    .get(n.owner)
+                    .is_some_and(|p| p.faction == faction)
+                && self.commander_unlocked(state, n.owner)
+        })
+    }
+
     pub(crate) fn refresh_commanders(&mut self, state: &TacticalState) {
         for seat in 0..self.players.len() {
             if self.commander_unlocked(state, seat) {
@@ -93,6 +110,7 @@ impl Game {
 
     /// Unlock Winnu when combat begins at Mecatol Rex and apply its combat bonus.
     pub fn prepare_battle(&mut self, state: &TacticalState, board: &Board, battle: &mut Battle) {
+        self.refresh_commanders(state);
         let Some(system) = battle.system() else {
             return;
         };
@@ -111,9 +129,9 @@ impl Game {
                 if mecatol {
                     self.unlocked_commanders.insert(seat);
                 }
-                if eligible_system && self.commander_unlocked(state, seat) {
-                    battle.set_winnu_commander_bonus(side);
-                }
+            }
+            if eligible_system && self.can_use_commander(state, seat, "winnu") {
+                battle.set_winnu_commander_bonus(side);
             }
         }
     }
