@@ -21,13 +21,20 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
         Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
             .unwrap();
     let state = load_tactical(&board, &resources).unwrap();
-    let game = Game::new(
-        load_players(&board, &resources).unwrap(),
-        0,
-        Decks::load(&resources).unwrap(),
-        42,
-    )
-    .unwrap();
+    let mut decks = Decks::load(&resources).unwrap();
+    // Keep unrelated tests independent of optional agenda timing windows.
+    let replacement = decks
+        .actions
+        .iter()
+        .find(|c| c.alias == "fs1")
+        .unwrap()
+        .clone();
+    for card in &mut decks.actions {
+        if ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some() {
+            *card = replacement.clone();
+        }
+    }
+    let game = Game::new(load_players(&board, &resources).unwrap(), 0, decks, 42).unwrap();
     Some((board, state, game))
 }
 
@@ -3669,6 +3676,188 @@ fn enter_agenda(board: &Board, state: &mut ti4_core::tactical::TacticalState, ga
     }
     game.next_round(board, state).unwrap();
     assert_eq!(game.turns.phase(), &Phase::Agenda);
+}
+
+fn rider_card(alias: &str) -> ti4_core::game::Card {
+    ti4_core::game::Card {
+        alias: alias.into(),
+        name: alias.into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "test".into(),
+    }
+}
+
+#[test]
+fn action_riders_predict_in_order_and_sanction_allows_voting() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    enter_agenda(&board, &mut state, &mut game);
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "travel_ban")
+        .unwrap()
+        .clone();
+    game.agenda.session.as_mut().unwrap().card = card;
+    let rider = game.speaker;
+    let voter = (rider + 1) % game.players.len();
+    game.players[rider]
+        .actions
+        .extend([rider_card("sanction"), rider_card("trade_rider")]);
+    assert_eq!(game.pending_action_rider(), Some(rider));
+    assert!(game
+        .cast_vote(&mut state, &board, voter, None, &Default::default())
+        .is_err());
+    assert!(game
+        .play_action_rider(&state, rider, Some(("trade_rider", "invalid")))
+        .is_err());
+    game.play_action_rider(&state, rider, Some(("sanction", "for")))
+        .unwrap();
+    assert!(game.agenda.session.as_ref().unwrap().order.contains(&rider));
+    game.play_action_rider(&state, rider, Some(("trade_rider", "for")))
+        .unwrap();
+    assert!(!game.agenda.session.as_ref().unwrap().order.contains(&rider));
+    assert_eq!(game.pending_action_rider(), None);
+    let goods = state
+        .production
+        .trade_goods
+        .get(&rider)
+        .copied()
+        .unwrap_or(0);
+    let fleet = state.production.fleet_supply[&voter];
+    let planet = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| {
+            (owner == voter && state.production.influence.get(key).copied().unwrap_or(0) > 0)
+                .then(|| key.1.clone())
+        })
+        .unwrap();
+    while game.agenda.session.as_ref().is_some_and(|s| s.number == 1) {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let vote = if seat == voter { Some("for") } else { None };
+        let planets = if seat == voter {
+            [planet.clone()].into()
+        } else {
+            Default::default()
+        };
+        game.cast_vote(&mut state, &board, seat, vote, &planets)
+            .unwrap();
+    }
+    assert_eq!(state.production.trade_goods[&rider], goods + 5);
+    assert_eq!(
+        state.production.fleet_supply[&voter],
+        fleet.saturating_sub(1)
+    );
+}
+
+#[test]
+fn action_rider_rewards_require_valid_placement_and_command_allocation() {
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    use ti4_core::tactical::Kind;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    enter_agenda(&board, &mut state, &mut game);
+    game.agenda.session.as_mut().unwrap().card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "travel_ban")
+        .unwrap()
+        .clone();
+    let rider = game.speaker;
+    let extra_planet = state
+        .planet_info
+        .keys()
+        .find(|(h, p)| !board.is_home_system(*h) && p != "mr")
+        .unwrap()
+        .clone();
+    state.planet_owners.insert(extra_planet, rider);
+    game.players[rider]
+        .actions
+        .extend([rider_card("const_rider"), rider_card("lead_rider")]);
+    for alias in ["const_rider", "lead_rider"] {
+        assert_eq!(game.pending_action_rider(), Some(rider));
+        game.play_action_rider(&state, rider, Some((alias, "for")))
+            .unwrap();
+    }
+    let voter = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| {
+            (owner == voter && state.production.influence.get(key).copied().unwrap_or(0) > 0)
+                .then(|| key.1.clone())
+        })
+        .unwrap();
+    while game.agenda.session.as_ref().is_some_and(|s| s.number == 1) {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            (seat == voter).then_some("for"),
+            &if seat == voter {
+                [planet.clone()].into()
+            } else {
+                Default::default()
+            },
+        )
+        .unwrap();
+    }
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::RiderUnit { seat, kind: Kind::SpaceDock }) if *seat == rider)
+    );
+    let target = game
+        .rider_unit_targets(&state, rider, Kind::SpaceDock)
+        .into_iter()
+        .next()
+        .unwrap();
+    let ti4_core::tactical::Location::Planet { system, planet } = target else {
+        panic!()
+    };
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            rider,
+            DirectiveDecision::Allocation(Default::default())
+        )
+        .is_err());
+    game.resolve_directive(
+        &mut state,
+        &board,
+        rider,
+        DirectiveDecision::Planet(system, planet),
+    )
+    .unwrap();
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::RiderCommands { seat, count: 3 }) if *seat == rider)
+    );
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            rider,
+            DirectiveDecision::Allocation(Default::default())
+        )
+        .is_err());
+    game.resolve_directive(
+        &mut state,
+        &board,
+        rider,
+        DirectiveDecision::Allocation(Allocation {
+            tactical: 3,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(game.pending_directive().is_none());
 }
 
 #[test]

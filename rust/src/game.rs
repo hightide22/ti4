@@ -161,6 +161,15 @@ const ACTION_DECK: &[&str] = &[
     "probe",
     "seize",
     "jamming",
+    "const_rider",
+    "diplo_rider",
+    "imp_rider",
+    "lead_rider",
+    "politic_rider",
+    "tech_rider",
+    "trade_rider",
+    "war_rider",
+    "sanction",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -217,7 +226,7 @@ pub struct Allocation {
 }
 
 impl Allocation {
-    fn total(self) -> u16 {
+    pub(crate) fn total(self) -> u16 {
         u16::from(self.tactical) + u16::from(self.fleet) + u16::from(self.strategic)
     }
 }
@@ -847,6 +856,21 @@ impl Game {
             self.action_card_discards.push(seat);
         }
         self.queue_action_limit(seat);
+    }
+
+    pub(crate) fn discard_played_action(
+        &mut self,
+        seat: Seat,
+        alias: &str,
+    ) -> Result<(), &'static str> {
+        let index = self
+            .players
+            .get(seat)
+            .and_then(|p| p.actions.iter().position(|c| c.alias == alias))
+            .ok_or("Action card unavailable")?;
+        self.action_discard
+            .push(self.players[seat].actions.remove(index));
+        Ok(())
     }
 
     pub fn action_hand_limit(&self, seat: Seat) -> usize {
@@ -2735,7 +2759,7 @@ impl Game {
         Ok(())
     }
 
-    fn allocate(
+    pub(crate) fn allocate(
         &mut self,
         state: &mut TacticalState,
         seat: Seat,

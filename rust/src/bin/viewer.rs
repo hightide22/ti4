@@ -132,12 +132,14 @@ async fn main() {
     let artifact_smoke = args.iter().any(|a| a == "--artifact-smoke-test");
     let redistribution_smoke = args.iter().any(|a| a == "--redistribution-smoke-test");
     let classified_smoke = args.iter().any(|a| a == "--classified-smoke-test");
+    let action_rider_smoke = args.iter().any(|a| a == "--action-rider-smoke-test");
     let agenda_smoke = rider_smoke
         || xxcha_hero_smoke
         || committee_smoke
         || artifact_smoke
         || redistribution_smoke
         || classified_smoke
+        || action_rider_smoke
         || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
@@ -4518,6 +4520,21 @@ async fn main() {
                     });
                     g.players[0].points = 1;
                 }
+                for player in &mut g.players {
+                    player
+                        .actions
+                        .retain(|c| ti4_core::agenda::RiderKind::from_alias(&c.alias).is_none());
+                }
+                if action_rider_smoke {
+                    g.players[g.speaker].actions.push(ti4_core::game::Card {
+                        alias: "trade_rider".into(),
+                        name: "Trade Rider".into(),
+                        text: String::new(),
+                        points: 0,
+                        phase: "Agenda".into(),
+                        source: "test".into(),
+                    });
+                }
                 let redistribution_target = if redistribution_smoke {
                     let target = tactical
                         .planets
@@ -4645,7 +4662,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if classified_smoke {
+                        .join(if action_rider_smoke {
+                            "rust-action-rider-smoke.png"
+                        } else if classified_smoke {
                             "rust-classified-smoke.png"
                         } else if redistribution_smoke {
                             "rust-redistribution-smoke.png"
@@ -4842,6 +4861,10 @@ async fn main() {
                     keleres_rider_decided: false,
                     keleres_rider: None,
                     committee_decided: false,
+                    action_riders: Vec::new(),
+                    reveal_order: Vec::new(),
+                    rider_cursor: 0,
+                    rider_passed: Default::default(),
                 });
                 human = Some(0);
                 play = play_ui::PlayUi::default();

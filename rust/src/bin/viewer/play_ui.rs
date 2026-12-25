@@ -35,6 +35,7 @@ enum Mode {
     Directive,
     GalacticThreat,
     KeleresRider,
+    ActionRider(Option<String>),
     Committee,
     Quash,
     Foresight,
@@ -120,6 +121,11 @@ enum Op {
     DirectiveResearch,
     DirectivePlace(bool),
     DirectivePlayer(Seat),
+    DirectiveSystem(Hex),
+    DirectiveCommands,
+    ChooseRider(String),
+    PlayRider(String, String),
+    PassRider,
     Predict(Option<String>),
     PredictKeleres(Option<String>),
     Committee(Option<Seat>),
@@ -689,6 +695,38 @@ impl PlayUi {
                 if let Some(choice) = game.pending_directive() {
                     let seat = choice.seat();
                     match choice {
+                        DirectiveChoice::RiderCommands { count, .. } => {
+                            self.allocation_rows(&mut rows);
+                            rows.push(row("Confirm command allocation", Op::DirectiveCommands));
+                            format!("Seat {} | Gain {count} command tokens", seat + 1)
+                        }
+                        DirectiveChoice::RiderDiplomacy { .. } => {
+                            for h in game.rider_diplomacy_targets(state, seat) {
+                                rows.push(row(
+                                    format!("Choose system {},{}", h.q, h.r),
+                                    Op::DirectiveSystem(h),
+                                ));
+                            }
+                            format!("Seat {} | Diplomacy Rider", seat + 1)
+                        }
+                        DirectiveChoice::RiderUnit { kind, .. } => {
+                            for location in game.rider_unit_targets(state, seat, *kind) {
+                                match location {
+                                    ti4_core::tactical::Location::Planet { system, planet } => rows
+                                        .push(row(
+                                            format!("Place {kind:?} on {planet}"),
+                                            Op::DirectivePlanet(system, planet),
+                                        )),
+                                    ti4_core::tactical::Location::Space(h) => rows.push(row(
+                                        format!("Place {kind:?} in {},{}", h.q, h.r),
+                                        Op::DirectiveSystem(h),
+                                    )),
+                                    _ => {}
+                                }
+                            }
+                            rows.push(row("Decline placement", Op::DirectiveGain(None)));
+                            format!("Seat {} | Rider placement", seat + 1)
+                        }
                         DirectiveChoice::RemoveTokens { remaining, .. } => {
                             for (name, count, pool) in [
                                 (
@@ -878,10 +916,7 @@ impl PlayUi {
                                 }
                             }
                             rows.push(row("Decline remaining research", Op::DirectiveGain(None)));
-                            format!(
-                                "Seat {} | Ixthian Artifact | Research {remaining} technologies",
-                                seat + 1
-                            )
+                            format!("Seat {} | Research {remaining} technologies", seat + 1)
                         }
                         DirectiveChoice::DestroyInSystem {
                             system, remaining, ..
@@ -1860,6 +1895,28 @@ impl PlayUi {
                 rows.push(row("Keep Keleres Rider", Op::PredictKeleres(None)));
                 format!("Seat {} | Keleres Rider", seat + 1)
             }
+            Mode::ActionRider(selected) => {
+                let seat = game.pending_action_rider().unwrap_or(0);
+                if let Some(alias) = selected {
+                    for (id, label) in game.agenda_options(state) {
+                        rows.push(row(
+                            format!("Predict {label}"),
+                            Op::PlayRider(alias.clone(), id),
+                        ));
+                    }
+                } else {
+                    for alias in game.action_rider_cards(seat) {
+                        let name = game.players[seat]
+                            .actions
+                            .iter()
+                            .find(|c| c.alias == alias)
+                            .map_or(alias.as_str(), |c| c.name.as_str());
+                        rows.push(row(format!("Play {name}"), Op::ChooseRider(alias)));
+                    }
+                }
+                rows.push(row("Pass on riders", Op::PassRider));
+                format!("Seat {} | Action rider", seat + 1)
+            }
             Mode::Committee => {
                 let owner = game.pending_committee().unwrap_or(0);
                 for (seat, player) in game.players.iter().enumerate() {
@@ -2822,6 +2879,49 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DirectiveSystem(system) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::System(system),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveCommands => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Allocation(self.form.allocation),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::ChooseRider(alias) => self.mode(Mode::ActionRider(Some(alias))),
+            Op::PlayRider(alias, outcome) => {
+                if let Some(seat) = game.pending_action_rider() {
+                    match game.play_action_rider(state, seat, Some((&alias, &outcome))) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::PassRider => {
+                if let Some(seat) = game.pending_action_rider() {
+                    match game.play_action_rider(state, seat, None) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::DirectivePlanet(system, planet) => {
                 if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
                     match game.resolve_directive(
@@ -3195,6 +3295,12 @@ impl PlayUi {
         }
         if game.pending_directive().is_some() && !matches!(self.mode, Mode::Directive) {
             self.mode(Mode::Directive);
+            if let Some(ti4_core::agenda::DirectiveChoice::RiderCommands { seat, count }) =
+                game.pending_directive()
+            {
+                self.form.allocation.tactical =
+                    (*count).min(game.reinforcements(state, *seat) as u8);
+            }
         }
         if game.pending_antivirus().is_some() && !matches!(self.mode, Mode::Antivirus) {
             self.mode(Mode::Antivirus);
@@ -3222,6 +3328,9 @@ impl PlayUi {
         }
         if game.pending_keleres_rider().is_some() && !matches!(self.mode, Mode::KeleresRider) {
             self.mode(Mode::KeleresRider);
+        }
+        if game.pending_action_rider().is_some() && !matches!(self.mode, Mode::ActionRider(_)) {
+            self.mode(Mode::ActionRider(None));
         }
         if game.pending_committee().is_some() && !matches!(self.mode, Mode::Committee) {
             self.mode(Mode::Committee);
@@ -3363,6 +3472,7 @@ impl PlayUi {
                 | Mode::Directive
                 | Mode::GalacticThreat
                 | Mode::KeleresRider
+                | Mode::ActionRider(_)
                 | Mode::Committee
                 | Mode::Quash
                 | Mode::Foresight
@@ -3405,6 +3515,7 @@ impl PlayUi {
                         | Mode::Directive
                         | Mode::GalacticThreat
                         | Mode::KeleresRider
+                        | Mode::ActionRider(_)
                         | Mode::Committee
                         | Mode::Quash
                         | Mode::Foresight

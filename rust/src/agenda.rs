@@ -119,6 +119,43 @@ pub struct Vote {
     pub votes: u32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RiderKind {
+    Construction,
+    Diplomacy,
+    Imperial,
+    Leadership,
+    Politics,
+    Technology,
+    Trade,
+    Warfare,
+    Sanction,
+}
+
+impl RiderKind {
+    pub fn from_alias(alias: &str) -> Option<Self> {
+        Some(match alias {
+            "const_rider" => Self::Construction,
+            "diplo_rider" => Self::Diplomacy,
+            "imp_rider" => Self::Imperial,
+            "lead_rider" => Self::Leadership,
+            "politic_rider" => Self::Politics,
+            "tech_rider" => Self::Technology,
+            "trade_rider" => Self::Trade,
+            "war_rider" => Self::Warfare,
+            "sanction" => Self::Sanction,
+            _ => return None,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRider {
+    pub seat: Seat,
+    pub kind: RiderKind,
+    pub outcome: String,
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum TokenPool {
     Tactical,
@@ -194,6 +231,17 @@ pub enum DirectiveChoice {
         system: Hex,
         planet: String,
     },
+    RiderUnit {
+        seat: Seat,
+        kind: Kind,
+    },
+    RiderDiplomacy {
+        seat: Seat,
+    },
+    RiderCommands {
+        seat: Seat,
+        count: u8,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -221,6 +269,9 @@ impl DirectiveChoice {
             | Self::DestroyInSystem { seat, .. }
             | Self::RedistributionChoose { seat, .. }
             | Self::RedistributionPlace { seat, .. }
+            | Self::RiderUnit { seat, .. }
+            | Self::RiderDiplomacy { seat }
+            | Self::RiderCommands { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -235,6 +286,8 @@ pub enum DirectiveDecision {
     Decline,
     Place(bool),
     Player(Seat),
+    System(Hex),
+    Allocation(crate::game::Allocation),
     Research {
         alias: String,
         specialties: Vec<String>,
@@ -263,6 +316,14 @@ pub struct Session {
     pub keleres_rider: Option<(usize, String)>,
     #[serde(default)]
     pub committee_decided: bool,
+    #[serde(default)]
+    pub action_riders: Vec<ActionRider>,
+    #[serde(default)]
+    pub reveal_order: Vec<Seat>,
+    #[serde(default)]
+    pub rider_cursor: usize,
+    #[serde(default)]
+    pub rider_passed: BTreeSet<Seat>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -337,6 +398,8 @@ impl State {
             .iter()
             .position(|&s| s == speaker)
             .ok_or("Invalid speaker")?;
+        let mut reveal_order = order.clone();
+        reveal_order.rotate_left(speaker_index);
         order.rotate_left((speaker_index + 1) % count);
         order.retain(|seat| !self.cannot_vote.contains(seat));
         self.session = Some(Session {
@@ -352,6 +415,10 @@ impl State {
             keleres_rider_decided: false,
             keleres_rider: None,
             committee_decided: false,
+            action_riders: Vec::new(),
+            reveal_order,
+            rider_cursor: 0,
+            rider_passed: BTreeSet::new(),
         });
         Ok(())
     }
@@ -381,6 +448,235 @@ impl State {
 }
 
 impl Game {
+    pub fn action_rider_cards(&self, seat: Seat) -> Vec<String> {
+        if !self.can_play_actions(seat) {
+            return Vec::new();
+        }
+        self.players[seat]
+            .actions
+            .iter()
+            .filter(|c| {
+                RiderKind::from_alias(&c.alias).is_some_and(|kind| {
+                    !self.agenda.session.as_ref().is_some_and(|session| {
+                        session.action_riders.iter().any(|rider| rider.kind == kind)
+                    })
+                })
+            })
+            .map(|c| c.alias.clone())
+            .collect()
+    }
+
+    pub fn pending_action_rider(&self) -> Option<Seat> {
+        if self.pending_quash().is_some()
+            || self.pending_political_secret().is_some()
+            || self.pending_galactic_threat().is_some()
+            || self.pending_keleres_rider().is_some()
+        {
+            return None;
+        }
+        let session = self.agenda.session.as_ref()?;
+        if !session.votes.is_empty() {
+            return None;
+        }
+        let order: Vec<_> = if session.reveal_order.is_empty() {
+            (0..self.players.len()).collect()
+        } else {
+            session.reveal_order.clone()
+        };
+        (0..order.len())
+            .map(|i| order[(session.rider_cursor + i) % order.len()])
+            .find(|s| !session.rider_passed.contains(s) && !self.action_rider_cards(*s).is_empty())
+    }
+
+    pub fn play_action_rider(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        choice: Option<(&str, &str)>,
+    ) -> Result<(), &'static str> {
+        if self.pending_action_rider() != Some(seat) {
+            return Err("Action rider unavailable");
+        }
+        let order = self.agenda.session.as_ref().unwrap().reveal_order.clone();
+        let next_cursor = order
+            .iter()
+            .position(|&s| s == seat)
+            .map_or(0, |i| (i + 1) % order.len());
+        if let Some((alias, outcome)) = choice {
+            let kind = RiderKind::from_alias(alias).ok_or("Unknown rider")?;
+            if !self.action_rider_cards(seat).iter().any(|a| a == alias)
+                || !self
+                    .agenda_options(state)
+                    .iter()
+                    .any(|(id, _)| id == outcome)
+            {
+                return Err("Choose a rider and an eligible outcome");
+            }
+            self.discard_played_action(seat, alias)?;
+            let session = self.agenda.session.as_mut().unwrap();
+            session.action_riders.push(ActionRider {
+                seat,
+                kind,
+                outcome: outcome.into(),
+            });
+            if kind != RiderKind::Sanction {
+                session.order.retain(|&s| s != seat);
+            }
+            session.rider_passed.clear();
+            session.rider_cursor = next_cursor;
+            if session.order.is_empty() {
+                let tied = self
+                    .agenda_options(state)
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                self.agenda.session.as_mut().unwrap().tied = tied;
+            }
+        } else {
+            let session = self.agenda.session.as_mut().unwrap();
+            session.rider_passed.insert(seat);
+            session.rider_cursor = next_cursor;
+        }
+        Ok(())
+    }
+
+    pub fn rider_unit_targets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        kind: Kind,
+    ) -> Vec<Location> {
+        if crate::production::limit(kind).is_some_and(|limit| {
+            state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind == kind)
+                .count()
+                >= limit
+        }) {
+            return Vec::new();
+        }
+        if kind == Kind::Dreadnought {
+            return state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind.is_ship())
+                .filter_map(|u| match u.location {
+                    Location::Space(h) => Some(h),
+                    _ => None,
+                })
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(Location::Space)
+                .collect();
+        }
+        if kind != Kind::SpaceDock {
+            return Vec::new();
+        }
+        state
+            .planet_owners
+            .iter()
+            .filter(|(_, &owner)| owner == seat)
+            .filter(|(key, _)| !state.planet_info.get(*key).is_some_and(|p| p.blocked))
+            .filter_map(|((h, p), _)| {
+                let location = if self.players[seat].faction == "saar" {
+                    Location::Space(*h)
+                } else {
+                    Location::Planet {
+                        system: *h,
+                        planet: p.clone(),
+                    }
+                };
+                (self.players[seat].faction == "saar"
+                    || !state
+                        .units
+                        .values()
+                        .any(|u| u.kind == kind && u.location == location))
+                .then_some(location)
+            })
+            .collect::<Vec<_>>()
+    }
+
+    pub fn rider_diplomacy_targets(&self, state: &TacticalState, seat: Seat) -> Vec<Hex> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|((h, _), &owner)| (owner == seat).then_some(*h))
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    fn queue_rider_commands(&mut self, state: &TacticalState, seat: Seat, count: u8) {
+        let count = self.reinforcements(state, seat).min(u16::from(count)) as u8;
+        if count > 0 {
+            self.agenda
+                .directives
+                .push_back(DirectiveChoice::RiderCommands { seat, count });
+        }
+    }
+
+    fn award_action_riders(&mut self, state: &mut TacticalState, session: &Session, outcome: &str) {
+        for rider in session
+            .action_riders
+            .iter()
+            .filter(|r| r.outcome == outcome)
+        {
+            let seat = rider.seat;
+            match rider.kind {
+                RiderKind::Imperial => {
+                    self.players[seat].points = self.players[seat].points.saturating_add(1)
+                }
+                RiderKind::Trade => state.production.gain_trade_goods(seat, 5),
+                RiderKind::Politics => {
+                    self.draw_actions(seat, 3);
+                    self.speaker = seat;
+                }
+                RiderKind::Leadership => self.queue_rider_commands(state, seat, 3),
+                RiderKind::Technology => {
+                    if self.players[seat].faction == "nekro" {
+                        self.queue_rider_commands(state, seat, 3);
+                    } else {
+                        self.agenda
+                            .directives
+                            .push_back(DirectiveChoice::FreeResearch { seat, remaining: 1 });
+                    }
+                }
+                RiderKind::Construction | RiderKind::Warfare => {
+                    let kind = if rider.kind == RiderKind::Construction {
+                        Kind::SpaceDock
+                    } else {
+                        Kind::Dreadnought
+                    };
+                    if !self.rider_unit_targets(state, seat, kind).is_empty() {
+                        self.agenda
+                            .directives
+                            .push_back(DirectiveChoice::RiderUnit { seat, kind });
+                    }
+                }
+                RiderKind::Diplomacy => {
+                    if !self.rider_diplomacy_targets(state, seat).is_empty() {
+                        self.agenda
+                            .directives
+                            .push_back(DirectiveChoice::RiderDiplomacy { seat });
+                    }
+                }
+                RiderKind::Sanction => {
+                    let voters: BTreeSet<_> = session
+                        .votes
+                        .iter()
+                        .filter(|v| v.outcome.as_deref() == Some(outcome) && v.votes > 0)
+                        .map(|v| v.seat)
+                        .collect();
+                    for voter in voters {
+                        let fleet = state.production.fleet_supply.entry(voter).or_default();
+                        *fleet = fleet.saturating_sub(1);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn redistribution_candidates(&self) -> Vec<Seat> {
         let Some(minimum) = self.players.iter().map(|p| p.points).min() else {
             return Vec::new();
@@ -444,7 +740,10 @@ impl Game {
         self.agenda.artifact_roll = Some(roll);
         if roll >= 6 {
             for seat in 0..self.players.len() {
-                if self.players[seat].faction != "nekro" {
+                if self.players[seat].faction == "nekro" {
+                    self.queue_rider_commands(state, seat, 3);
+                    self.queue_rider_commands(state, seat, 3);
+                } else {
                     self.agenda
                         .directives
                         .push_back(DirectiveChoice::FreeResearch { seat, remaining: 2 });
@@ -497,6 +796,7 @@ impl Game {
             || self.pending_political_secret().is_some()
             || self.pending_galactic_threat().is_some()
             || self.pending_keleres_rider().is_some()
+            || self.pending_action_rider().is_some()
         {
             return None;
         }
@@ -929,6 +1229,51 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (
+                DirectiveChoice::RiderCommands { count, .. },
+                DirectiveDecision::Allocation(allocation),
+            ) => {
+                let expected = game.reinforcements(&next, seat).min(u16::from(count));
+                if allocation.total() != expected {
+                    return Err("Allocate the gained command tokens");
+                }
+                game.allocate(&mut next, seat, allocation)?;
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::RiderUnit { kind, .. }, decision) => {
+                let location = match decision {
+                    DirectiveDecision::Planet(system, planet) => {
+                        Location::Planet { system, planet }
+                    }
+                    DirectiveDecision::System(system) => Location::Space(system),
+                    DirectiveDecision::Decline => {
+                        game.agenda.directives.pop_front();
+                        *self = game;
+                        *state = next;
+                        return Ok(());
+                    }
+                    _ => return Err("Choose a location for the rider"),
+                };
+                if !game
+                    .rider_unit_targets(&next, seat, kind)
+                    .contains(&location)
+                {
+                    return Err("Invalid rider placement");
+                }
+                Self::place_unit(&mut next, seat, kind, location)?;
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::RiderDiplomacy { .. }, DirectiveDecision::System(system)) => {
+                if !game.rider_diplomacy_targets(&next, seat).contains(&system) {
+                    return Err("Choose a system containing a planet you control");
+                }
+                for other in 0..game.players.len() {
+                    if other != seat {
+                        game.place_retreat_token(&mut next, other, system)?;
+                    }
+                }
+                game.agenda.directives.pop_front();
+            }
             (DirectiveChoice::RemoveTokens { remaining, .. }, DirectiveDecision::Token(pool)) => {
                 match pool {
                     TokenPool::Tactical => {
@@ -1440,6 +1785,9 @@ impl Game {
         if self.pending_committee().is_some() {
             return Err("Resolve Committee Formation first");
         }
+        if self.pending_action_rider().is_some() {
+            return Err("Resolve action card riders first");
+        }
         if self.players.get(seat).is_some_and(|p| p.faction == "nekro")
             && !self.nekro_can_vote(seat)
         {
@@ -1569,6 +1917,7 @@ impl Game {
         if self.has_pending_discards()
             || self.pending_political_secret().is_some()
             || self.pending_pillage().is_some()
+            || self.pending_action_rider().is_some()
             || seat != self.speaker
             || !self
                 .agenda
@@ -2145,6 +2494,7 @@ impl Game {
             }
             _ => return Err("Unsupported agenda"),
         }
+        self.award_action_riders(state, &session, outcome);
         if let Some((index, predicted)) = &session.keleres_rider {
             let note = self.notes.get(*index).ok_or("Missing Keleres Rider")?;
             let holder = note.holder;

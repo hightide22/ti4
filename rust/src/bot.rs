@@ -256,6 +256,31 @@ impl Bot {
                 DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderTradeGood { .. } => DirectiveDecision::Place(true),
                 DirectiveChoice::CommanderActionCard { .. } => DirectiveDecision::Place(true),
+                DirectiveChoice::RiderCommands { count, .. } => {
+                    DirectiveDecision::Allocation(crate::game::Allocation {
+                        tactical: (*count).min(game.reinforcements(state, seat) as u8),
+                        ..Default::default()
+                    })
+                }
+                DirectiveChoice::RiderDiplomacy { .. } => DirectiveDecision::System(
+                    game.rider_diplomacy_targets(state, seat)
+                        .into_iter()
+                        .next()
+                        .ok_or("No rider system")?,
+                ),
+                DirectiveChoice::RiderUnit { kind, .. } => match game
+                    .rider_unit_targets(state, seat, *kind)
+                    .into_iter()
+                    .next()
+                {
+                    Some(crate::tactical::Location::Planet { system, planet }) => {
+                        DirectiveDecision::Planet(system, planet)
+                    }
+                    Some(crate::tactical::Location::Space(system)) => {
+                        DirectiveDecision::System(system)
+                    }
+                    _ => DirectiveDecision::Decline,
+                },
                 DirectiveChoice::RedistributionChoose { .. } => DirectiveDecision::Player(
                     *game
                         .redistribution_candidates()
@@ -671,6 +696,42 @@ impl Bot {
                 Ok(false)
             }
             Phase::Agenda => {
+                if let Some(seat) = game.pending_action_rider() {
+                    if seat == human {
+                        return Ok(false);
+                    }
+                    let options = game.agenda_options(state);
+                    let outcome = options
+                        .iter()
+                        .find(|(id, _)| id == &format!("player:{seat}"))
+                        .or_else(|| {
+                            options.iter().find(|(id, _)| {
+                                id.strip_prefix("planet:").is_some_and(|p| {
+                                    state
+                                        .planet_owners
+                                        .iter()
+                                        .any(|((_, name), &owner)| owner == seat && name == p)
+                                })
+                            })
+                        })
+                        .or_else(|| options.first())
+                        .map(|(id, _)| id.clone());
+                    let cards = game.action_rider_cards(seat);
+                    let card = cards
+                        .iter()
+                        .filter(|alias| alias.as_str() != "sanction")
+                        .min_by_key(|alias| match alias.as_str() {
+                            "imp_rider" => 0,
+                            "tech_rider" => 1,
+                            "lead_rider" => 2,
+                            "trade_rider" => 3,
+                            "politic_rider" => 4,
+                            _ => 5,
+                        });
+                    let prediction = card.zip(outcome.as_deref()).map(|(c, o)| (c.as_str(), o));
+                    game.play_action_rider(state, seat, prediction)?;
+                    return Ok(true);
+                }
                 if let Some(seat) = game.pending_galactic_threat() {
                     if seat == human {
                         return Ok(false);
