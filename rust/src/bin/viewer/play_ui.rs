@@ -26,6 +26,7 @@ enum Mode {
     ExploreTrait,
     Custodians,
     HacanAgent(Seat),
+    NekroAgent(Seat),
     XxchaAgent(Seat),
     TradeAgreement,
     ResearchAgreement,
@@ -141,6 +142,8 @@ enum Op {
     AgendaOption(String),
     AgentTarget(Seat),
     UseXxchaAgent(Seat, Hex, String, Option<u64>),
+    UseNekroAgent(Seat, Seat),
+    DirectiveDiscardAction(usize),
     UnitId(u64),
     GroundAt(Hex, String),
     Forge(Kind),
@@ -252,6 +255,10 @@ impl PlayUi {
 
     pub fn show_hacan_agent(&mut self, seat: Seat) {
         self.mode(Mode::HacanAgent(seat));
+    }
+
+    pub fn show_nekro_agent(&mut self, seat: Seat) {
+        self.mode(Mode::NekroAgent(seat));
     }
 
     pub fn show_xxcha_agent(&mut self, seat: Seat) {
@@ -635,6 +642,15 @@ impl PlayUi {
                 }
                 "Carth of Golden Sands | Exhaust agent".into()
             }
+            Mode::NekroAgent(owner) => {
+                for (seat, player) in game.players.iter().enumerate() {
+                    rows.push(row(
+                        format!("Offer exchange to seat {} ({})", seat + 1, player.faction),
+                        Op::UseNekroAgent(*owner, seat),
+                    ));
+                }
+                "Ilyxum | Choose a player".into()
+            }
             Mode::TradeAgreement => {
                 if let Some((_, holder, owner)) = game.pending_trade_agreement() {
                     rows.push(row("Play Trade Agreement", Op::TradeAgreement(true)));
@@ -695,6 +711,45 @@ impl PlayUi {
                 if let Some(choice) = game.pending_directive() {
                     let seat = choice.seat();
                     match choice {
+                        DirectiveChoice::NekroAgent { .. } => {
+                            for (index, card) in game.players[seat].actions.iter().enumerate() {
+                                rows.push(row(
+                                    format!("Discard {} for 2 trade goods", card.name),
+                                    Op::DirectiveDiscardAction(index),
+                                ));
+                            }
+                            for (name, count, pool) in [
+                                (
+                                    "Tactical",
+                                    u16::from(state.reserves.get(&seat).copied().unwrap_or(0)),
+                                    TokenPool::Tactical,
+                                ),
+                                (
+                                    "Fleet",
+                                    state
+                                        .production
+                                        .fleet_supply
+                                        .get(&seat)
+                                        .copied()
+                                        .unwrap_or(0),
+                                    TokenPool::Fleet,
+                                ),
+                                (
+                                    "Strategic",
+                                    u16::from(game.players[seat].strategic),
+                                    TokenPool::Strategic,
+                                ),
+                            ] {
+                                if count > 0 {
+                                    rows.push(row(
+                                        format!("Spend {name} token for 2 trade goods"),
+                                        Op::DirectiveToken(pool),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Decline exchange", Op::DirectiveGain(None)));
+                            format!("Seat {} | Ilyxum", seat + 1)
+                        }
                         DirectiveChoice::RiderCommands { count, .. } => {
                             self.allocation_rows(&mut rows);
                             rows.push(row("Confirm command allocation", Op::DirectiveCommands));
@@ -2866,6 +2921,23 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DirectiveDiscardAction(index) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::DiscardAction(index),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::UseNekroAgent(owner, target) => match game.use_nekro_agent(state, owner, target) {
+                Ok(()) => self.mode(Mode::Idle),
+                Err(e) => self.error = e.into(),
+            },
             Op::DirectiveToken(pool) => {
                 if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
                     match game.resolve_directive(
@@ -3405,6 +3477,8 @@ impl PlayUi {
                     let owner = self.human.unwrap_or(game.turns.active());
                     if game.can_use_hacan_agent(state, owner) {
                         self.mode(Mode::HacanAgent(owner));
+                    } else if game.can_use_nekro_agent(state, owner) {
+                        self.mode(Mode::NekroAgent(owner));
                     } else if game.can_use_xxcha_agent(state, owner) {
                         self.mode(Mode::XxchaAgent(owner));
                     }
@@ -3487,6 +3561,7 @@ impl PlayUi {
                 Mode::Freelancers => self.mode(Mode::Explore),
                 Mode::Fragments => self.mode(Mode::Idle),
                 Mode::HacanAgent(_) => self.mode(Mode::Idle),
+                Mode::NekroAgent(_) => self.mode(Mode::Idle),
                 Mode::XxchaAgent(_) => self.mode(Mode::Idle),
                 Mode::Components => self.mode(Mode::Idle),
                 Mode::Terraform(_) => self.mode(Mode::Components),
@@ -3507,6 +3582,7 @@ impl PlayUi {
                         | Mode::Draft
                         | Mode::DraftRecipient(_)
                         | Mode::Strategies
+                        | Mode::NekroAgent(_)
                         | Mode::TradeAgreement
                         | Mode::ResearchAgreement
                         | Mode::CyberneticEnhancements

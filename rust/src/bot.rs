@@ -182,6 +182,13 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                DirectiveChoice::NekroAgent { .. } => {
+                    if let Some(index) = game.players[seat].actions.len().checked_sub(1) {
+                        DirectiveDecision::DiscardAction(index)
+                    } else {
+                        DirectiveDecision::Decline
+                    }
+                }
                 DirectiveChoice::RemoveTokens { .. } => {
                     let pool = if game.players[seat].strategic > 0 {
                         TokenPool::Strategic
@@ -590,6 +597,14 @@ impl Bot {
                 return Ok(false);
             }
             self.strategy(game, state, board)?;
+            return Ok(true);
+        }
+        if let Some(seat) = (0..game.players.len()).find(|&seat| {
+            seat != human
+                && game.can_use_nekro_agent(state, seat)
+                && !game.players[seat].actions.is_empty()
+        }) {
+            game.use_nekro_agent(state, seat, seat)?;
             return Ok(true);
         }
         match game.turns.phase() {

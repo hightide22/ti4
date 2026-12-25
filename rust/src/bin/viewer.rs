@@ -162,7 +162,9 @@ async fn main() {
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
     let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let xxcha_agent_smoke = args.iter().any(|a| a == "--xxcha-agent-smoke-test");
-    let agent_smoke = xxcha_agent_smoke || args.iter().any(|a| a == "--agent-smoke-test");
+    let nekro_agent_smoke = args.iter().any(|a| a == "--nekro-agent-smoke-test");
+    let agent_smoke =
+        xxcha_agent_smoke || nekro_agent_smoke || args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
     let agreement_smoke = args.iter().any(|a| a == "--agreement-smoke-test");
@@ -3814,7 +3816,10 @@ async fn main() {
                 }
                 let owner = g.turns.active();
                 play = play_ui::PlayUi::default();
-                if xxcha_agent_smoke {
+                if nekro_agent_smoke {
+                    g.players[owner].faction = "nekro".into();
+                    play.show_nekro_agent(owner);
+                } else if xxcha_agent_smoke {
                     g.players[owner].faction = "xxcha".into();
                     let planet = tactical
                         .planet_owners
@@ -3836,7 +3841,9 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data().export_png(
                     &directory
-                        .join(if xxcha_agent_smoke {
+                        .join(if nekro_agent_smoke {
+                            "rust-nekro-agent-smoke.png"
+                        } else if xxcha_agent_smoke {
                             "rust-xxcha-agent-smoke.png"
                         } else {
                             "rust-agent-smoke.png"

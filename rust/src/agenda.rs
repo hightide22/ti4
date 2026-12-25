@@ -242,6 +242,9 @@ pub enum DirectiveChoice {
         seat: Seat,
         count: u8,
     },
+    NekroAgent {
+        seat: Seat,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -272,6 +275,7 @@ impl DirectiveChoice {
             | Self::RiderUnit { seat, .. }
             | Self::RiderDiplomacy { seat }
             | Self::RiderCommands { seat, .. }
+            | Self::NekroAgent { seat }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -279,6 +283,7 @@ impl DirectiveChoice {
 
 pub enum DirectiveDecision {
     Token(TokenPool),
+    DiscardAction(usize),
     Planet(Hex, String),
     Unit(u64),
     Technology(TechnologyGain),
@@ -1229,6 +1234,38 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::DiscardAction(index)) => {
+                let alias = game.players[seat]
+                    .actions
+                    .get(index)
+                    .ok_or("Choose an action card")?
+                    .alias
+                    .clone();
+                game.discard_played_action(seat, &alias)?;
+                next.production.gain_trade_goods(seat, 2);
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::Token(pool)) => {
+                match pool {
+                    TokenPool::Tactical => {
+                        let count = next.reserves.entry(seat).or_default();
+                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Fleet => {
+                        let count = next.production.fleet_supply.entry(seat).or_default();
+                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Strategic => {
+                        let count = &mut game.players[seat].strategic;
+                        *count = count.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                }
+                next.production.gain_trade_goods(seat, 2);
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::NekroAgent { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
             (
                 DirectiveChoice::RiderCommands { count, .. },
                 DirectiveDecision::Allocation(allocation),

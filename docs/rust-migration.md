@@ -70,6 +70,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - At agenda reveal, action riders and Sanction offer predictions in speaker order. Choose a card and an outcome or pass. Riders prohibit voting, while Sanction permits it. Correct predictions resolve their rewards after the agenda result.
 - The owner of Committee Formation may discard the law to elect a player before voting on an eligible agenda.
 - Press **I** between actions to view secret objectives revealed by Search Warrant. Press **Escape** to close the view.
+- Press **G** during the action phase to use the supported Hacan, Xxcha or Nekro agent. Nekro offers a player the choice to discard an action card or spend a command token for two trade goods.
 - Yin may select a ship and an opposing target for Devotion after a space combat round. Click both ships and press **Enter**, or press **D** to decline.
 - At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 
@@ -83,7 +84,7 @@ The Rust core includes draft and initiative, strategy cards and secondaries, tac
 
 Rules still requiring work include most agents and heroes, several commanders and faction abilities, action cards with interrupt timing, technology and relic effects, event-based secret objectives, and transaction reactions. Council Keleres setup, Council Patronage and Keleres Rider are supported, with other Council abilities still pending. Bombardment currently offers planets with defending ground forces. The agenda deck contains a supported subset of the base game and Prophecy of Kings, including Committee Formation, Ixthian Artifact, Colonial Redistribution and Classified Document Leaks. Agenda-phase transactions remain unimplemented. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
 
-Implemented leader effects include the agents of Hacan and Xxcha, Xxcha's Codex III hero, the commanders of Hacan, Xxcha, Winnu, L1Z1X, Muaat, Titans, Sol and Nekro, and Alliance access to supported commanders. Recent faction abilities include Mentak Ambush, L1Z1X Harrow, Yin Devotion, Naalu Foresight, Xxcha Quash, Winnu Reclamation, and Nekro's technology gains. Search Warrant and Research Grant Reallocation are supported. The action deck includes Signal Jamming. The catalogs deliberately exclude unsupported cards from draws.
+Implemented leader effects include the agents of Hacan, Xxcha and Nekro, Xxcha's Codex III hero, the commanders of Hacan, Xxcha, Winnu, L1Z1X, Muaat, Titans, Sol and Nekro, and Alliance access to supported commanders. Recent faction abilities include Mentak Ambush, L1Z1X Harrow, Yin Devotion, Naalu Foresight, Xxcha Quash, Winnu Reclamation, and Nekro's technology gains. Search Warrant and Research Grant Reallocation are supported. The action deck includes Signal Jamming. The catalogs deliberately exclude unsupported cards from draws.
 
 The Prophecy of Kings setup excludes the base-game agendas listed in the expansion rulebook. Representative Government uses its expansion version. Older saves containing removed agendas remain readable.
 

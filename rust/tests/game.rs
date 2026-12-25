@@ -3690,6 +3690,62 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn nekro_agent_offers_an_optional_exchange_without_consuming_an_action() {
+    use ti4_core::agenda::{DirectiveDecision, TokenPool};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let owner = game.turns.active();
+    let target = (owner + 1) % game.players.len();
+    game.players[owner].faction = "nekro".into();
+    game.players[target].actions.push(rider_card("test_card"));
+    let card_index = game.players[target].actions.len() - 1;
+    assert!(game.can_use_nekro_agent(&state, owner));
+    assert!(game.use_nekro_agent(&state, owner, usize::MAX).is_err());
+    let actions = game.turns.actions_taken();
+    game.use_nekro_agent(&state, owner, target).unwrap();
+    assert!(!game.can_act(&state));
+    let mut token_game = game.clone();
+    let mut token_state = state.clone();
+    let strategic = token_game.players[target].strategic;
+    let goods = state
+        .production
+        .trade_goods
+        .get(&target)
+        .copied()
+        .unwrap_or(0);
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            target,
+            DirectiveDecision::DiscardAction(usize::MAX)
+        )
+        .is_err());
+    game.resolve_directive(
+        &mut state,
+        &board,
+        target,
+        DirectiveDecision::DiscardAction(card_index),
+    )
+    .unwrap();
+    assert_eq!(state.production.trade_goods[&target], goods + 2);
+    assert_eq!(game.turns.actions_taken(), actions);
+    assert!(!game.can_use_nekro_agent(&state, owner));
+    token_game
+        .resolve_directive(
+            &mut token_state,
+            &board,
+            target,
+            DirectiveDecision::Token(TokenPool::Strategic),
+        )
+        .unwrap();
+    assert_eq!(token_game.players[target].strategic, strategic - 1);
+    assert_eq!(token_state.production.trade_goods[&target], goods + 2);
+}
+
+#[test]
 fn action_riders_predict_in_order_and_sanction_allows_voting() {
     let Some((board, mut state, mut game)) = setup() else {
         return;

@@ -214,7 +214,11 @@ impl Game {
     /// Carth of Golden Sands can be exhausted once per round during the action phase.
     pub fn can_use_hacan_agent(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players.get(seat).is_some_and(|p| p.faction == "hacan")
-            && self.turns.phase() == &Phase::Action
+            && self.can_use_between_actions_agent(state, seat)
+    }
+
+    fn can_use_between_actions_agent(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.turns.phase() == &Phase::Action
             && !self.exhausted_agents.contains(&seat)
             && self.winner.is_none()
             && self.pending_trade_agreement().is_none()
@@ -229,7 +233,30 @@ impl Game {
             && self.exploration.trait_choices.is_empty()
             && !self.has_pending_discards()
             && self.action_secret_window().is_none()
+            && self.pending_foresight().is_none()
             && state.active.is_none()
+    }
+
+    /// Ilyxum can let a player exchange a card or command token for trade goods.
+    pub fn can_use_nekro_agent(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "nekro")
+            && self.can_use_between_actions_agent(state, seat)
+    }
+
+    pub fn use_nekro_agent(
+        &mut self,
+        state: &TacticalState,
+        owner: Seat,
+        target: Seat,
+    ) -> Result<(), &'static str> {
+        if !self.can_use_nekro_agent(state, owner) || target >= self.players.len() {
+            return Err("Nekro agent unavailable");
+        }
+        self.exhausted_agents.insert(owner);
+        self.agenda
+            .directives
+            .push_back(crate::agenda::DirectiveChoice::NekroAgent { seat: target });
+        Ok(())
     }
 
     /// Gain two commodities, or replenish another player's commodities.
