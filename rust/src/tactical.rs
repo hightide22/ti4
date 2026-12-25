@@ -143,6 +143,7 @@ pub struct Activation {
     moved: BTreeSet<UnitId>,
     resolving: bool,
     invasion_cards_open: bool,
+    ceasefire: Option<usize>,
 }
 
 impl TacticalState {
@@ -216,6 +217,7 @@ impl TacticalState {
             moved: BTreeSet::new(),
             resolving: false,
             invasion_cards_open: false,
+            ceasefire: None,
         })
     }
 
@@ -465,6 +467,9 @@ impl TacticalState {
         if self.active != Some((activation.owner, activation.target)) {
             return Err("Activation is not current");
         }
+        if activation.movement_blocked() {
+            return Err("Ceasefire prevents movement into the active system");
+        }
         let unit = self.units.get(&ship).ok_or("Unknown ship")?;
         if unit.owner != activation.owner || activation.moved.contains(&ship) {
             return Err("Ship unavailable");
@@ -533,6 +538,15 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub fn movement_blocked(&self) -> bool {
+        self.ceasefire.is_some()
+    }
+    pub(crate) fn block_movement(&mut self, index: usize) {
+        self.ceasefire = Some(index);
+    }
+    pub(crate) fn ceasefire_note(&self) -> Option<usize> {
+        self.ceasefire
+    }
     pub(crate) fn had_units(&self, seat: Seat) -> bool {
         self.before.has_units_in(seat, self.target)
     }

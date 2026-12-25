@@ -11,6 +11,7 @@ pub enum Kind {
     SupportForTheThrone,
     Alliance,
     TradeAgreement,
+    Ceasefire,
 }
 
 impl Kind {
@@ -19,6 +20,7 @@ impl Kind {
             Self::SupportForTheThrone => "Support for the Throne",
             Self::Alliance => "Alliance",
             Self::TradeAgreement => "Trade Agreement",
+            Self::Ceasefire => "Ceasefire",
         }
     }
 }
@@ -43,6 +45,7 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, seats: usize) {
         Kind::SupportForTheThrone,
         Kind::Alliance,
         Kind::TradeAgreement,
+        Kind::Ceasefire,
     ] {
         for owner in 0..seats {
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
@@ -125,6 +128,44 @@ impl Game {
         }
         self.pending_trade_agreements.remove(0);
         Ok(())
+    }
+
+    /// Ceasefire can be played immediately after its owner's system activation.
+    pub fn ceasefire_window(&self, activation: &Activation) -> Option<(usize, Seat)> {
+        if !activation.can_play_activation_card() || activation.movement_blocked() {
+            return None;
+        }
+        let active = self.turns.active();
+        self.notes.iter().enumerate().find_map(|(index, note)| {
+            (note.kind == Kind::Ceasefire
+                && note.owner == active
+                && note.holder != active
+                && activation.had_units(note.holder))
+            .then_some((index, note.holder))
+        })
+    }
+
+    pub fn play_ceasefire(
+        &self,
+        activation: &mut Activation,
+        holder: Seat,
+    ) -> Result<(), &'static str> {
+        let (index, eligible) = self
+            .ceasefire_window(activation)
+            .ok_or("Ceasefire unavailable")?;
+        if holder != eligible {
+            return Err("This Ceasefire belongs to another player");
+        }
+        activation.block_movement(index);
+        Ok(())
+    }
+
+    pub(crate) fn return_ceasefire(&mut self, activation: &Activation) {
+        if let Some(index) = activation.ceasefire_note() {
+            if let Some(note) = self.notes.get_mut(index) {
+                note.holder = note.owner;
+            }
+        }
     }
 
     /// Use the activation's initial position even if the units later move or die.

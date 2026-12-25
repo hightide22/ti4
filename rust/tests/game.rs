@@ -959,6 +959,58 @@ fn trade_agreement_triggers_on_replenishment_and_can_be_declined() {
 }
 
 #[test]
+fn ceasefire_blocks_movement_and_returns_to_its_owner() {
+    use ti4_core::{game::TradeOffer, promissory::Kind, tactical::Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let owner = game.turns.active();
+    let holder = (owner + 1) % game.players.len();
+    game.players[owner].faction = "hacan".into();
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.owner == owner && n.kind == Kind::Ceasefire)
+        .unwrap();
+    game.trade(
+        &mut state,
+        &board,
+        TradeOffer {
+            partner: holder,
+            give_notes: [index].into(),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let system = state
+        .units
+        .values()
+        .find_map(|u| match u.location {
+            Location::Space(h) | Location::Planet { system: h, .. } if u.owner == holder => Some(h),
+            _ => None,
+        })
+        .unwrap();
+    let ship = state
+        .units
+        .values()
+        .find(|u| u.owner == owner && u.kind.is_ship())
+        .unwrap()
+        .id;
+    let mut activation = game.activate(&mut state, &board, system).unwrap();
+    assert_eq!(game.ceasefire_window(&activation), Some((index, holder)));
+    assert!(game.play_ceasefire(&mut activation, owner).is_err());
+    game.play_ceasefire(&mut activation, holder).unwrap();
+    assert!(game.ceasefire_window(&activation).is_none());
+    let abilities = state.technology.movement(owner);
+    assert!(state
+        .move_ship(&board, &mut activation, ship, &[], &abilities, false)
+        .is_err());
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert_eq!(game.notes[index].holder, owner);
+}
+
+#[test]
 fn custodians_are_paid_before_ground_forces_land() {
     use ti4_core::{
         game::Payment,

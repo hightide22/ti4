@@ -759,6 +759,12 @@ impl Bot {
                 let Ok(mut activation) = next_game.activate(&mut next, board, target) else {
                     continue;
                 };
+                // The baseline bot avoids entering systems with foreign units.
+                if (0..next_game.players.len())
+                    .any(|other| other != seat && next.has_units_in(other, target))
+                {
+                    continue;
+                }
                 let pickup: Vec<_> = cargo
                     .iter()
                     .copied()

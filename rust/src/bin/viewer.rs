@@ -132,6 +132,7 @@ async fn main() {
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
     let agreement_smoke = args.iter().any(|a| a == "--agreement-smoke-test");
+    let ceasefire_smoke = args.iter().any(|a| a == "--ceasefire-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -210,6 +211,7 @@ async fn main() {
         || winnu_smoke
         || support_smoke
         || agreement_smoke
+        || ceasefire_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -300,6 +302,7 @@ async fn main() {
     let mut cannon_choice: Option<u64> = None;
     let mut defended_planets = std::collections::BTreeSet::new();
     let mut activation_locked = false;
+    let mut ceasefire_prompt: Option<usize> = None;
     let mut bombard_form = false;
     let mut bombard_done = false;
     let mut bombardment_active = false;
@@ -572,7 +575,25 @@ async fn main() {
             play = play_ui::PlayUi::default();
             play.human = human;
         }
-        let modal = bot_acted
+        let ceasefire_input = ceasefire_prompt.is_some();
+        if let Some(holder) = ceasefire_prompt {
+            if macroquad::prelude::is_key_pressed(KeyCode::Enter) {
+                if let (Some(g), Some(a)) = (game.as_ref(), activation.as_mut()) {
+                    match g.play_ceasefire(a, holder) {
+                        Ok(()) => {
+                            activation_locked = true;
+                            notice = "Ceasefire played".into();
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+                ceasefire_prompt = None;
+            } else if macroquad::prelude::is_key_pressed(KeyCode::D) {
+                ceasefire_prompt = None;
+            }
+        }
+        let modal = ceasefire_input
+            || bot_acted
             || cannon.is_some()
             || bombard_form
             || activation_cards_open
@@ -664,10 +685,22 @@ async fn main() {
                     tactical.activate(&board, seat, target)
                 };
                 match result {
-                    Ok(a) => {
+                    Ok(mut a) => {
+                        activation_locked = false;
+                        if let Some(g) = game.as_ref() {
+                            if let Some((_, holder)) = g.ceasefire_window(&a) {
+                                if human.is_some_and(|h| h != holder) {
+                                    if g.play_ceasefire(&mut a, holder).is_ok() {
+                                        activation_locked = true;
+                                        notice = "Ceasefire played".into();
+                                    }
+                                } else {
+                                    ceasefire_prompt = Some(holder);
+                                }
+                            }
+                        }
                         activation = Some(a);
                         defended_planets.clear();
-                        activation_locked = false;
                         bombard_done = false;
                         bombardment_active = false;
                         bombard_form = false;
@@ -677,7 +710,9 @@ async fn main() {
                         invasion_form = false;
                         invasion_offset = 0;
                         space_ready = false;
-                        notice = "Activation started".into();
+                        if !activation_locked {
+                            notice = "Activation started".into();
+                        }
                     }
                     Err(e) => notice = e.into(),
                 }
@@ -1046,7 +1081,9 @@ async fn main() {
             }
         }
         let abilities = tactical.technology.movement(seat);
-        let ships: Vec<_> = if activation.is_some() && !space_ready {
+        let ships: Vec<_> = if activation.as_ref().is_some_and(|a| !a.movement_blocked())
+            && !space_ready
+        {
             tactical
                 .units
                 .values()
@@ -1973,6 +2010,27 @@ async fn main() {
                 SKYBLUE,
             );
         }
+        if let Some(holder) = ceasefire_prompt {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("CEASEFIRE", 32.0, 42.0, 28.0, SKYBLUE);
+            draw_text(
+                &format!(
+                    "Seat {} may prevent movement into the active system",
+                    holder + 1
+                ),
+                32.0,
+                120.0,
+                20.0,
+                GOLD,
+            );
+            draw_text(
+                "Enter: play | D: keep the note",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
         if activation_cards_open {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
             draw_text("AFTER ACTIVATION", 32.0, 42.0, 28.0, SKYBLUE);
@@ -2574,7 +2632,7 @@ async fn main() {
                 SKYBLUE,
             );
         }
-        if let Some(g) = game.as_ref() {
+        if let Some(g) = game.as_ref().filter(|_| ceasefire_prompt.is_none()) {
             play.draw(g, &tactical, &board);
         }
         if feedback_frames > 0 {
@@ -2821,6 +2879,59 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if ceasefire_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Ceasefire smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let owner = g.turns.active();
+                let holder = (owner + 1) % g.players.len();
+                g.players[owner].faction = "hacan".into();
+                let index = g
+                    .notes
+                    .iter()
+                    .position(|n| {
+                        n.owner == owner && n.kind == ti4_core::promissory::Kind::Ceasefire
+                    })
+                    .unwrap();
+                g.trade(
+                    &mut tactical,
+                    &board,
+                    ti4_core::game::TradeOffer {
+                        partner: holder,
+                        give_notes: [index].into(),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let target = tactical
+                    .units
+                    .values()
+                    .find_map(|u| match u.location {
+                        Location::Space(h) | Location::Planet { system: h, .. }
+                            if u.owner == holder =>
+                        {
+                            Some(h)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                let a = g.activate(&mut tactical, &board, target).unwrap();
+                assert_eq!(g.ceasefire_window(&a), Some((index, holder)));
+                activation = Some(a);
+                ceasefire_prompt = Some(holder);
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-ceasefire-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

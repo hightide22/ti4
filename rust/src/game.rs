@@ -1204,6 +1204,7 @@ impl Game {
         let new_planets = activation.newly_controlled(state);
         let seat = self.turns.active();
         self.return_play_area_notes(seat, &activation);
+        self.return_ceasefire(&activation);
         activation.finish(state);
         for (system, planet) in new_planets {
             if self.agenda.owned_by("minister_exploration", seat) {
