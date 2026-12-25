@@ -44,6 +44,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Yssaril Stall Tactics discards an action card to take a component action. You may also deploy a mech on a controlled planet.
 - Naaz-Rokha Fabrication exchanges one fragment for a command token or two matching fragments for a relic. Choose the command pool when exchanging one fragment.
 - Arborec Mitosis places an infantry at the start of the status phase. You may deploy a mech instead. Arborec ground units contribute production, and infantry requires ground production.
+- After another player activates a system containing an Arborec production unit, Dirzuga Rophal offers one paid unit there. The unlocked Ultrasonic Emitter offers paid production in each system containing Arborec ground forces. Ground forces can be assigned to different controlled planets or to space with sufficient capacity. These abilities do not use a unit's PRODUCTION ability.
 - Fleet limits apply when movement ends and after command-pool changes. Choose which excess ships to return to reinforcements. Letnev Armada adds two to the fleet limit.
 - During space combat, press **U** to spend two trade goods on Letnev Munitions Reserves. Roll normally, then select any dice to reroll.
 - Winnu Blood Ties removes the custodians token without spending influence.

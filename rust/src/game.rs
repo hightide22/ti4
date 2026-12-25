@@ -324,6 +324,7 @@ pub enum Choice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Component {
+    ArborecHero,
     KeleresHarkaHero,
     NaaluHero,
     WinnuHero {
@@ -1237,7 +1238,7 @@ impl Game {
     }
 
     pub fn activate(
-        &self,
+        &mut self,
         state: &mut TacticalState,
         board: &Board,
         target: Hex,
@@ -1249,6 +1250,7 @@ impl Game {
         let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
         let activation = state.activate(board, seat, target)?;
         state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
+        self.queue_arborec_commander(state, seat, target);
         Ok(activation)
     }
 
@@ -1955,6 +1957,19 @@ impl Game {
             }
         }
         match choice {
+            Component::ArborecHero => {
+                if !game.can_use_arborec_hero(&next, seat) {
+                    return Err("Ultrasonic Emitter unavailable");
+                }
+                for system in game.arborec_hero_systems(&next, seat) {
+                    game.resolutions
+                        .push_back(crate::resolution::ResolutionChoice::ArborecHero {
+                            seat,
+                            system,
+                        });
+                }
+                game.purged_heroes.insert(seat);
+            }
             Component::KeleresHarkaHero => {
                 if !game.can_use_keleres_harka_hero(&next, seat) {
                     return Err("Erwan's Covenant unavailable");

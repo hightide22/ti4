@@ -98,6 +98,25 @@ pub struct Order {
     pub trade_goods: u16,
     #[serde(default)]
     pub hacan_hero: bool,
+    /// Optional destinations for individual ground forces during special production.
+    #[serde(default)]
+    pub ground_placements: Vec<(Kind, Option<String>, u16)>,
+}
+
+impl Order {
+    fn ground_destinations(&self, kind: Kind) -> Vec<Option<String>> {
+        if self.ground_placements.is_empty() {
+            return vec![
+                self.planet.clone();
+                usize::from(self.units.get(&kind).copied().unwrap_or(0))
+            ];
+        }
+        self.ground_placements
+            .iter()
+            .filter(|(k, _, _)| *k == kind)
+            .flat_map(|(_, p, n)| std::iter::repeat_n(p.clone(), usize::from(*n)))
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -343,10 +362,14 @@ impl TacticalState {
         if order.hacan_hero && (order.trade_goods != 0 || !order.pay_planets.is_empty()) {
             return Err("Free production does not require payment");
         }
-        if !self.active_at(owner, target) {
+        if !self.effects.special_production && !self.active_at(owner, target) {
             return Err("System is not active for this player");
         }
-        let capacity = self.production_capacity(owner, target);
+        let capacity = if self.effects.special_production {
+            u16::MAX
+        } else {
+            self.production_capacity(owner, target)
+        };
         if capacity == 0 {
             return Err("No production site");
         }
@@ -398,23 +421,53 @@ impl TacticalState {
                 }
             }
         }
-        if [Kind::Infantry, Kind::Mech]
+        if !order.ground_placements.is_empty() {
+            if !self.effects.special_production
+                || order
+                    .ground_placements
+                    .iter()
+                    .any(|(k, _, _)| !matches!(k, Kind::Infantry | Kind::Mech))
+            {
+                return Err("Invalid ground placements");
+            }
+            for kind in [Kind::Infantry, Kind::Mech] {
+                if order.ground_destinations(kind).len()
+                    != usize::from(order.units.get(&kind).copied().unwrap_or(0))
+                {
+                    return Err("Ground placement count does not match production");
+                }
+            }
+        }
+        if self.effects.special_production {
+            for kind in [Kind::Infantry, Kind::Mech] {
+                for planet in order.ground_destinations(kind).into_iter().flatten() {
+                    if self.planet_owners.get(&(target, planet.clone())) != Some(&owner)
+                        || self
+                            .planet_info
+                            .get(&(target, planet))
+                            .is_some_and(|p| p.blocked)
+                    {
+                        return Err("Invalid ground destination");
+                    }
+                }
+            }
+        } else if [Kind::Infantry, Kind::Mech]
             .iter()
             .any(|k| order.units.get(k).copied().unwrap_or(0) > 0)
         {
-            let planet = order
-                .planet
-                .as_ref()
-                .ok_or("Choose a planet for infantry")?;
-            if self.planet_owners.get(&(target, planet.clone())) != Some(&owner) {
-                return Err("Planet is not controlled");
-            }
-            if self
-                .planet_info
-                .get(&(target, planet.clone()))
-                .is_some_and(|p| p.blocked)
-            {
-                return Err("Planet is blocked");
+            if let Some(planet) = &order.planet {
+                if self.planet_owners.get(&(target, planet.clone())) != Some(&owner) {
+                    return Err("Planet is not controlled");
+                }
+                if self
+                    .planet_info
+                    .get(&(target, planet.clone()))
+                    .is_some_and(|p| p.blocked)
+                {
+                    return Err("Planet is blocked");
+                }
+            } else if !self.effects.special_production {
+                return Err("Choose a planet for infantry");
             }
         }
         if self
@@ -422,6 +475,7 @@ impl TacticalState {
             .factions
             .get(&owner)
             .is_some_and(|f| f == "arborec")
+            && !self.effects.special_production
         {
             let infantry = u16::from(order.units.get(&Kind::Infantry).copied().unwrap_or(0));
             if infantry > 0 {
@@ -494,7 +548,9 @@ impl TacticalState {
                     }
                 }
             }
-            areas.insert((target, order.planet.clone()));
+            for planet in order.ground_destinations(Kind::Infantry) {
+                areas.insert((target, planet));
+            }
             if areas.len() > 12 {
                 return Err("Infantry anchors exceeded");
             }
@@ -530,8 +586,12 @@ impl TacticalState {
             0
         } else {
             ((halves + 1) / 2)
-                .saturating_sub(u32::from(self.production.sarween.contains(&owner)))
-                .saturating_sub(u32::from(self.effects.war_machine))
+                .saturating_sub(u32::from(
+                    !self.effects.special_production && self.production.sarween.contains(&owner),
+                ))
+                .saturating_sub(u32::from(
+                    !self.effects.special_production && self.effects.war_machine,
+                ))
         };
         if order.trade_goods
             > self
@@ -596,7 +656,11 @@ impl TacticalState {
             .values()
             .filter(|u| u.owner == owner)
             .filter_map(|u| match u.location {
-                Location::Space(h) if h == target && u.kind == Kind::Fighter => {
+                Location::Space(h)
+                    if h == target
+                        && (u.kind == Kind::Fighter
+                            || matches!(u.kind, Kind::Infantry | Kind::Mech)) =>
+                {
                     Some(u32::from(u.capacity_used))
                 }
                 Location::Cargo { carrier }
@@ -621,6 +685,14 @@ impl TacticalState {
                 .ok_or("Missing unit profile")?;
             if kind == Kind::Fighter {
                 cargo += u32::from(n) * u32::from(p.capacity_used);
+            } else if self.effects.special_production && matches!(kind, Kind::Infantry | Kind::Mech)
+            {
+                cargo += order
+                    .ground_destinations(kind)
+                    .iter()
+                    .filter(|p| p.is_none())
+                    .count() as u32
+                    * u32::from(p.capacity_used);
             } else if kind.is_ship() {
                 space += u32::from(n) * u32::from(p.capacity);
             }
@@ -653,12 +725,21 @@ impl TacticalState {
                 continue;
             }
             let p = &self.production.profiles[&(owner, kind)];
-            for _ in 0..count {
-                let location = if kind == Kind::Infantry || kind == Kind::Mech {
+            let destinations = if matches!(kind, Kind::Infantry | Kind::Mech) {
+                order.ground_destinations(kind)
+            } else {
+                Vec::new()
+            };
+            for index in 0..count {
+                let location = if matches!(kind, Kind::Infantry | Kind::Mech)
+                    && self.effects.special_production
+                    && destinations[usize::from(index)].is_none()
+                {
+                    Location::Space(target)
+                } else if kind == Kind::Infantry || kind == Kind::Mech {
                     Location::Planet {
                         system: target,
-                        planet: order
-                            .planet
+                        planet: destinations[usize::from(index)]
                             .clone()
                             .ok_or("Choose a planet for ground forces")?,
                     }

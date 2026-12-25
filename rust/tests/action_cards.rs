@@ -409,6 +409,7 @@ fn war_machine_is_consumed_only_after_valid_production() {
     assert!(game.war_machine_card(0).is_some());
     let order = Order {
         hacan_hero: false,
+        ground_placements: Vec::new(),
         units: [(Kind::Infantry, 2)].into(),
         planet: Some(planet),
         ..Default::default()

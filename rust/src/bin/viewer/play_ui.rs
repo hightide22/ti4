@@ -91,6 +91,10 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    GroundBuild(Kind, i8),
+    DirectiveProduce,
+    DirectiveUnitKind(Kind),
+    GroundSpace,
     Sabotage(Option<String>),
     LawPayment(Option<bool>),
     DirectiveNote(usize),
@@ -743,6 +747,146 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::ArborecHero { system, .. } => {
+                            rows.push(row(
+                                format!(
+                                    "{} Ground in space",
+                                    mark(self.form.production.planet.is_none())
+                                ),
+                                Op::GroundSpace,
+                            ));
+                            for ((h, p), &owner) in &state.planet_owners {
+                                if h == system && owner == seat {
+                                    rows.push(row(
+                                        format!(
+                                            "{} Ground: {p}",
+                                            mark(self.form.production.planet.as_ref() == Some(p))
+                                        ),
+                                        Op::Ground(p.clone()),
+                                    ));
+                                }
+                            }
+                            for kind in [Kind::Infantry, Kind::Mech] {
+                                let n = self
+                                    .form
+                                    .production
+                                    .ground_placements
+                                    .iter()
+                                    .filter(|(k, p, _)| {
+                                        *k == kind && *p == self.form.production.planet
+                                    })
+                                    .map(|(_, _, n)| *n)
+                                    .sum::<u16>();
+                                rows.push(row(
+                                    format!("{kind:?} at destination + ({n})"),
+                                    Op::GroundBuild(kind, 1),
+                                ));
+                                rows.push(row(
+                                    format!("{kind:?} at destination - ({n})"),
+                                    Op::GroundBuild(kind, -1),
+                                ));
+                            }
+                            for kind in [
+                                Kind::Carrier,
+                                Kind::Cruiser,
+                                Kind::Destroyer,
+                                Kind::Dreadnought,
+                                Kind::Fighter,
+                                Kind::Flagship,
+                                Kind::WarSun,
+                            ] {
+                                let n = self.form.production.units.get(&kind).copied().unwrap_or(0);
+                                rows.push(row(format!("{kind:?} + ({n})"), Op::Build(kind, 1)));
+                                rows.push(row(format!("{kind:?} - ({n})"), Op::Build(kind, -1)));
+                            }
+                            for ((_, p), &owner) in &state.planet_owners {
+                                if owner == seat
+                                    && !state.production.exhausted.contains(&(seat, p.clone()))
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "{} Pay {p}",
+                                            mark(self.form.production.pay_planets.contains(p))
+                                        ),
+                                        Op::PayPlanet(p.clone(), 4),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Trade goods +", Op::Goods(4, 1)));
+                            rows.push(row("Trade goods -", Op::Goods(4, -1)));
+                            rows.push(row("Confirm production", Op::DirectiveProduce));
+                            rows.push(row("Skip this system", Op::DirectiveGain(None)));
+                            format!(
+                                "Seat {} | Ultrasonic Emitter | {},{}",
+                                seat + 1,
+                                system.q,
+                                system.r
+                            )
+                        }
+                        ResolutionChoice::ArborecCommander { system, .. } => {
+                            for kind in [
+                                Kind::Carrier,
+                                Kind::Cruiser,
+                                Kind::Destroyer,
+                                Kind::Dreadnought,
+                                Kind::Fighter,
+                                Kind::Infantry,
+                                Kind::Mech,
+                                Kind::Flagship,
+                                Kind::WarSun,
+                            ] {
+                                rows.push(row(
+                                    format!(
+                                        "{} Produce {kind:?}",
+                                        mark(self.form.unit == Some(kind))
+                                    ),
+                                    Op::DirectiveUnitKind(kind),
+                                ));
+                            }
+                            rows.push(row(
+                                format!(
+                                    "{} Ground forces in space",
+                                    mark(self.form.production.planet.is_none())
+                                ),
+                                Op::GroundSpace,
+                            ));
+                            for ((h, p), &owner) in &state.planet_owners {
+                                if h == system && owner == seat {
+                                    rows.push(row(
+                                        format!(
+                                            "{} Ground: {p}",
+                                            mark(self.form.production.planet.as_ref() == Some(p))
+                                        ),
+                                        Op::Ground(p.clone()),
+                                    ));
+                                }
+                            }
+                            for ((_, p), &owner) in &state.planet_owners {
+                                if owner == seat
+                                    && !state.production.exhausted.contains(&(seat, p.clone()))
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "{} Pay {p}",
+                                            mark(self.form.production.pay_planets.contains(p))
+                                        ),
+                                        Op::PayPlanet(p.clone(), 4),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Trade goods +", Op::Goods(4, 1)));
+                            rows.push(row("Trade goods -", Op::Goods(4, -1)));
+                            if self.form.unit.is_some() {
+                                rows.push(row("Confirm production", Op::DirectiveProduce));
+                            }
+                            rows.push(row("Decline production", Op::DirectiveGain(None)));
+                            format!(
+                                "Seat {} | Dirzuga Rophal | {},{}",
+                                seat + 1,
+                                system.q,
+                                system.r
+                            )
+                        }
                         ResolutionChoice::Sabotage {
                             actor, component, ..
                         } => {
@@ -1410,6 +1554,12 @@ impl PlayUi {
                 }
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
+                }
+                if game.can_use_arborec_hero(state, seat) {
+                    rows.push(row(
+                        "Ultrasonic Emitter",
+                        Op::Component("arborec_hero".into()),
+                    ));
                 }
                 if game.can_use_sol_hero(state, seat) {
                     rows.push(row("Federation Hero", Op::Component("sol_hero".into())));
@@ -2879,6 +3029,7 @@ impl PlayUi {
                         replacements: self.form.technology_swaps.clone(),
                     }),
                     "sol_hero" => Some(Component::SolHero),
+                    "arborec_hero" => Some(Component::ArborecHero),
                     "nomad_hero" => Some(Component::NomadHero),
                     "letnev_hero" => Some(Component::LetnevHero),
                     "empyrean_hero" => Some(Component::EmpyreanHero),
@@ -3121,6 +3272,51 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::GroundBuild(kind, d) => {
+                let planet = self.form.production.planet.clone();
+                let placements = &mut self.form.production.ground_placements;
+                let i = placements
+                    .iter()
+                    .position(|(k, p, _)| *k == kind && *p == planet);
+                let units = self.form.production.units.entry(kind).or_default();
+                if d > 0 {
+                    if *units < u16::MAX {
+                        *units += 1;
+                        if let Some(i) = i {
+                            placements[i].2 += 1;
+                        } else {
+                            placements.push((kind, planet, 1));
+                        }
+                    }
+                } else if let Some(i) = i {
+                    *units = units.saturating_sub(1);
+                    placements[i].2 -= 1;
+                    if placements[i].2 == 0 {
+                        placements.remove(i);
+                    }
+                }
+            }
+            Op::DirectiveUnitKind(kind) => {
+                self.form.unit = Some(kind);
+                self.form.production.units.clear();
+                self.form.production.units.insert(kind, 1);
+            }
+            Op::GroundSpace => self.form.production.planet = None,
+            Op::DirectiveProduce => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::Produce(
+                            self.form.production.clone(),
+                        ),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Sabotage(card) => {
                 if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
                     match game.resolve_choice(

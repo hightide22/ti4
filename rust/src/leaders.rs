@@ -9,6 +9,100 @@ use crate::{
 };
 
 impl Game {
+    pub fn arborec_hero_systems(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> std::collections::BTreeSet<crate::hex::Hex> {
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat
+                    && matches!(
+                        u.kind,
+                        crate::tactical::Kind::Infantry | crate::tactical::Kind::Mech
+                    )
+            })
+            .filter_map(|u| match &u.location {
+                Location::Space(h) | Location::Planet { system: h, .. } => Some(*h),
+                Location::Cargo { carrier } => {
+                    state.units.get(carrier).and_then(|c| match c.location {
+                        Location::Space(h) => Some(h),
+                        _ => None,
+                    })
+                }
+            })
+            .collect()
+    }
+
+    pub fn can_use_arborec_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.faction == "arborec")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+    }
+
+    /// A commander may produce without using a unit's PRODUCTION ability.
+    pub(crate) fn produce_arborec_special(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        system: crate::hex::Hex,
+        order: &crate::production::Order,
+    ) -> Result<(), &'static str> {
+        if order.hacan_hero {
+            return Err("Free production is unavailable");
+        }
+        state.effects.special_production = true;
+        let result = state.produce(seat, system, order);
+        state.effects.special_production = false;
+        let units = result?;
+        self.resolve_prophecy_production(state, seat, order)?;
+        if self.players[seat].faction == "muaat"
+            && units
+                .iter()
+                .any(|id| state.units[id].kind == crate::tactical::Kind::WarSun)
+        {
+            self.unlocked_commanders.insert(seat);
+        }
+        self.refresh_commanders(state);
+        Ok(())
+    }
+
+    pub(crate) fn queue_arborec_commander(
+        &mut self,
+        state: &TacticalState,
+        actor: Seat,
+        system: crate::hex::Hex,
+    ) {
+        for seat in self.turns.response_order() {
+            if seat == actor || !self.can_use_commander(state, seat, "arborec") {
+                continue;
+            }
+            let has_producer = state.units.values().any(|u| {
+                u.owner == seat
+                    && matches!(&u.location, Location::Planet { system: h, .. } if *h == system)
+                    && state
+                        .production
+                        .profiles
+                        .get(&(seat, u.kind))
+                        .and_then(|p| p.production)
+                        .is_some()
+            });
+            if has_producer {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::ArborecCommander {
+                        seat,
+                        system,
+                    });
+            }
+        }
+    }
+
     pub(crate) fn queue_keleres_component(
         &mut self,
         seat: Seat,
@@ -672,6 +766,10 @@ impl Game {
             return false;
         };
         let condition = match player.faction.as_str() {
+            "arborec" => state.units.values().filter(|u| {
+                u.owner == seat && matches!(u.kind, crate::tactical::Kind::Infantry | crate::tactical::Kind::Mech)
+                    && matches!(&u.location, Location::Planet { system, planet } if state.planet_owners.get(&(*system, planet.clone())) == Some(&seat))
+            }).count() >= 12,
             "hacan" => {
                 state
                     .production

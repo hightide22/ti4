@@ -182,6 +182,8 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::ArborecCommander { .. }
+                | ResolutionChoice::ArborecHero { .. } => ResolutionDecision::Decline,
                 ResolutionChoice::Sabotage { .. } => ResolutionDecision::Sabotage(
                     game.players[seat]
                         .actions
@@ -1102,6 +1104,7 @@ impl Bot {
             let pay = payment(&next, seat, 1, false, &BTreeSet::new());
             let order = crate::production::Order {
                 hacan_hero: false,
+                ground_placements: Vec::new(),
                 units: [(Kind::Infantry, 2)].into(),
                 planet: Some(planet),
                 pay_planets: pay.planets,
@@ -1264,6 +1267,7 @@ impl Bot {
                                 system: *h,
                                 order: crate::production::Order {
                                     hacan_hero: false,
+                                    ground_placements: Vec::new(),
                                     units: [(Kind::Infantry, 2)].into(),
                                     planet: Some(p.clone()),
                                     pay_planets: pay.planets,

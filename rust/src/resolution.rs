@@ -101,6 +101,14 @@ pub enum ResolutionChoice {
         seat: Seat,
         ship: u64,
     },
+    ArborecCommander {
+        seat: Seat,
+        system: Hex,
+    },
+    ArborecHero {
+        seat: Seat,
+        system: Hex,
+    },
     NaazAgent {
         seat: Seat,
         target: Seat,
@@ -174,6 +182,8 @@ impl ResolutionChoice {
             | Self::RiderCommands { seat, .. }
             | Self::NekroAgent { seat }
             | Self::ArborecAgent { seat, .. }
+            | Self::ArborecCommander { seat, .. }
+            | Self::ArborecHero { seat, .. }
             | Self::NaazAgent { seat, .. }
             | Self::SardakkAgent { seat, .. }
             | Self::SardakkInfantry { seat, .. }
@@ -190,6 +200,7 @@ impl ResolutionChoice {
 }
 
 pub enum ResolutionDecision {
+    Produce(crate::production::Order),
     Token(TokenPool),
     DiscardAction(usize),
     ShowAction(usize),
@@ -495,6 +506,26 @@ impl Game {
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::ArborecAgent { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::ArborecCommander { system, .. },
+                ResolutionDecision::Produce(order),
+            ) => {
+                if order.units.values().map(|&n| u32::from(n)).sum::<u32>() != 1 {
+                    return Err("Produce exactly one unit");
+                }
+                game.produce_arborec_special(&mut next, seat, system, &order)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::ArborecCommander { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::ArborecHero { system, .. }, ResolutionDecision::Produce(order)) => {
+                game.produce_arborec_special(&mut next, seat, system, &order)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::ArborecHero { .. }, ResolutionDecision::Decline) => {
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::NekroAgent { .. }, ResolutionDecision::DiscardAction(index)) => {

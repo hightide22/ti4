@@ -47,6 +47,177 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn arborec_hero_produces_without_a_site_and_pays_for_all_units() {
+    use ti4_core::{
+        game::Component,
+        production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "arborec".into();
+    state.technology.factions.insert(seat, "arborec".into());
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let (system, planets) = state
+        .planets
+        .iter()
+        .find(|(h, p)| !board.is_home_system(**h) && p.len() >= 2)
+        .map(|(h, p)| (*h, p.iter().take(2).cloned().collect::<Vec<_>>()))
+        .unwrap();
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    for planet in &planets {
+        state.planet_owners.insert((system, planet.clone()), seat);
+    }
+    unit.id = 99001;
+    unit.owner = seat;
+    unit.location = Location::Planet {
+        system,
+        planet: planets[0].clone(),
+    };
+    state.units.insert(unit.id, unit);
+    state.production.sarween.insert(seat);
+    state.production.trade_goods.insert(seat, 1);
+    game.component(&mut state, &board, Component::ArborecHero)
+        .unwrap();
+    assert!(!game.hero_unlocked(seat));
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::ArborecHero { system: h, .. }) if *h == system)
+    );
+    let order = Order {
+        units: [(Kind::Infantry, 3)].into(),
+        trade_goods: 1,
+        ground_placements: vec![
+            (Kind::Infantry, Some(planets[0].clone()), 1),
+            (Kind::Infantry, Some(planets[1].clone()), 2),
+        ],
+        ..Default::default()
+    };
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            seat,
+            ResolutionDecision::Produce(order.clone())
+        )
+        .is_err());
+    assert_eq!(state.production.trade_goods[&seat], 1);
+    state.production.trade_goods.insert(seat, 2);
+    game.resolve_choice(
+        &mut state,
+        &board,
+        seat,
+        ResolutionDecision::Produce(Order {
+            trade_goods: 2,
+            ..order
+        }),
+    )
+    .unwrap();
+    assert_eq!(state.production.trade_goods[&seat], 0);
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == seat
+                && u.location
+                    == Location::Planet {
+                        system,
+                        planet: planets[1].clone()
+                    }
+                && u.kind == Kind::Infantry)
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn arborec_commander_triggers_on_another_players_activation() {
+    use ti4_core::{
+        production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let seat = (actor + 1) % game.players.len();
+    game.players[seat].faction = "arborec".into();
+    state.technology.factions.insert(seat, "arborec".into());
+    let (system, planet) = state
+        .planets
+        .iter()
+        .find(|(h, p)| !board.is_home_system(**h) && !p.is_empty())
+        .map(|(h, p)| (*h, p.iter().next().unwrap().clone()))
+        .unwrap();
+    state.planet_owners.insert((system, planet.clone()), seat);
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::SpaceDock)
+        .unwrap()
+        .clone();
+    unit.id = 99100;
+    unit.owner = seat;
+    unit.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.insert(unit.id, unit);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.owner = seat;
+    infantry.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    for id in 99101..99113 {
+        infantry.id = id;
+        state.units.insert(id, infantry.clone());
+    }
+    state.production.trade_goods.insert(seat, 2);
+    assert!(game.commander_unlocked(&state, seat));
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::ArborecCommander { seat: s, system: h }) if *s == seat && *h == system)
+    );
+    let order = Order {
+        units: [(Kind::Infantry, 2)].into(),
+        planet: Some(planet.clone()),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    assert!(game
+        .resolve_choice(&mut state, &board, seat, ResolutionDecision::Produce(order))
+        .is_err());
+    let order = Order {
+        units: [(Kind::Infantry, 1)].into(),
+        planet: Some(planet),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Produce(order))
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&seat], 1);
+    game.finish_tactical(&mut state, activation).unwrap();
+}
+
+#[test]
 fn winnu_hero_resolves_any_primary_and_only_invited_secondaries() {
     use ti4_core::game::{Component, Payment};
     let Some((board, mut state, mut game)) = setup() else {
@@ -1018,6 +1189,7 @@ fn prophecy_is_discarded_when_its_owner_produces_fewer_than_two_fighters() {
         let activation = game.activate(&mut state, &board, system).unwrap();
         let order = Order {
             hacan_hero: false,
+            ground_placements: Vec::new(),
             units: [(Kind::Fighter, fighters)].into(),
             trade_goods: 1,
             ..Order::default()
@@ -4072,6 +4244,7 @@ fn hacan_hero_waives_only_cost_and_is_purged_after_valid_production() {
         units: [(Kind::Infantry, 2)].into(),
         planet: Some(planet.clone()),
         hacan_hero: true,
+        ground_placements: Vec::new(),
         ..Default::default()
     };
     assert!(game
@@ -7661,6 +7834,7 @@ fn muaat_commander_unlocks_on_production_and_rewards_spending_strategy_tokens() 
     let activation = game.activate(&mut state, &board, system).unwrap();
     let order = Order {
         hacan_hero: false,
+        ground_placements: Vec::new(),
         units: [(Kind::WarSun, 1)].into(),
         trade_goods: 10,
         ..Order::default()
@@ -7725,6 +7899,7 @@ fn titans_commander_rewards_production_after_five_structures() {
     let activation = game.activate(&mut state, &board, system).unwrap();
     let order = Order {
         hacan_hero: false,
+        ground_placements: Vec::new(),
         units: [(Kind::Fighter, 2)].into(),
         trade_goods: 1,
         ..Order::default()
