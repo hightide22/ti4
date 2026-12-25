@@ -967,6 +967,27 @@ impl Game {
         Ok(())
     }
 
+    pub fn play_skilled_retreat(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        battle: &mut crate::combat::Battle,
+        side: usize,
+        alias: &str,
+        destination: Hex,
+    ) -> Result<(), &'static str> {
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias && c.name == "Skilled Retreat")
+            .ok_or("Skilled Retreat not in hand")?;
+        battle.begin_skilled_retreat(state, board, side, destination)?;
+        let card = self.players[seat].actions.remove(index);
+        self.action_discard.push(card);
+        Ok(())
+    }
+
     pub fn play_fire_team(
         &mut self,
         battle: &mut crate::combat::Battle,

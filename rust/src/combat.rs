@@ -35,6 +35,7 @@ pub enum Outcome {
     Ongoing,
     Winner(usize),
     MutualDestruction,
+    RetreatDraw,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -71,6 +72,8 @@ pub struct Battle {
     played_cards: BTreeSet<(usize, String)>,
     direct_hit_immune: BTreeSet<UnitId>,
     ground_rolls: Option<[Vec<GroundDie>; 2]>,
+    skilled_retreat: bool,
+    retreat_draw: bool,
 }
 
 impl Battle {
@@ -207,6 +210,8 @@ impl Battle {
             played_cards: BTreeSet::new(),
             direct_hit_immune: BTreeSet::new(),
             ground_rolls: None,
+            skilled_retreat: false,
+            retreat_draw: false,
         })
     }
 
@@ -320,6 +325,63 @@ impl Battle {
         destinations
     }
 
+    pub fn skilled_retreat_destinations(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        side: usize,
+    ) -> Vec<Hex> {
+        if !self.space
+            || side > 1
+            || self.barrage_pending
+            || self.round_end_pending
+            || self.pending != [0, 0]
+            || self.last_sustain.is_some()
+            || self.retreat.is_some()
+            || self.outcome() != Outcome::Ongoing
+            || self.sides[side].is_empty()
+        {
+            return Vec::new();
+        }
+        let (Some(system), Some(owner)) = (self.system, self.owner(side)) else {
+            return Vec::new();
+        };
+        let abilities = state.technology.movement(owner);
+        let mut destinations = state.adjacent(board, system);
+        destinations.retain(|h| {
+            let terrain = state.terrain.get(h).cloned().unwrap_or_default();
+            !terrain.nebula
+                && (!terrain.asteroid || abilities.antimass)
+                && (!terrain.supernova || abilities.pass_supernova)
+                && !state.units.values().any(|u| {
+                    u.owner != owner && u.kind.is_ship() && u.location == Location::Space(*h)
+                })
+        });
+        destinations.sort();
+        destinations.dedup();
+        destinations
+    }
+
+    pub fn begin_skilled_retreat(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        side: usize,
+        destination: Hex,
+    ) -> Result<(), &'static str> {
+        if !self
+            .skilled_retreat_destinations(state, board, side)
+            .contains(&destination)
+        {
+            return Err("Invalid Skilled Retreat destination");
+        }
+        self.retreat = Some((side, destination));
+        self.retreat_stage = None;
+        self.skilled_retreat = true;
+        self.round_end_pending = true;
+        Ok(())
+    }
+
     pub fn decline_retreat(&mut self, side: usize) -> Result<(), &'static str> {
         if self.retreat_stage() != Some(side) {
             return Err("Not this player's retreat step");
@@ -362,10 +424,14 @@ impl Battle {
             return Ok(None);
         }
         if let Some((side, destination)) = announced {
-            if self
-                .retreat_destinations(state, board, side)
-                .contains(&destination)
-            {
+            let legal = if self.skilled_retreat {
+                // The choice was validated before the card was played.
+                true
+            } else {
+                self.retreat_destinations(state, board, side)
+                    .contains(&destination)
+            };
+            if legal {
                 let mut ids: Vec<_> = self.sides[side].keys().copied().collect();
                 let owner = state.units[&ids[0]].owner;
                 let mut cargo_sources: BTreeSet<_> = self.participants.iter().copied().collect();
@@ -481,6 +547,8 @@ impl Battle {
                     self.sides[side].remove(&id);
                     moved = true;
                 }
+                self.retreat_draw = self.skilled_retreat;
+                self.skilled_retreat = false;
                 return Ok(moved.then_some((owner, destination)));
             }
         }
@@ -540,6 +608,9 @@ impl Battle {
     pub fn outcome(&self) -> Outcome {
         if self.pending != [0, 0] || self.last_sustain.is_some() {
             return Outcome::Ongoing;
+        }
+        if self.retreat_draw {
+            return Outcome::RetreatDraw;
         }
         match (self.sides[0].is_empty(), self.sides[1].is_empty()) {
             (true, true) => Outcome::MutualDestruction,

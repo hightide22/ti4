@@ -68,6 +68,47 @@ fn defender_announces_before_roll_and_relocates_after_hits() {
 }
 
 #[test]
+fn skilled_retreat_can_enter_an_empty_system_and_ends_in_a_draw() {
+    let (board, mut state, h, _) = setup();
+    let empty = Hex { q: -1, r: 0 };
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert!(!battle
+        .retreat_destinations(&state, &board, 1)
+        .contains(&empty));
+    assert!(battle
+        .skilled_retreat_destinations(&state, &board, 1)
+        .contains(&empty));
+    assert!(battle.begin_skilled_retreat(&state, &board, 1, h).is_err());
+    battle
+        .begin_skilled_retreat(&state, &board, 1, empty)
+        .unwrap();
+    assert!(battle.roll([&[1], &[1]], [0, 0]).is_err());
+    assert_eq!(
+        battle.finish_space_round(&mut state, &board).unwrap(),
+        Some((1, empty))
+    );
+    assert_eq!(battle.outcome(), Outcome::RetreatDraw);
+    battle.apply(&mut state).unwrap();
+    assert_eq!(state.units[&1].location, Location::Space(h));
+    assert_eq!(state.units[&2].location, Location::Space(empty));
+    assert_eq!(state.units[&3].location, Location::Cargo { carrier: 2 });
+}
+
+#[test]
+fn skilled_retreat_cannot_enter_hostile_ships_or_nebula() {
+    let (board, mut state, h, dest) = setup();
+    let other = Hex { q: -1, r: 0 };
+    state.terrain.entry(other).or_default().nebula = true;
+    state
+        .units
+        .insert(4, ship(4, 0, Kind::Cruiser, Location::Space(dest), 0));
+    let battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert!(battle
+        .skilled_retreat_destinations(&state, &board, 1)
+        .is_empty());
+}
+
+#[test]
 fn retreat_does_not_happen_if_opponent_is_destroyed() {
     let (board, mut state, h, dest) = setup();
     let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();

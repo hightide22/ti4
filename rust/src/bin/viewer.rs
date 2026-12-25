@@ -90,6 +90,7 @@ async fn main() {
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
+    let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
@@ -118,6 +119,7 @@ async fn main() {
         || fire_smoke
         || bombard_smoke
         || retreat_smoke
+        || skilled_smoke
         || smoke
         || board.tiles().filter(|t| t.faction.is_some()).count() < 3
     {
@@ -185,6 +187,8 @@ async fn main() {
     let mut fire_team: Option<(usize, String)> = None;
     let mut fire_team_selected = BTreeSet::new();
     let mut fire_team_cursor = 0usize;
+    let mut skilled_retreat: Option<(usize, String)> = None;
+    let mut skilled_destination = 0usize;
     let mut space_ready = false;
     let mut landing = false;
     let mut landing_planet: Option<String> = None;
@@ -847,6 +851,7 @@ async fn main() {
             && game.is_some()
             && !retreat_picker
             && fire_team.is_none()
+            && skilled_retreat.is_none()
             && is_key_pressed(KeyCode::K)
         {
             combat_menu = !combat_menu;
@@ -866,8 +871,12 @@ async fn main() {
                     continue;
                 };
                 for card in &g.players[owner].actions {
-                    if (card.name == "Fire Team"
-                        && b.fire_team_dice(side).is_some_and(|d| !d.is_empty()))
+                    if (card.name == "Skilled Retreat"
+                        && !b
+                            .skilled_retreat_destinations(&tactical, &board, side)
+                            .is_empty())
+                        || (card.name == "Fire Team"
+                            && b.fire_team_dice(side).is_some_and(|d| !d.is_empty()))
                         || b.clone().card_effect(side, &card.name).is_ok()
                     {
                         rows.push((
@@ -889,7 +898,7 @@ async fn main() {
         } else {
             Vec::new()
         };
-        let combat_input = combat_menu || fire_team.is_some();
+        let combat_input = combat_menu || fire_team.is_some() || skilled_retreat.is_some();
         if combat_menu {
             if is_key_pressed(KeyCode::Escape) {
                 combat_menu = false;
@@ -908,7 +917,16 @@ async fn main() {
                                 .iter()
                                 .any(|c| c.alias == *alias && c.name == "Fire Team")
                         });
-                        if is_fire_team {
+                        let is_skilled_retreat = b.owner(*side).is_some_and(|owner| {
+                            g.players[owner]
+                                .actions
+                                .iter()
+                                .any(|c| c.alias == *alias && c.name == "Skilled Retreat")
+                        });
+                        if is_skilled_retreat {
+                            skilled_retreat = Some((*side, alias.clone()));
+                            skilled_destination = 0;
+                        } else if is_fire_team {
                             fire_team = Some((*side, alias.clone()));
                             fire_team_selected.clear();
                             fire_team_cursor = 0;
@@ -916,6 +934,41 @@ async fn main() {
                             notice = e.into();
                         }
                         combat_menu = false;
+                    }
+                }
+            }
+        }
+        if let Some((side, alias)) = skilled_retreat.clone() {
+            let destinations = battle
+                .as_ref()
+                .map(|b| b.skilled_retreat_destinations(&tactical, &board, side))
+                .unwrap_or_default();
+            if is_key_pressed(KeyCode::Escape) || destinations.is_empty() {
+                skilled_retreat = None;
+            } else {
+                if is_key_pressed(KeyCode::Down) {
+                    skilled_destination = (skilled_destination + 1) % destinations.len();
+                }
+                if is_key_pressed(KeyCode::Up) {
+                    skilled_destination =
+                        (skilled_destination + destinations.len() - 1) % destinations.len();
+                }
+                if is_key_pressed(KeyCode::Enter) {
+                    if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                        match g.play_skilled_retreat(
+                            &tactical,
+                            &board,
+                            b,
+                            side,
+                            &alias,
+                            destinations[skilled_destination],
+                        ) {
+                            Ok(()) => {
+                                skilled_retreat = None;
+                                notice = "Skilled Retreat played".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
                     }
                 }
             }
@@ -1873,6 +1926,43 @@ async fn main() {
                 SKYBLUE,
             );
         }
+        if let Some((side, _)) = skilled_retreat.as_ref() {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("SKILLED RETREAT", 32.0, 45.0, 28.0, SKYBLUE);
+            if let Some(b) = battle.as_ref() {
+                for (i, h) in b
+                    .skilled_retreat_destinations(&tactical, &board, *side)
+                    .iter()
+                    .enumerate()
+                {
+                    let name = board.get(*h).map(|t| t.id.as_str()).unwrap_or("");
+                    draw_text(
+                        &format!(
+                            "{} System {} ({}, {})",
+                            if i == skilled_destination { ">" } else { " " },
+                            name,
+                            h.q,
+                            h.r
+                        ),
+                        32.0,
+                        110.0 + i as f32 * 25.0,
+                        18.0,
+                        if i == skilled_destination {
+                            GOLD
+                        } else {
+                            WHITE
+                        },
+                    );
+                }
+            }
+            draw_text(
+                "Up/Down: select | Enter: retreat | Escape: cancel",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
+            );
+        }
         if let Some((side, _)) = fire_team.as_ref() {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
             draw_text("FIRE TEAM", 32.0, 45.0, 28.0, SKYBLUE);
@@ -2167,7 +2257,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if retreat_smoke {
+        if retreat_smoke || skilled_smoke {
             frames += 1;
             if frames == 1 {
                 let system = board
@@ -2212,13 +2302,32 @@ async fn main() {
                 battle = Battle::space(&tactical, system, 0).unwrap();
                 assert!(battle.as_ref().is_some_and(|b| !b.barrage_pending()
                     && !b.retreat_destinations(&tactical, &board, 1).is_empty()));
-                retreat_picker = true;
+                if skilled_smoke {
+                    assert!(
+                        battle
+                            .as_ref()
+                            .unwrap()
+                            .skilled_retreat_destinations(&tactical, &board, 1)
+                            .len()
+                            > 0
+                    );
+                    skilled_retreat = Some((1, "s_retreat1".into()));
+                } else {
+                    retreat_picker = true;
+                }
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
-                get_screen_data()
-                    .export_png(&directory.join("rust-retreat-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if skilled_smoke {
+                            "rust-skilled-retreat-smoke.png"
+                        } else {
+                            "rust-retreat-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }
