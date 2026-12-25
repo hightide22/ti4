@@ -135,6 +135,7 @@ async fn main() {
     let checks_smoke = args.iter().any(|a| a == "--checks-balances-smoke-test");
     let revolution_smoke = args.iter().any(|a| a == "--revolution-smoke-test");
     let ambush_smoke = args.iter().any(|a| a == "--ambush-smoke-test");
+    let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -224,6 +225,7 @@ async fn main() {
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
+        || harrow_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -319,6 +321,8 @@ async fn main() {
     let mut battle: Option<Battle> = None;
     let mut battle_choice: Option<(usize, u64)> = None;
     let mut ambush_selection = BTreeSet::new();
+    let mut harrow_picker = false;
+    let mut harrow_selection = BTreeSet::new();
     let mut combat_menu = false;
     let mut fire_team: Option<(usize, String)> = None;
     let mut fire_team_selected = BTreeSet::new();
@@ -1452,6 +1456,43 @@ async fn main() {
             .filter(|b| !combat_input && b.sustain_reaction().is_none())
         {
             let mut ambush_resolved = false;
+            let mut harrow_resolved = false;
+            if b.harrow_ready() {
+                if !harrow_picker && is_key_pressed(KeyCode::H) {
+                    harrow_selection = b.harrow_weapons().keys().copied().collect();
+                    harrow_picker = true;
+                } else if is_key_pressed(KeyCode::D)
+                    || (harrow_picker && is_key_pressed(KeyCode::R))
+                {
+                    let ships: Vec<_> = if is_key_pressed(KeyCode::D) {
+                        Vec::new()
+                    } else {
+                        harrow_selection.iter().copied().collect()
+                    };
+                    let dice: Vec<_> = (0..b.harrow_dice(&ships))
+                        .map(|_| {
+                            game.as_mut()
+                                .map_or_else(|| Game::random_d10(&mut rng), |g| g.roll_d10())
+                        })
+                        .collect();
+                    match b.roll_harrow(&ships, &dice) {
+                        Ok(hits) => notice = format!("Harrow: {hits} hits"),
+                        Err(e) => notice = e.into(),
+                    }
+                    harrow_picker = false;
+                    harrow_selection.clear();
+                    harrow_resolved = true;
+                } else if harrow_picker && is_mouse_button_pressed(MouseButton::Left) {
+                    let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+                    if row >= 0 {
+                        if let Some(&id) = b.harrow_weapons().keys().nth(row as usize) {
+                            if !harrow_selection.remove(&id) {
+                                harrow_selection.insert(id);
+                            }
+                        }
+                    }
+                }
+            }
             if b.ambush_side().is_some()
                 && (is_key_pressed(KeyCode::R) || is_key_pressed(KeyCode::D))
             {
@@ -1514,6 +1555,8 @@ async fn main() {
                 break;
             }
             if !ambush_resolved
+                && !harrow_resolved
+                && !b.harrow_ready()
                 && b.ambush_side().is_none()
                 && !retreat_picker
                 && b.retreat_stage().is_none()
@@ -1566,7 +1609,10 @@ async fn main() {
                     }
                 }
             }
-            if !ambush_resolved && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D)) {
+            if !ambush_resolved
+                && !harrow_resolved
+                && (is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D))
+            {
                 if let Some((side, id)) = battle_choice {
                     if let Err(e) = b.assign_hit(side, id, is_key_pressed(KeyCode::S)) {
                         notice = e.into();
@@ -2363,7 +2409,9 @@ async fn main() {
                     }
                 }
             }
-            let hint = if b.ambush_side().is_some() {
+            let hint = if b.harrow_ready() {
+                "H: select Harrow ships | D: decline"
+            } else if b.ambush_side().is_some() {
                 "Ambush | Click up to 2 cruisers or destroyers | R: roll | D: decline"
             } else if b.barrage_pending() {
                 "R: roll anti-fighter barrage"
@@ -2388,6 +2436,39 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
+            if harrow_picker && b.harrow_ready() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("HARROW", 32.0, 42.0, 28.0, SKYBLUE);
+                for (i, (id, ability)) in b.harrow_weapons().iter().enumerate() {
+                    draw_text(
+                        &format!(
+                            "{} Ship #{id} | Bombardment {} (x{})",
+                            if harrow_selection.contains(id) {
+                                ">"
+                            } else {
+                                " "
+                            },
+                            ability.hits_on,
+                            ability.dice
+                        ),
+                        32.0,
+                        169.0 + i as f32 * 25.0,
+                        18.0,
+                        if harrow_selection.contains(id) {
+                            GOLD
+                        } else {
+                            WHITE
+                        },
+                    );
+                }
+                draw_text(
+                    "Click: toggle | R: roll | D: decline",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            }
             if retreat_picker {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("RETREAT DESTINATION", 32.0, 42.0, 28.0, SKYBLUE);
@@ -2934,7 +3015,16 @@ async fn main() {
                 }
                 g.players[0].faction = "yin".into();
                 tactical.production.trade_goods.insert(0, 3);
-                let h = board.tiles().next().unwrap().position;
+                let h = board
+                    .tiles()
+                    .map(|t| t.position)
+                    .find(|h| {
+                        !tactical
+                            .units
+                            .values()
+                            .any(|u| u.kind.is_ship() && u.location == Location::Space(*h))
+                    })
+                    .unwrap();
                 let mut infantry = tactical
                     .units
                     .values()
@@ -4205,6 +4295,64 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if harrow_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Harrow smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                g.players[0].faction = "l1z1x".into();
+                tactical.technology.factions.insert(0, "l1z1x".into());
+                let h = board.tiles().next().unwrap().position;
+                let mut infantry = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                for (id, owner) in [(10000, 0), (10001, 1)] {
+                    infantry.id = id;
+                    infantry.owner = owner;
+                    infantry.combat_dice = 1;
+                    infantry.location = Location::Planet {
+                        system: h,
+                        planet: "harrow".into(),
+                    };
+                    tactical.units.insert(id, infantry.clone());
+                }
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Dreadnought)
+                    .unwrap()
+                    .clone();
+                ship.id = 10002;
+                ship.owner = 0;
+                ship.location = Location::Space(h);
+                tactical.units.insert(ship.id, ship);
+                let b = Battle::ground(&tactical, h, "harrow", 0).unwrap().unwrap();
+                let mut b = prepare_combat(b, Some(g), &tactical, &board);
+                b.roll([&[1], &[1]], [0, 0]).unwrap();
+                assert!(b.harrow_ready());
+                harrow_selection = b.harrow_weapons().keys().copied().collect();
+                harrow_picker = true;
+                battle = Some(b);
+                ground_battle = Some("harrow".into());
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-harrow-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

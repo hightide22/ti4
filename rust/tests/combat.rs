@@ -2,6 +2,81 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn harrow_can_bombard_after_the_last_attacking_ground_force_is_destroyed() {
+    use ti4_core::{
+        hex::Hex,
+        production::{Ability, Profile},
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state.technology.factions.insert(0, "l1z1x".into());
+    state.technology.owned.insert(0, ["ps".into()].into());
+    for (id, owner, kind, location) in [
+        (
+            1,
+            0,
+            Kind::Infantry,
+            Location::Planet {
+                system: h,
+                planet: "test".into(),
+            },
+        ),
+        (
+            2,
+            1,
+            Kind::Infantry,
+            Location::Planet {
+                system: h,
+                planet: "test".into(),
+            },
+        ),
+        (3, 0, Kind::Dreadnought, Location::Space(h)),
+    ] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind,
+                location,
+                move_value: 1,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 8,
+                combat_dice: 1,
+                sustain: false,
+            },
+        );
+    }
+    state.production.profiles.insert(
+        (0, Kind::Dreadnought),
+        Profile {
+            bombardment: Some(Ability {
+                hits_on: 5,
+                dice: 1,
+            }),
+            ..Profile::default()
+        },
+    );
+    let mut b = Battle::ground(&state, h, "test", 0).unwrap().unwrap();
+    b.roll([&[1], &[10]], [0, 0]).unwrap();
+    b.assign_hit(0, 1, false).unwrap();
+    assert!(b.harrow_ready());
+    assert_eq!(b.outcome(), Outcome::Ongoing);
+    assert!(b.roll([&[], &[10]], [0, 0]).is_err());
+    assert_eq!(b.harrow_dice(&[3]), 2);
+    assert!(b.roll_harrow(&[3], &[10]).is_err());
+    b.roll_harrow(&[3], &[10, 1]).unwrap();
+    b.assign_hit(1, 2, false).unwrap();
+    assert_eq!(b.outcome(), Outcome::MutualDestruction);
+    b.apply(&mut state).unwrap();
+    assert!(state.units.contains_key(&3));
+    assert!(!state.units.contains_key(&1) && !state.units.contains_key(&2));
+}
+
+#[test]
 fn ambush_resolves_before_barrage_and_destroyed_ships_do_not_barrage() {
     use ti4_core::{
         hex::Hex,

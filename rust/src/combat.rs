@@ -83,6 +83,9 @@ pub struct Battle {
     barrage_pending: bool,
     ambush_side: Option<usize>,
     ambush_units: BTreeMap<UnitId, u8>,
+    harrow_weapons: BTreeMap<UnitId, Ability>,
+    harrow_round: u32,
+    harrow_plasma: bool,
     space: bool,
     system: Option<Hex>,
     retreat_stage: Option<usize>,
@@ -128,6 +131,31 @@ impl Battle {
         battle.system = Some(target);
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
+        if state.technology.factions.get(&attacker).map(String::as_str) == Some("l1z1x")
+            && crate::fire::FireWindow::bombard_targets(state, target, attacker)
+                .iter()
+                .any(|p| p == planet)
+        {
+            for id in crate::fire::FireWindow::bombard_ships(state, target, attacker) {
+                let unit = &state.units[&id];
+                if let Some(ability) = state
+                    .production
+                    .profiles
+                    .get(&(attacker, unit.kind))
+                    .and_then(|p| p.bombardment)
+                    .or_else(|| {
+                        (state.effects.blitz && unit.kind != crate::tactical::Kind::Fighter)
+                            .then_some(Ability {
+                                hits_on: 6,
+                                dice: 1,
+                            })
+                    })
+                {
+                    battle.harrow_weapons.insert(id, ability);
+                }
+            }
+            battle.harrow_plasma = state.technology.has(attacker, "ps");
+        }
         Ok(Some(battle))
     }
     pub fn space(
@@ -262,6 +290,9 @@ impl Battle {
             barrage_pending: false,
             ambush_side: None,
             ambush_units: BTreeMap::new(),
+            harrow_weapons: BTreeMap::new(),
+            harrow_round: 0,
+            harrow_plasma: false,
             space: false,
             system: None,
             retreat_stage: None,
@@ -948,7 +979,7 @@ impl Battle {
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.pending != [0, 0] || self.last_sustain.is_some() {
+        if self.pending != [0, 0] || self.last_sustain.is_some() || self.harrow_ready() {
             return Outcome::Ongoing;
         }
         if self.retreat_draw {
@@ -960,6 +991,61 @@ impl Battle {
             (true, false) => Outcome::Winner(1),
             _ => Outcome::Ongoing,
         }
+    }
+
+    pub fn harrow_ready(&self) -> bool {
+        !self.harrow_weapons.is_empty()
+            && self.round > self.harrow_round
+            && self.pending == [0, 0]
+            && !self.sides[1].is_empty()
+    }
+
+    pub(crate) fn disable_harrow(&mut self) {
+        self.harrow_weapons.clear();
+    }
+
+    pub fn harrow_weapons(&self) -> &BTreeMap<UnitId, Ability> {
+        &self.harrow_weapons
+    }
+
+    /// Resolve one bombardment per selected ship at the end of a ground round.
+    pub fn roll_harrow(&mut self, ships: &[UnitId], dice: &[u8]) -> Result<u32, &'static str> {
+        if !self.harrow_ready()
+            || ships.iter().collect::<BTreeSet<_>>().len() != ships.len()
+            || ships.iter().any(|id| !self.harrow_weapons.contains_key(id))
+        {
+            return Err("Harrow unavailable");
+        }
+        let mut weapons: Vec<_> = ships.iter().map(|id| self.harrow_weapons[id]).collect();
+        if self.harrow_plasma {
+            if let Some(best) = weapons.iter_mut().min_by_key(|w| w.hits_on) {
+                best.dice = best.dice.saturating_add(1);
+            }
+        }
+        let count: usize = weapons.iter().map(|w| usize::from(w.dice)).sum();
+        if dice.len() != count || dice.iter().any(|d| !(1..=10).contains(d)) {
+            return Err("Invalid Harrow dice");
+        }
+        let mut rolls = dice.iter();
+        let mut hits = 0;
+        for weapon in weapons {
+            for _ in 0..weapon.dice {
+                hits += u32::from(*rolls.next().unwrap() >= weapon.hits_on);
+            }
+        }
+        self.pending[1] = hits.min(self.hit_points(1));
+        self.harrow_round = self.round;
+        self.ground_rolls = None;
+        Ok(hits)
+    }
+
+    pub fn harrow_dice(&self, ships: &[UnitId]) -> usize {
+        let count: usize = ships
+            .iter()
+            .filter_map(|id| self.harrow_weapons.get(id))
+            .map(|w| usize::from(w.dice))
+            .sum();
+        count + usize::from(self.harrow_plasma && count > 0)
     }
 
     pub fn barrage_pending(&self) -> bool {
@@ -1098,6 +1184,7 @@ impl Battle {
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
         if self.barrage_pending()
+            || self.harrow_ready()
             || self.ambush_side.is_some()
             || self.retreat_stage.is_some()
             || self.round_end_pending

@@ -135,6 +135,9 @@ impl Game {
             };
             if !self.can_use_faction_ability(seat) {
                 battle.disable_ambush(side);
+                if side == 0 {
+                    battle.disable_harrow();
+                }
             }
             if self.players[seat].faction == "winnu" {
                 if mecatol {
