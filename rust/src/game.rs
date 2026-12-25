@@ -283,6 +283,7 @@ pub enum Choice {
 pub enum Component {
     SolHero,
     NomadHero,
+    LetnevHero,
     SaarHero {
         system: Hex,
     },
@@ -2324,6 +2325,12 @@ impl Game {
                 }
                 next.nomad_hero_active.insert(seat);
             }
+            Component::LetnevHero => {
+                if !game.can_use_letnev_hero(&next, seat) {
+                    return Err("Void Revenant unavailable");
+                }
+                next.letnev_hero_active.insert(seat);
+            }
             Component::SaarHero { system } => {
                 if !game.can_use_saar_hero(&next, board, seat)
                     || !game.saar_hero_targets(&next, board, seat).contains(&system)
@@ -3986,6 +3993,9 @@ impl Game {
         self.purged_heroes
             .extend(state.nomad_hero_active.iter().copied());
         state.nomad_hero_active.clear();
+        self.purged_heroes
+            .extend(state.letnev_hero_active.iter().copied());
+        state.letnev_hero_active.clear();
         state.production.exhausted.clear();
         state.technology.exhausted.clear();
         for unit in state.units.values_mut() {

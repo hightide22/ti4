@@ -708,6 +708,23 @@ impl Bot {
                     game.component(state, board, Component::NomadHero)?;
                     return Ok(true);
                 }
+                if game.turns.actions_taken() == 0 && game.can_use_letnev_hero(state, seat) {
+                    let limit = usize::from(state.fleet_limit(seat));
+                    let mut fleets = std::collections::BTreeMap::new();
+                    for unit in state
+                        .units
+                        .values()
+                        .filter(|u| u.owner == seat && u.kind.is_ship() && u.kind != Kind::Fighter)
+                    {
+                        if let Location::Space(h) = unit.location {
+                            *fleets.entry(h).or_insert(0usize) += 1;
+                        }
+                    }
+                    if limit > 0 && fleets.values().any(|&count| count >= limit) {
+                        game.component(state, board, Component::LetnevHero)?;
+                        return Ok(true);
+                    }
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

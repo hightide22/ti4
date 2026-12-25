@@ -123,6 +123,9 @@ pub(crate) fn limit(kind: Kind) -> Option<usize> {
 impl TacticalState {
     /// The number of non-fighter ships permitted in each system.
     pub fn fleet_limit(&self, owner: Seat) -> u16 {
+        if self.letnev_hero_active.contains(&owner) {
+            return u16::MAX;
+        }
         let tokens = self
             .production
             .fleet_supply

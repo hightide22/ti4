@@ -1279,6 +1279,9 @@ impl PlayUi {
                 if game.can_use_nomad_hero(state, seat) {
                     rows.push(row("Sole Survivor", Op::Component("nomad_hero".into())));
                 }
+                if game.can_use_letnev_hero(state, seat) {
+                    rows.push(row("Void Revenant", Op::Component("letnev_hero".into())));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1365,6 +1368,9 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "letnev_hero" => {
+                        rows.push(row("Remove fleet limits for this round", Op::Submit));
+                    }
                     "nomad_hero" => {
                         rows.push(row(
                             "Allow the flagship to leave activated systems this round",
@@ -1965,6 +1971,7 @@ impl PlayUi {
                         "fabrication" => "Fabrication",
                         "sol_hero" => "Federation Hero",
                         "nomad_hero" => "Sole Survivor",
+                        "letnev_hero" => "Void Revenant",
                         "saar_hero" => "Captain of the First Fleet",
                         _ => id,
                     });
@@ -2584,6 +2591,7 @@ impl PlayUi {
                 let choice = match id.as_str() {
                     "sol_hero" => Some(Component::SolHero),
                     "nomad_hero" => Some(Component::NomadHero),
+                    "letnev_hero" => Some(Component::LetnevHero),
                     "saar_hero" => self
                         .form
                         .system

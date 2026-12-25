@@ -3690,6 +3690,63 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn letnev_hero_ignores_fleet_limits_only_for_the_current_round() {
+    use ti4_core::game::Component;
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "letnev".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let carrier = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    let Location::Space(system) = carrier.location else {
+        panic!()
+    };
+    game.component(&mut state, &board, Component::LetnevHero)
+        .unwrap();
+    for id in 91000..91008 {
+        let mut ship = carrier.clone();
+        ship.id = id;
+        ship.location = Location::Space(system);
+        state.units.insert(id, ship);
+    }
+    assert_eq!(state.fleet_limit(seat), u16::MAX);
+    assert!(state.fleet_violation().is_none());
+    loop {
+        let active = game.turns.active();
+        if game.turns.actions_taken() == 0 {
+            if let Some(card) = game
+                .turns
+                .cards(active)
+                .unwrap()
+                .iter()
+                .copied()
+                .find(|&c| !game.turns.used(active, c))
+            {
+                game.turns.use_strategy(card, false).unwrap();
+            }
+        }
+        // Other players' turns cannot finish with a fleet violation, which is still ignored for Letnev.
+        game.end_turn(&state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.finish_status(&mut state).unwrap();
+    assert!(!game.hero_unlocked(seat));
+    assert!(state.fleet_violation().is_some());
+}
+
+#[test]
 fn nomad_hero_allows_only_flagship_to_leave_activated_systems_until_status() {
     use ti4_core::game::Component;
     use ti4_core::tactical::{Kind, Location};
