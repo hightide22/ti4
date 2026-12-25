@@ -47,6 +47,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Winnu Blood Ties removes the custodians token without spending influence.
 - Yin Indoctrination offers a participating enemy infantry at the start of ground combat. Choose an infantry for two influence or a mech for three, then select payment and press **Enter**. Press **D** to decline.
 - Focused Research spends four trade goods to research a technology. Select any specialty planets and AI Development Algorithm as needed. Impersonation spends three influence to draw a secret objective.
+- Scuttle returns one or two non-fighter ships for trade goods equal to their combined cost. Cargo is reassigned where capacity permits.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Component actions also support Frontline Deployment, Rise of a Messiah, Industrial Initiative, Mining Initiative, Economic Initiative, Forward Supply Base, Unexpected Action, Ghost Ship, and Cripple Defenses. Select any required target and press **Enter** to resolve the card.

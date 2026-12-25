@@ -540,6 +540,7 @@ impl PlayUi {
                         "War Effort"
                             | "Focused Research"
                             | "Impersonation"
+                            | "Scuttle"
                             | "Refit Troops"
                             | "Fighter Conscription"
                             | "Plagiarize"
@@ -866,6 +867,23 @@ impl PlayUi {
                                         h.r
                                     ),
                                     Op::System(h),
+                                ));
+                            }
+                        } else if name == Some("Scuttle") {
+                            for unit in state.units.values().filter(|u| {
+                                u.owner == seat
+                                    && u.kind.is_ship()
+                                    && u.kind != Kind::Fighter
+                                    && matches!(u.location, ti4_core::tactical::Location::Space(_))
+                            }) {
+                                rows.push(row(
+                                    format!(
+                                        "{} {:?} #{}",
+                                        mark(self.form.units.contains(&unit.id)),
+                                        unit.kind,
+                                        unit.id
+                                    ),
+                                    Op::UnitId(unit.id),
                                 ));
                             }
                         } else if name == Some("Impersonation") {
@@ -1599,6 +1617,10 @@ impl PlayUi {
                     _ if card_name == Some("Impersonation") => Some(Component::Impersonation {
                         card: id,
                         payment: self.form.payment.clone(),
+                    }),
+                    _ if card_name == Some("Scuttle") => Some(Component::Scuttle {
+                        card: id,
+                        ships: self.form.units.clone(),
                     }),
                     _ if card_name == Some("Fighter Conscription") => {
                         Some(Component::FighterConscription { card: id })

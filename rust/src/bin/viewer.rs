@@ -103,6 +103,7 @@ async fn main() {
     let blood_ties_smoke = args.iter().any(|a| a == "--blood-ties-smoke-test");
     let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
+    let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -168,6 +169,7 @@ async fn main() {
         || blood_ties_smoke
         || indoctrination_smoke
         || research_card_smoke
+        || scuttle_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2577,7 +2579,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if research_card_smoke {
+        if research_card_smoke || scuttle_smoke {
             frames += 1;
             if frames == 1 {
                 let g = game
@@ -2586,9 +2588,14 @@ async fn main() {
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).unwrap();
                 }
+                let (alias, name) = if scuttle_smoke {
+                    ("scuttle", "Scuttle")
+                } else {
+                    ("f_researched", "Focused Research")
+                };
                 g.players[0].actions.push(ti4_core::game::Card {
-                    alias: "f_researched".into(),
-                    name: "Focused Research".into(),
+                    alias: alias.into(),
+                    name: name.into(),
                     text: String::new(),
                     points: 0,
                     phase: String::new(),
@@ -2597,16 +2604,17 @@ async fn main() {
                 human = Some(0);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component("f_researched".into());
+                play.show_component(alias.into());
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                get_screen_data().export_png(
-                    &directory
-                        .join("rust-research-card-smoke.png")
-                        .to_string_lossy(),
-                );
+                let filename = if scuttle_smoke {
+                    "rust-scuttle-smoke.png"
+                } else {
+                    "rust-research-card-smoke.png"
+                };
+                get_screen_data().export_png(&directory.join(filename).to_string_lossy());
                 std::process::exit(0);
             }
         }

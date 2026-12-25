@@ -152,6 +152,7 @@ const ACTION_DECK: &[&str] = &[
     "meltdown",
     "f_researched",
     "impersonation",
+    "scuttle",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -345,6 +346,10 @@ pub enum Component {
     Impersonation {
         card: String,
         payment: Payment,
+    },
+    Scuttle {
+        card: String,
+        ships: Vec<UnitId>,
     },
     OrbitalDrop {
         system: Hex,
@@ -1254,6 +1259,7 @@ impl Game {
             | Component::Plagiarize { card, .. }
             | Component::FocusedResearch { card, .. }
             | Component::Impersonation { card, .. }
+            | Component::Scuttle { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -1279,6 +1285,7 @@ impl Game {
                 Component::Plagiarize { .. } => "Plagiarize",
                 Component::FocusedResearch { .. } => "Focused Research",
                 Component::Impersonation { .. } => "Impersonation",
+                Component::Scuttle { .. } => "Scuttle",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -1578,6 +1585,33 @@ impl Game {
             Component::Impersonation { payment, .. } => {
                 game.pay(&mut next, seat, &payment, 3, true)?;
                 game.draw_secret(seat);
+            }
+            Component::Scuttle { ships, .. } => {
+                if !(1..=2).contains(&ships.len())
+                    || ships.iter().collect::<BTreeSet<_>>().len() != ships.len()
+                {
+                    return Err("Choose one or two distinct non-fighter ships");
+                }
+                let mut cost = 0u32;
+                for id in &ships {
+                    let unit = next.units.get(id).ok_or("Unknown ship")?;
+                    if unit.owner != seat
+                        || !unit.kind.is_ship()
+                        || unit.kind == Kind::Fighter
+                        || !matches!(unit.location, Location::Space(_))
+                    {
+                        return Err("Choose non-fighter ships you control");
+                    }
+                    cost += u32::from(
+                        next.production
+                            .profiles
+                            .get(&(seat, unit.kind))
+                            .ok_or("Missing ship profile")?
+                            .cost_halves,
+                    );
+                }
+                next.return_ships(seat, &ships)?;
+                *next.production.trade_goods.entry(seat).or_default() += cost.div_ceil(2) as u16;
             }
             Component::FighterConscription { .. } => {
                 let systems: BTreeSet<_> = next

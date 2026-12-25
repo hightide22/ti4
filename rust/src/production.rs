@@ -148,51 +148,104 @@ impl TacticalState {
         if ships.len() <= usize::from(self.fleet_limit(owner)) || !ships.contains(&ship) {
             return Err("Choose a ship in a system exceeding the fleet limit");
         }
-        self.units.remove(&ship);
-        let mut free: Vec<_> = ships
-            .into_iter()
-            .filter(|&id| id != ship)
-            .filter_map(|id| {
-                let capacity = u16::from(self.units[&id].capacity);
-                let used: u16 = self
-                    .units
-                    .values()
-                    .filter(|u| u.location == (Location::Cargo { carrier: id }))
-                    .map(|u| u16::from(u.capacity_used))
-                    .sum();
-                (capacity > 0).then_some((id, capacity.saturating_sub(used)))
+        self.return_ships(owner, &[ship])
+    }
+
+    /// Return ships together, relocating cargo to remaining capacity in each system.
+    pub(crate) fn return_ships(&mut self, owner: Seat, ships: &[u64]) -> Result<(), &'static str> {
+        let selected: BTreeSet<_> = ships.iter().copied().collect();
+        if selected.len() != ships.len()
+            || selected.is_empty()
+            || selected.iter().any(|id| {
+                !self.units.get(id).is_some_and(|u| {
+                    u.owner == owner
+                        && u.kind.is_ship()
+                        && u.kind != Kind::Fighter
+                        && matches!(u.location, Location::Space(_))
+                })
             })
-            .collect();
-        let cargo: Vec<_> = self
-            .units
-            .values()
-            .filter(|u| u.location == (Location::Cargo { carrier: ship }))
-            .map(|u| (u.id, u.capacity_used))
-            .collect();
-        for (id, used) in cargo {
-            if let Some((carrier, capacity)) = free.iter_mut().find(|(_, n)| *n >= u16::from(used))
-            {
-                *capacity -= u16::from(used);
-                self.units.get_mut(&id).unwrap().location = Location::Cargo { carrier: *carrier };
-            } else {
-                self.units.remove(&id);
-            }
+        {
+            return Err("Choose distinct non-fighter ships you control");
         }
-        let capacity: u16 = free.iter().map(|(_, n)| *n).sum();
-        let fighters: Vec<_> = self
-            .units
-            .values()
-            .filter(|u| {
-                u.owner == owner && u.kind == Kind::Fighter && u.location == Location::Space(system)
+        let systems: BTreeSet<_> = selected
+            .iter()
+            .filter_map(|id| match self.units[id].location {
+                Location::Space(h) => Some(h),
+                _ => None,
             })
-            .map(|u| (u.id, u.capacity_used))
             .collect();
-        let mut used = 0u16;
-        for (id, amount) in fighters {
-            if used + u16::from(amount) > capacity {
-                self.units.remove(&id);
-            } else {
-                used += u16::from(amount);
+        for system in systems {
+            let removed: BTreeSet<_> = selected
+                .iter()
+                .copied()
+                .filter(|id| self.units[id].location == Location::Space(system))
+                .collect();
+            let cargo: Vec<_> = self
+                .units
+                .values()
+                .filter_map(|u| match u.location {
+                    Location::Cargo { carrier } if removed.contains(&carrier) => {
+                        Some((u.id, u.capacity_used))
+                    }
+                    _ => None,
+                })
+                .collect();
+            for id in &removed {
+                self.units.remove(id);
+            }
+            let ships: Vec<_> = self
+                .units
+                .values()
+                .filter(|u| {
+                    u.owner == owner
+                        && u.kind.is_ship()
+                        && u.location == Location::Space(system)
+                        && u.capacity > 0
+                })
+                .map(|u| u.id)
+                .collect();
+            let mut free: Vec<_> = ships
+                .into_iter()
+                .filter_map(|id| {
+                    let capacity = u16::from(self.units[&id].capacity);
+                    let used: u16 = self
+                        .units
+                        .values()
+                        .filter(|u| u.location == (Location::Cargo { carrier: id }))
+                        .map(|u| u16::from(u.capacity_used))
+                        .sum();
+                    (capacity > 0).then_some((id, capacity.saturating_sub(used)))
+                })
+                .collect();
+            for (id, used) in cargo {
+                if let Some((carrier, capacity)) =
+                    free.iter_mut().find(|(_, n)| *n >= u16::from(used))
+                {
+                    *capacity -= u16::from(used);
+                    self.units.get_mut(&id).unwrap().location =
+                        Location::Cargo { carrier: *carrier };
+                } else {
+                    self.units.remove(&id);
+                }
+            }
+            let capacity: u16 = free.iter().map(|(_, n)| *n).sum();
+            let fighters: Vec<_> = self
+                .units
+                .values()
+                .filter(|u| {
+                    u.owner == owner
+                        && u.kind == Kind::Fighter
+                        && u.location == Location::Space(system)
+                })
+                .map(|u| (u.id, u.capacity_used))
+                .collect();
+            let mut used = 0u16;
+            for (id, amount) in fighters {
+                if used + u16::from(amount) > capacity {
+                    self.units.remove(&id);
+                } else {
+                    used += u16::from(amount);
+                }
             }
         }
         Ok(())

@@ -968,6 +968,67 @@ fn focused_research_and_impersonation_use_their_required_payments() {
 }
 
 #[test]
+fn scuttle_returns_ships_together_and_preserves_available_cargo() {
+    use ti4_core::{
+        game::{Card, Component},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let h = state.planet_owners.keys().next().unwrap().0;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    state.units.clear();
+    ship.owner = seat;
+    ship.location = Location::Space(h);
+    ship.capacity = 4;
+    for id in [100, 101, 102] {
+        ship.id = id;
+        state.units.insert(id, ship.clone());
+    }
+    infantry.id = 103;
+    infantry.owner = seat;
+    infantry.capacity_used = 1;
+    infantry.location = Location::Cargo { carrier: 100 };
+    state.units.insert(103, infantry);
+    game.players[seat].actions.push(Card {
+        alias: "scuttle".into(),
+        name: "Scuttle".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "pok".into(),
+    });
+    let choice = |ships| Component::Scuttle {
+        card: "scuttle".into(),
+        ships,
+    };
+    assert!(game
+        .component(&mut state, &board, choice(vec![100, 100]))
+        .is_err());
+    let goods = *state.production.trade_goods.get(&seat).unwrap_or(&0);
+    let cost = state.production.profiles[&(seat, Kind::Carrier)].cost_halves;
+    game.component(&mut state, &board, choice(vec![100, 101]))
+        .unwrap();
+    assert!(!state.units.contains_key(&100) && !state.units.contains_key(&101));
+    assert_eq!(state.units[&103].location, Location::Cargo { carrier: 102 });
+    assert_eq!(state.production.trade_goods[&seat], goods + cost);
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;
