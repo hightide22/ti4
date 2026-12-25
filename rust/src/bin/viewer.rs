@@ -133,6 +133,7 @@ async fn main() {
     let arms_smoke = args.iter().any(|a| a == "--arms-reduction-smoke-test");
     let defense_smoke = args.iter().any(|a| a == "--defense-act-smoke-test");
     let checks_smoke = args.iter().any(|a| a == "--checks-balances-smoke-test");
+    let revolution_smoke = args.iter().any(|a| a == "--revolution-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -220,6 +221,7 @@ async fn main() {
     };
     if game_smoke
         || checks_smoke
+        || revolution_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -4156,6 +4158,25 @@ async fn main() {
                         } else {
                             "rust-agenda-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if revolution_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Directive smoke test requires a game");
+                g.agenda
+                    .directives
+                    .push_back(ti4_core::agenda::DirectiveChoice::DestroyNonFighter { seat: 0 });
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-revolution-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

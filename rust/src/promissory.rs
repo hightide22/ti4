@@ -301,6 +301,7 @@ impl Game {
         aida: bool,
     ) -> Result<(), &'static str> {
         state.research(seat, alias, planets, aida)?;
+        self.queue_revolution_research(state, seat);
         if state.technology.catalog.cards[alias].faction.is_none() {
             for (index, note) in self.notes.iter().enumerate() {
                 if note.kind == Kind::ResearchAgreement

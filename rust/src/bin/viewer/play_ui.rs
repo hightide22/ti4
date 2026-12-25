@@ -635,6 +635,27 @@ impl PlayUi {
                                 seat + 1
                             )
                         }
+                        DirectiveChoice::ExhaustPlanet { remaining, .. } => {
+                            for (system, planet) in game.directive_exhaust_targets(state, seat) {
+                                rows.push(row(
+                                    format!("Exhaust {planet}"),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            format!("Seat {} | Anti-Intellectual Revolution | Exhaust {remaining} planets", seat + 1)
+                        }
+                        DirectiveChoice::DestroyNonFighter { .. } => {
+                            for id in game.directive_nonfighter_targets(state, seat) {
+                                rows.push(row(
+                                    format!("Destroy {:?} #{id}", state.units[&id].kind),
+                                    Op::DirectiveUnit(id),
+                                ));
+                            }
+                            format!(
+                                "Seat {} | Anti-Intellectual Revolution | Destroy a ship",
+                                seat + 1
+                            )
+                        }
                     }
                 } else {
                     "Agenda directive".into()

@@ -846,6 +846,9 @@ impl Game {
     }
 
     pub fn pick_for(&mut self, card: u8, recipient: Seat) -> Result<(), &'static str> {
+        if self.pending_directive().is_some() {
+            return Err("Resolve agenda directives first");
+        }
         if self.starting_secret_choice().is_some() {
             return Err("Choose starting secret objectives first");
         }

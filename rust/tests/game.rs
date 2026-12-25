@@ -824,6 +824,120 @@ fn checks_and_balances_against_readies_only_selected_exhausted_planets() {
 }
 
 #[test]
+fn revolution_requires_a_ship_after_research_and_exhausts_planets_against() {
+    use std::collections::BTreeSet;
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision, Law},
+        game::{Card, Component},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card: card.clone(),
+        target: "for".into(),
+    });
+    let tech = state
+        .technology
+        .catalog
+        .cards
+        .keys()
+        .find(|t| {
+            state.technology.available(seat, t)
+                && !state.technology.catalog.cards[*t].is_upgrade()
+                && state.clone().research(seat, t, &[], false).is_ok()
+        })
+        .cloned();
+    // Select on a clone so the real research is performed by the game command.
+    let tech = tech.expect("An available technology");
+    game.players[seat].actions.push(Card {
+        alias: "focused".into(),
+        name: "Focused Research".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "pok".into(),
+    });
+    state.production.trade_goods.insert(seat, 4);
+    game.component(
+        &mut state,
+        &board,
+        Component::FocusedResearch {
+            card: "focused".into(),
+            technology: tech,
+            specialties: vec![],
+            aida: false,
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::DestroyNonFighter { seat: s }) if *s == seat)
+    );
+    let ship = game.directive_nonfighter_targets(&state, seat)[0];
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Unit(ship))
+        .unwrap();
+    assert!(!state.units.contains_key(&ship));
+
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, card];
+    enter_agenda(&board, &mut state, &mut game);
+    let first = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find_map(|(k, &s)| {
+            (s == first && state.production.influence.get(k).copied().unwrap_or(0) > 0)
+                .then(|| k.1.clone())
+        })
+        .unwrap();
+    game.cast_vote(&mut state, &board, first, Some("against"), &[planet].into())
+        .unwrap();
+    while game
+        .agenda
+        .session
+        .as_ref()
+        .is_some_and(|s| s.tied.is_empty())
+    {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    if game.agenda.session.is_some() {
+        game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+            .unwrap();
+    }
+    assert!(matches!(
+        game.pending_directive(),
+        Some(DirectiveChoice::ExhaustPlanet { seat: 0, .. })
+    ));
+    assert!(game.pick(1).is_err());
+    while let Some(seat) = game.pending_directive().map(|d| d.seat()) {
+        let (h, p) = game.directive_exhaust_targets(&state, seat)[0].clone();
+        game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Planet(h, p))
+            .unwrap();
+    }
+    assert!(game.pick(1).is_ok());
+}
+
+#[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
         agenda::{DirectiveChoice, DirectiveDecision, Law},

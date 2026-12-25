@@ -209,6 +209,22 @@ impl Bot {
                         .ok_or("No exhausted planet for directive")?;
                     DirectiveDecision::Planet(h, p)
                 }
+                DirectiveChoice::ExhaustPlanet { .. } => {
+                    let (h, p) = game
+                        .directive_exhaust_targets(state, seat)
+                        .into_iter()
+                        .next()
+                        .ok_or("No ready planet for directive")?;
+                    DirectiveDecision::Planet(h, p)
+                }
+                DirectiveChoice::DestroyNonFighter { .. } => {
+                    let id = game
+                        .directive_nonfighter_targets(state, seat)
+                        .into_iter()
+                        .min_by_key(|id| state.units[id].capacity)
+                        .ok_or("No ship for directive")?;
+                    DirectiveDecision::Unit(id)
+                }
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);

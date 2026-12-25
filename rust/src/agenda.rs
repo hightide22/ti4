@@ -66,6 +66,7 @@ const SUPPORTED: &[&str] = &[
     "schematics",
     "prophecy",
     "checks",
+    "revolution",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -140,6 +141,13 @@ pub enum DirectiveChoice {
         seat: Seat,
         remaining: u8,
     },
+    ExhaustPlanet {
+        seat: Seat,
+        remaining: usize,
+    },
+    DestroyNonFighter {
+        seat: Seat,
+    },
 }
 
 impl DirectiveChoice {
@@ -149,7 +157,9 @@ impl DirectiveChoice {
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
             | Self::DestroyPds { seat, .. }
-            | Self::ReadyPlanet { seat, .. } => seat,
+            | Self::ReadyPlanet { seat, .. }
+            | Self::ExhaustPlanet { seat, .. }
+            | Self::DestroyNonFighter { seat } => seat,
         }
     }
 }
@@ -193,6 +203,8 @@ pub struct State {
     pub ready_three: bool,
     #[serde(default)]
     pub ready_selection_pending: bool,
+    #[serde(default)]
+    pub exhaust_for_technology: bool,
 }
 
 impl State {
@@ -266,6 +278,75 @@ impl State {
 }
 
 impl Game {
+    pub fn directive_exhaust_targets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> Vec<(Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat && !state.production.exhausted.contains(&(seat, key.1.clone())))
+                    .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub fn directive_nonfighter_targets(&self, state: &TacticalState, seat: Seat) -> Vec<u64> {
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat
+                    && u.kind.is_ship()
+                    && u.kind != Kind::Fighter
+                    && matches!(u.location, Location::Space(_))
+            })
+            .map(|u| u.id)
+            .collect()
+    }
+
+    pub(crate) fn queue_revolution_research(&mut self, state: &TacticalState, seat: Seat) {
+        if !self.agenda.has_law("revolution") {
+            return;
+        }
+        let pending = self
+            .agenda
+            .directives
+            .iter()
+            .filter(|d| matches!(d, DirectiveChoice::DestroyNonFighter { seat: s } if *s == seat))
+            .count();
+        if self.directive_nonfighter_targets(state, seat).len() > pending {
+            self.agenda
+                .directives
+                .push_back(DirectiveChoice::DestroyNonFighter { seat });
+        }
+    }
+
+    fn queue_revolution_exhaustion(&mut self, state: &TacticalState) {
+        if !self.agenda.exhaust_for_technology {
+            return;
+        }
+        self.agenda.exhaust_for_technology = false;
+        for seat in 0..self.players.len() {
+            let count = state
+                .technology
+                .owned
+                .get(&seat)
+                .map_or(0, |t| t.len())
+                .min(self.directive_exhaust_targets(state, seat).len());
+            if count > 0 {
+                self.agenda
+                    .directives
+                    .push_back(DirectiveChoice::ExhaustPlanet {
+                        seat,
+                        remaining: count,
+                    });
+            }
+        }
+    }
+
     pub fn directive_ready_targets(&self, state: &TacticalState, seat: Seat) -> Vec<(Hex, String)> {
         state
             .planet_owners
@@ -462,6 +543,33 @@ impl Game {
                 } else {
                     game.agenda.directives.pop_front();
                 }
+            }
+            (
+                DirectiveChoice::ExhaustPlanet { remaining, .. },
+                DirectiveDecision::Planet(system, planet),
+            ) => {
+                if !game
+                    .directive_exhaust_targets(&next, seat)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Choose a ready planet you control");
+                }
+                next.production.exhausted.insert((seat, planet));
+                if remaining > 1 && !game.directive_exhaust_targets(&next, seat).is_empty() {
+                    *game.agenda.directives.front_mut().unwrap() = DirectiveChoice::ExhaustPlanet {
+                        seat,
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    game.agenda.directives.pop_front();
+                }
+            }
+            (DirectiveChoice::DestroyNonFighter { .. }, DirectiveDecision::Unit(id)) => {
+                if !game.directive_nonfighter_targets(&next, seat).contains(&id) {
+                    return Err("Choose a non-fighter ship you control");
+                }
+                next.return_ships(seat, &[id])?;
+                game.agenda.directives.pop_front();
             }
             _ => return Err("Invalid directive choice"),
         }
@@ -833,6 +941,11 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "revolution" => {
+                if outcome == "against" {
+                    self.agenda.exhaust_for_technology = true;
+                }
+            }
             "checks" => {
                 if outcome == "against" {
                     self.agenda.ready_three = true;
@@ -1374,6 +1487,7 @@ impl Game {
             self.agenda.exhaust_homes = false;
             self.agenda.exhaust_specialties = false;
             self.begin_draft()?;
+            self.queue_revolution_exhaustion(state);
         }
         Ok(())
     }
