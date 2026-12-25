@@ -86,6 +86,14 @@ pub struct Abilities {
     pub exit_activated: bool,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct TacticalEffects {
+    pub played: BTreeSet<String>,
+    pub flank_speed: bool,
+    pub silence_origin: Option<Hex>,
+    pub solar_flare: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TacticalState {
     pub units: BTreeMap<UnitId, Unit>,
@@ -104,6 +112,8 @@ pub struct TacticalState {
     pub production: crate::production::Economy,
     pub technology: crate::technology::Research,
     pub(crate) active: Option<(Seat, Hex)>,
+    #[serde(default)]
+    pub(crate) effects: TacticalEffects,
 }
 
 #[derive(Debug)]
@@ -112,6 +122,7 @@ pub struct Activation {
     target: Hex,
     before: TacticalState,
     moved: BTreeSet<UnitId>,
+    resolving: bool,
 }
 
 impl TacticalState {
@@ -128,6 +139,7 @@ impl TacticalState {
             production: Default::default(),
             technology: Default::default(),
             active: None,
+            effects: TacticalEffects::default(),
         }
     }
 
@@ -162,6 +174,7 @@ impl TacticalState {
             target,
             before,
             moved: BTreeSet::new(),
+            resolving: false,
         })
     }
 
@@ -306,7 +319,10 @@ impl TacticalState {
         } else {
             unit.move_value as usize
         };
-        let budget = base + usize::from(use_gravity_drive);
+        let active_effects = self.active.is_some_and(|(owner, _)| owner == unit.owner);
+        let budget = base
+            + usize::from(use_gravity_drive)
+            + usize::from(active_effects && self.effects.flank_speed);
         let mut queue = VecDeque::from([(vec![origin], start_terrain.gravity_rift)]);
         let mut seen = BTreeSet::from([(origin, start_terrain.gravity_rift)]);
         while let Some((path, rift)) = queue.pop_front() {
@@ -329,7 +345,10 @@ impl TacticalState {
                 let enemy = self.units.values().any(|u| {
                     u.owner != unit.owner && u.kind.is_ship() && u.location == Location::Space(next)
                 });
-                if (enemy && !abilities.light_wave) || (terrain.nebula && !abilities.ignore_nebula)
+                if (enemy
+                    && !abilities.light_wave
+                    && !(active_effects && self.effects.silence_origin == Some(origin)))
+                    || (terrain.nebula && !abilities.ignore_nebula)
                 {
                     continue;
                 }
@@ -424,6 +443,12 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub(crate) fn can_play_activation_card(&self) -> bool {
+        self.moved.is_empty() && !self.resolving
+    }
+    pub fn begin_resolution(&mut self) {
+        self.resolving = true;
+    }
     pub fn target(&self) -> Hex {
         self.target
     }
@@ -444,5 +469,6 @@ impl Activation {
     }
     pub fn finish(self, state: &mut TacticalState) {
         state.active = None;
+        state.effects = TacticalEffects::default();
     }
 }

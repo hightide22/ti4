@@ -452,6 +452,96 @@ impl Game {
         state.activate(board, self.turns.active(), target)
     }
 
+    pub fn silence_origins(&self, state: &TacticalState, seat: Seat) -> Vec<Hex> {
+        state
+            .units
+            .values()
+            .filter_map(|u| match u.location {
+                Location::Space(h) if u.owner == seat && u.kind.is_ship() => Some(h),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Cards available immediately after activating a system, before ships move.
+    pub fn activation_cards(&self, state: &TacticalState, activation: &Activation) -> Vec<Card> {
+        let seat = self.turns.active();
+        let target = activation.target();
+        if !activation.can_play_activation_card() || !state.active_at(seat, target) {
+            return Vec::new();
+        }
+        let terrain = state.terrain.get(&target).cloned().unwrap_or_default();
+        let anomaly =
+            terrain.asteroid || terrain.supernova || terrain.nebula || terrain.gravity_rift;
+        let enemy_ships = state
+            .units
+            .values()
+            .any(|u| u.owner != seat && u.kind.is_ship() && u.location == Location::Space(target));
+        self.players[seat]
+            .actions
+            .iter()
+            .filter(|c| {
+                let name = c.name.to_ascii_lowercase();
+                !state.effects.played.contains(&name)
+                    && match name.as_str() {
+                        "flank speed" | "solar flare" => true,
+                        "in the silence of space" => !self.silence_origins(state, seat).is_empty(),
+                        "rally" => enemy_ships && self.reinforcements(state, seat) > 0,
+                        "harness energy" => {
+                            anomaly
+                                && self.players[seat].commodities
+                                    < self.players[seat].commodity_limit
+                        }
+                        _ => false,
+                    }
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub fn play_activation_card(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &Activation,
+        alias: &str,
+        origin: Option<Hex>,
+    ) -> Result<(), &'static str> {
+        let card = self
+            .activation_cards(state, activation)
+            .into_iter()
+            .find(|c| c.alias == alias)
+            .ok_or("Card unavailable after activation")?;
+        let seat = self.turns.active();
+        let name = card.name.to_ascii_lowercase();
+        if name == "in the silence of space"
+            && !origin.is_some_and(|h| self.silence_origins(state, seat).contains(&h))
+        {
+            return Err("Choose a system containing your ships");
+        }
+        match name.as_str() {
+            "flank speed" => state.effects.flank_speed = true,
+            "solar flare" => state.effects.solar_flare = true,
+            "in the silence of space" => state.effects.silence_origin = origin,
+            "rally" => {
+                let count = self.reinforcements(state, seat).min(2);
+                *state.production.fleet_supply.entry(seat).or_default() += count;
+            }
+            "harness energy" => self.players[seat].commodities = self.players[seat].commodity_limit,
+            _ => return Err("Unsupported activation card"),
+        }
+        state.effects.played.insert(name);
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias)
+            .unwrap();
+        self.action_discard
+            .push(self.players[seat].actions.remove(index));
+        Ok(())
+    }
+
     pub fn finish_tactical(
         &mut self,
         state: &mut TacticalState,

@@ -204,6 +204,9 @@ impl FireWindow {
         let adjacent = state.adjacent(board, system);
         let mut weapons: BTreeMap<Seat, Vec<(UnitId, Ability)>> = BTreeMap::new();
         for unit in state.units.values() {
+            if state.effects.solar_flare && unit.owner != active {
+                continue;
+            }
             if (unit.owner == active && enemy.is_none()) || (unit.owner != active && !has_active) {
                 continue;
             }

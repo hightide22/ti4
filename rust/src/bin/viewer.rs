@@ -86,6 +86,7 @@ async fn main() {
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
+    let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
     let setup_result = if setup_smoke || args.iter().any(|a| a == "--setup") {
@@ -193,6 +194,9 @@ async fn main() {
     let mut bombard_orders: BTreeMap<u64, String> = BTreeMap::new();
     let mut retreat_picker = false;
     let mut retreat_index = 0usize;
+    let mut activation_cards_open = false;
+    let mut activation_card_index = 0usize;
+    let mut activation_origin_index = 0usize;
     let mut production_open = false;
     let mut order = Order::default();
     let mut rng = 0x71_04_2026_u64;
@@ -315,6 +319,7 @@ async fn main() {
         let modal = bot_acted
             || cannon.is_some()
             || bombard_form
+            || activation_cards_open
             || game.as_mut().is_some_and(|g| {
                 play.update(
                     g,
@@ -436,6 +441,62 @@ async fn main() {
             order = Order::default();
             space_ready = false;
         }
+        if is_key_pressed(KeyCode::V) {
+            if let (Some(g), Some(a)) = (game.as_ref(), activation.as_ref()) {
+                if g.activation_cards(&tactical, a).is_empty() {
+                    notice = "No cards available after activation".into();
+                } else {
+                    activation_cards_open = true;
+                    activation_card_index = 0;
+                    activation_origin_index = 0;
+                }
+            }
+        }
+        if activation_cards_open {
+            if let (Some(g), Some(a)) = (game.as_mut(), activation.as_ref()) {
+                let cards = g.activation_cards(&tactical, a);
+                let origins = g.silence_origins(&tactical, seat);
+                if macroquad::prelude::is_key_pressed(KeyCode::Escape) {
+                    activation_cards_open = false;
+                }
+                if !cards.is_empty() {
+                    if macroquad::prelude::is_key_pressed(KeyCode::Down) {
+                        activation_card_index = (activation_card_index + 1) % cards.len();
+                        activation_origin_index = 0;
+                    }
+                    if macroquad::prelude::is_key_pressed(KeyCode::Up) {
+                        activation_card_index =
+                            (activation_card_index + cards.len() - 1) % cards.len();
+                        activation_origin_index = 0;
+                    }
+                    if !origins.is_empty() {
+                        if macroquad::prelude::is_key_pressed(KeyCode::Right) {
+                            activation_origin_index = (activation_origin_index + 1) % origins.len();
+                        }
+                        if macroquad::prelude::is_key_pressed(KeyCode::Left) {
+                            activation_origin_index =
+                                (activation_origin_index + origins.len() - 1) % origins.len();
+                        }
+                    }
+                    if macroquad::prelude::is_key_pressed(KeyCode::Enter) {
+                        let card = &cards[activation_card_index];
+                        let origin = if card.name.eq_ignore_ascii_case("In The Silence Of Space") {
+                            origins.get(activation_origin_index).copied()
+                        } else {
+                            None
+                        };
+                        match g.play_activation_card(&mut tactical, a, &card.alias, origin) {
+                            Ok(()) => {
+                                activation_cards_open = false;
+                                activation_locked = true;
+                                notice = format!("Played {}", card.name);
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
+        }
         let was_space_ready = space_ready;
         if is_key_pressed(KeyCode::Enter)
             && battle.is_none()
@@ -443,8 +504,9 @@ async fn main() {
             && !space_ready
             && !production_open
         {
-            if let Some(a) = activation.as_ref() {
+            if let Some(a) = activation.as_mut() {
                 activation_locked = true;
+                a.begin_resolution();
                 if let Some(window) = FireWindow::offense(
                     &tactical,
                     &board,
@@ -1246,7 +1308,7 @@ async fn main() {
             } else {
                 "1-6: seat | A: activate"
             },
-            "M: move | C: cancel",
+            "M: move | C: cancel | V: cards",
             "L: land | P: production",
             "Enter: finish movement",
             "Wheel: zoom | F: fit",
@@ -1265,6 +1327,59 @@ async fn main() {
                 size.y - 114.0 + i as f32 * 22.0,
                 16.0,
                 LIGHTGRAY,
+            );
+        }
+        if activation_cards_open {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("AFTER ACTIVATION", 32.0, 42.0, 28.0, SKYBLUE);
+            if let (Some(g), Some(a)) = (game.as_ref(), activation.as_ref()) {
+                let cards = g.activation_cards(&tactical, a);
+                for (i, card) in cards.iter().enumerate() {
+                    draw_text(
+                        &format!(
+                            "{} {}",
+                            if i == activation_card_index { ">" } else { " " },
+                            card.name
+                        ),
+                        32.0,
+                        120.0 + i as f32 * 28.0,
+                        20.0,
+                        if i == activation_card_index {
+                            GOLD
+                        } else {
+                            WHITE
+                        },
+                    );
+                }
+                if cards
+                    .get(activation_card_index)
+                    .is_some_and(|c| c.name.eq_ignore_ascii_case("In The Silence Of Space"))
+                {
+                    if let Some(h) = g
+                        .silence_origins(&tactical, seat)
+                        .get(activation_origin_index)
+                    {
+                        draw_text(
+                            &format!(
+                                "Ship origin: {} ({}, {})",
+                                board.get(*h).map(|t| t.id.as_str()).unwrap_or(""),
+                                h.q,
+                                h.r
+                            ),
+                            32.0,
+                            350.0,
+                            20.0,
+                            GOLD,
+                        );
+                    }
+                }
+            }
+            draw_text(
+                "Up/Down: card | Left/Right: origin | Enter: play | Escape: close",
+                32.0,
+                size.y - 30.0,
+                20.0,
+                SKYBLUE,
             );
         }
         if let Some(window) = &cannon {
@@ -1664,6 +1779,51 @@ async fn main() {
         }
         if feedback_frames > 0 {
             draw_text(&save_feedback, 32.0, 92.0, 20.0, GOLD);
+        }
+        if card_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Card smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                let owner = g.turns.active();
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: "fs1".into(),
+                    name: "Flank Speed".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: String::new(),
+                    source: "base".into(),
+                });
+                let target = board
+                    .tiles()
+                    .find(|t| {
+                        !tactical
+                            .tokens
+                            .get(&t.position)
+                            .is_some_and(|s| s.contains(&owner))
+                    })
+                    .unwrap()
+                    .position;
+                activation = Some(g.activate(&mut tactical, &board, target).unwrap());
+                seat = owner;
+                activation_cards_open = true;
+            }
+            if frames == 3 {
+                assert!(activation_cards_open);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-activation-card-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
         }
         if retreat_smoke {
             frames += 1;

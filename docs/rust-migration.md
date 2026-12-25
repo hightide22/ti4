@@ -25,6 +25,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Click a system to select it. Drag with the right or middle mouse button to pan, use the wheel to zoom, and press **F** to fit the board.
 - Follow the draft and strategy forms. Click a row or use **Up**, **Down** and **Space** to select it. **Enter** confirms forms and **D** declines an optional secondary or status choice.
 - Press **A** on a selected system to activate it. Select a ship and its cargo, then press **M** to move. **C** cancels the activation before combat resolution begins. Follow the prompts for combat and landing. **R** rolls combat dice, **S** sustains damage, and **D** destroys a selected unit when assigning hits.
+- Immediately after activation, press **V** to play supported cards such as Flank Speed, Solar Flare, In the Silence of Space, Rally and Harness Energy. Select a ship origin with **Left/Right** for In the Silence of Space. Playing a card commits the activation.
 - After movement, Space Cannon windows let each player roll with **R** or decline with **D**. Click a target and use **S** or **D** to assign each hit. Anti-Fighter Barrage resolves before the first space combat round. Space Cannon Defense resolves after landing.
 - Before each space combat roll, the defender can announce a retreat first. Press **T** to choose a destination, or **D** to decline. Retreats resolve after hits are assigned. Excess ships and cargo are selected automatically when limits require removal.
 - After space combat, the bombardment form assigns each ship to a planet. Use **Up/Down** to select a ship, **Left/Right** to change its target, and **Space** to toggle it. **Enter** confirms and **D** declines. Planetary Shield and War Suns are accounted for. Plasma Scoring is assigned automatically to the first eligible roll.
@@ -60,6 +61,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --fire-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --bombard-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --retreat-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --activation-card-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.
