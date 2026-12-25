@@ -541,6 +541,9 @@ impl PlayUi {
                             | "Focused Research"
                             | "Impersonation"
                             | "Scuttle"
+                            | "Lucky Shot"
+                            | "Plague"
+                            | "Spy"
                             | "Refit Troops"
                             | "Fighter Conscription"
                             | "Plagiarize"
@@ -868,6 +871,63 @@ impl PlayUi {
                                     ),
                                     Op::System(h),
                                 ));
+                            }
+                        } else if name == Some("Spy") {
+                            for (other, player) in game
+                                .players
+                                .iter()
+                                .enumerate()
+                                .filter(|(s, p)| *s != seat && !p.actions.is_empty())
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} {}",
+                                        mark(self.form.speaker == Some(other)),
+                                        player.faction
+                                    ),
+                                    Op::Speaker(other),
+                                ));
+                            }
+                        } else if name == Some("Lucky Shot") {
+                            for u in state.units.values().filter(|u| {
+                                matches!(
+                                    u.kind,
+                                    Kind::Dreadnought | Kind::Cruiser | Kind::Destroyer
+                                )
+                            }) {
+                                if let ti4_core::tactical::Location::Space(h) = u.location {
+                                    if state
+                                        .planet_owners
+                                        .iter()
+                                        .any(|((system, _), &owner)| *system == h && owner == seat)
+                                    {
+                                        rows.push(row(
+                                            format!(
+                                                "{} {:?} #{}",
+                                                mark(self.form.units.contains(&u.id)),
+                                                u.kind,
+                                                u.id
+                                            ),
+                                            Op::UnitId(u.id),
+                                        ));
+                                    }
+                                }
+                            }
+                        } else if name == Some("Plague") {
+                            for ((h, p), &owner) in &state.planet_owners {
+                                if owner != seat {
+                                    rows.push(row(
+                                        format!(
+                                            "{} {p}",
+                                            mark(
+                                                self.form.system == Some(*h)
+                                                    && self.form.production.planet.as_ref()
+                                                        == Some(p)
+                                            )
+                                        ),
+                                        Op::GroundAt(*h, p.clone()),
+                                    ));
+                                }
                             }
                         } else if name == Some("Scuttle") {
                             for unit in state.units.values().filter(|u| {
@@ -1622,6 +1682,25 @@ impl PlayUi {
                         card: id,
                         ships: self.form.units.clone(),
                     }),
+                    _ if card_name == Some("Lucky Shot") && self.form.units.len() == 1 => {
+                        Some(Component::LuckyShot {
+                            card: id,
+                            ship: self.form.units[0],
+                        })
+                    }
+                    _ if card_name == Some("Plague") => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::Plague {
+                            card: id,
+                            system,
+                            planet,
+                        }),
+                    _ if card_name == Some("Spy") => self
+                        .form
+                        .speaker
+                        .map(|target| Component::Spy { card: id, target }),
                     _ if card_name == Some("Fighter Conscription") => {
                         Some(Component::FighterConscription { card: id })
                     }

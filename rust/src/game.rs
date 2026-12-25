@@ -153,6 +153,9 @@ const ACTION_DECK: &[&str] = &[
     "f_researched",
     "impersonation",
     "scuttle",
+    "lucky",
+    "plague",
+    "spy",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -350,6 +353,19 @@ pub enum Component {
     Scuttle {
         card: String,
         ships: Vec<UnitId>,
+    },
+    LuckyShot {
+        card: String,
+        ship: UnitId,
+    },
+    Plague {
+        card: String,
+        system: Hex,
+        planet: String,
+    },
+    Spy {
+        card: String,
+        target: Seat,
     },
     OrbitalDrop {
         system: Hex,
@@ -1260,6 +1276,9 @@ impl Game {
             | Component::FocusedResearch { card, .. }
             | Component::Impersonation { card, .. }
             | Component::Scuttle { card, .. }
+            | Component::LuckyShot { card, .. }
+            | Component::Plague { card, .. }
+            | Component::Spy { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -1286,6 +1305,9 @@ impl Game {
                 Component::FocusedResearch { .. } => "Focused Research",
                 Component::Impersonation { .. } => "Impersonation",
                 Component::Scuttle { .. } => "Scuttle",
+                Component::LuckyShot { .. } => "Lucky Shot",
+                Component::Plague { .. } => "Plague",
+                Component::Spy { .. } => "Spy",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -1612,6 +1634,68 @@ impl Game {
                 }
                 next.return_ships(seat, &ships)?;
                 *next.production.trade_goods.entry(seat).or_default() += cost.div_ceil(2) as u16;
+            }
+            Component::LuckyShot { ship, .. } => {
+                let unit = next.units.get(&ship).ok_or("Unknown ship")?;
+                let Location::Space(system) = unit.location else {
+                    return Err("Choose a ship in space");
+                };
+                if !matches!(
+                    unit.kind,
+                    Kind::Dreadnought | Kind::Cruiser | Kind::Destroyer
+                ) || !next
+                    .planet_owners
+                    .iter()
+                    .any(|((h, _), &owner)| *h == system && owner == seat)
+                {
+                    return Err(
+                        "Choose a dreadnought, cruiser or destroyer in a system with your planet",
+                    );
+                }
+                next.units.remove(&ship);
+                next.units
+                    .retain(|_, u| u.location != (Location::Cargo { carrier: ship }));
+            }
+            Component::Plague { system, planet, .. } => {
+                if !next
+                    .planet_owners
+                    .get(&(system, planet.clone()))
+                    .is_some_and(|&owner| owner != seat)
+                {
+                    return Err("Choose a planet controlled by another player");
+                }
+                let infantry: Vec<_> = next
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.kind == Kind::Infantry
+                            && u.location
+                                == (Location::Planet {
+                                    system,
+                                    planet: planet.clone(),
+                                })
+                    })
+                    .map(|u| u.id)
+                    .collect();
+                let hits = infantry.iter().filter(|_| game.roll_d10() >= 6).count();
+                for id in infantry.into_iter().take(hits) {
+                    next.units.remove(&id);
+                }
+            }
+            Component::Spy { target, .. } => {
+                if target == seat
+                    || game
+                        .players
+                        .get(target)
+                        .is_none_or(|p| p.actions.is_empty())
+                {
+                    return Err("Choose another player with an action card");
+                }
+                let mut indices: Vec<_> = (0..game.players[target].actions.len()).collect();
+                Self::shuffle(&mut game.rng, &mut indices);
+                let card = game.players[target].actions.remove(indices[0]);
+                game.players[seat].actions.push(card);
+                game.queue_action_limit(seat);
             }
             Component::FighterConscription { .. } => {
                 let systems: BTreeSet<_> = next

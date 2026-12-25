@@ -1029,6 +1029,144 @@ fn scuttle_returns_ships_together_and_preserves_available_cargo() {
 }
 
 #[test]
+fn lucky_shot_plague_and_spy_validate_targets_and_resolve() {
+    use ti4_core::{
+        game::{Card, Component},
+        tactical::{Kind, Location},
+    };
+    for name in ["Lucky Shot", "Plague", "Spy"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        draft(&mut game);
+        let seat = game.turns.active();
+        let other = (seat + 1) % game.players.len();
+        let card = |name: &str| Card {
+            alias: name.into(),
+            name: name.into(),
+            text: String::new(),
+            points: 0,
+            phase: String::new(),
+            source: "base".into(),
+        };
+        game.players[seat].actions.push(card(name));
+        match name {
+            "Lucky Shot" => {
+                let h = state
+                    .planet_owners
+                    .iter()
+                    .find(|(_, &s)| s == seat)
+                    .unwrap()
+                    .0
+                     .0;
+                let mut unit = state
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                unit.id = 10000;
+                unit.owner = other;
+                unit.location = Location::Space(h);
+                state.units.insert(unit.id, unit);
+                assert!(game
+                    .component(
+                        &mut state,
+                        &board,
+                        Component::LuckyShot {
+                            card: name.into(),
+                            ship: 99999
+                        }
+                    )
+                    .is_err());
+                game.component(
+                    &mut state,
+                    &board,
+                    Component::LuckyShot {
+                        card: name.into(),
+                        ship: 10000,
+                    },
+                )
+                .unwrap();
+                assert!(!state.units.contains_key(&10000));
+            }
+            "Plague" => {
+                let (key, _) = state
+                    .planet_owners
+                    .iter()
+                    .find(|(_, &s)| s == other)
+                    .unwrap();
+                let (h, planet) = key.clone();
+                let mut unit = state
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                unit.owner = other;
+                unit.location = Location::Planet {
+                    system: h,
+                    planet: planet.clone(),
+                };
+                for id in 10000..10005 {
+                    unit.id = id;
+                    state.units.insert(id, unit.clone());
+                }
+                let mut preview = game.clone();
+                let total = state
+                    .units
+                    .values()
+                    .filter(|u| u.kind == Kind::Infantry && u.location == unit.location)
+                    .count();
+                let hits = (0..total).filter(|_| preview.roll_d10() >= 6).count();
+                game.component(
+                    &mut state,
+                    &board,
+                    Component::Plague {
+                        card: name.into(),
+                        system: h,
+                        planet: planet.clone(),
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    state
+                        .units
+                        .values()
+                        .filter(|u| u.kind == Kind::Infantry && u.location == unit.location)
+                        .count(),
+                    total - hits
+                );
+            }
+            _ => {
+                game.players[other].actions = vec![card("Other")];
+                assert!(game
+                    .component(
+                        &mut state,
+                        &board,
+                        Component::Spy {
+                            card: name.into(),
+                            target: seat
+                        }
+                    )
+                    .is_err());
+                game.component(
+                    &mut state,
+                    &board,
+                    Component::Spy {
+                        card: name.into(),
+                        target: other,
+                    },
+                )
+                .unwrap();
+                assert!(game.players[other].actions.is_empty());
+                assert!(game.players[seat].actions.iter().any(|c| c.name == "Other"));
+            }
+        }
+    }
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;
