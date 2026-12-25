@@ -3669,6 +3669,74 @@ fn enter_agenda(board: &Board, state: &mut ti4_core::tactical::TacticalState, ga
 }
 
 #[test]
+fn keleres_rider_prevents_voting_and_returns_after_resolution() {
+    use std::collections::BTreeSet;
+    use ti4_core::promissory::{Kind, Note};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.notes.push(Note {
+        kind: Kind::KeleresRider,
+        owner: 0,
+        holder: 1,
+        in_play: false,
+        attached_planet: None,
+    });
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![card.clone(), card];
+    enter_agenda(&board, &mut state, &mut game);
+    let (index, holder) = game.pending_keleres_rider().unwrap();
+    assert_eq!(holder, 1);
+    assert!(game.predict_keleres_rider(&state, 0, Some("for")).is_err());
+    assert!(game
+        .predict_keleres_rider(&state, 1, Some("invalid"))
+        .is_err());
+    let current = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote(&mut state, &board, current, None, &BTreeSet::new())
+        .is_err());
+    game.predict_keleres_rider(&state, 1, Some("for")).unwrap();
+    assert!(!game.agenda.session.as_ref().unwrap().order.contains(&1));
+    let goods = state.production.trade_goods.get(&1).copied().unwrap_or(0);
+    let actions = game.players[1].actions.len();
+    while let Some(seat) = game.agenda.current(game.speaker) {
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(_, &owner)| owner == seat)
+            .unwrap()
+            .0
+            .clone();
+        state.production.influence.insert(planet.clone(), 1);
+        let planets = if seat == 0 {
+            [planet.1].into()
+        } else {
+            BTreeSet::new()
+        };
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            (seat == 0).then_some("for"),
+            &planets,
+        )
+        .unwrap();
+        if game.agenda.session.as_ref().is_some_and(|s| s.number == 2) {
+            break;
+        }
+    }
+    assert_eq!(game.notes[index].holder, 0);
+    assert_eq!(state.production.trade_goods[&1], goods + 2);
+    assert_eq!(game.players[1].actions.len(), actions + 1);
+}
+
+#[test]
 fn incentive_program_reveals_an_unused_objective_of_the_voted_stage() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

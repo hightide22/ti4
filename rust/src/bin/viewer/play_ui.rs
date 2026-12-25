@@ -33,6 +33,7 @@ enum Mode {
     PeaceAccords,
     Directive,
     GalacticThreat,
+    KeleresRider,
     Quash,
     Foresight,
     Pillage,
@@ -116,6 +117,7 @@ enum Op {
     DirectiveGrant(String),
     DirectivePlace(bool),
     Predict(Option<String>),
+    PredictKeleres(Option<String>),
     Quash(bool),
     Foresight(Option<Hex>),
     Pillage(Option<bool>),
@@ -1698,6 +1700,17 @@ impl PlayUi {
                 rows.push(row("Decline prediction", Op::Predict(None)));
                 format!("Seat {} | Galactic Threat", seat + 1)
             }
+            Mode::KeleresRider => {
+                let seat = game.pending_keleres_rider().map_or(0, |(_, s)| s);
+                for (id, label) in game.agenda_options(state) {
+                    rows.push(row(
+                        format!("Predict {label}"),
+                        Op::PredictKeleres(Some(id)),
+                    ));
+                }
+                rows.push(row("Keep Keleres Rider", Op::PredictKeleres(None)));
+                format!("Seat {} | Keleres Rider", seat + 1)
+            }
             Mode::Agenda => {
                 let Some(session) = game.agenda.session.as_ref() else {
                     return ("Agenda".into(), rows);
@@ -2696,6 +2709,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::PredictKeleres(outcome) => {
+                if let Some((_, seat)) = game.pending_keleres_rider() {
+                    match game.predict_keleres_rider(state, seat, outcome.as_deref()) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PeaceAccords(target) => {
                 if let Some(seat) = game.pending_peace_accords() {
                     match game.resolve_peace_accords(state, board, seat, target) {
@@ -2983,6 +3004,9 @@ impl PlayUi {
         if game.pending_quash().is_some() && !matches!(self.mode, Mode::Quash) {
             self.mode(Mode::Quash);
         }
+        if game.pending_keleres_rider().is_some() && !matches!(self.mode, Mode::KeleresRider) {
+            self.mode(Mode::KeleresRider);
+        }
         if game.pending_political_secret().is_none() && game.turns.phase() == &Phase::Agenda {
             if let Some(seat) = game.agenda.current(game.speaker) {
                 if game.political_secret_blocks(seat)
@@ -3116,6 +3140,7 @@ impl PlayUi {
                 | Mode::PeaceAccords
                 | Mode::Directive
                 | Mode::GalacticThreat
+                | Mode::KeleresRider
                 | Mode::Quash
                 | Mode::Foresight
                 | Mode::Pillage
@@ -3155,6 +3180,7 @@ impl PlayUi {
                         | Mode::PeaceAccords
                         | Mode::Directive
                         | Mode::GalacticThreat
+                        | Mode::KeleresRider
                         | Mode::Quash
                         | Mode::Foresight
                         | Mode::Pillage
@@ -3319,7 +3345,9 @@ impl PlayUi {
         }
         draw_text(&self.error, 32.0, screen_height() - 55.0, 18.0, ORANGE);
         let hint = match self.mode {
-            Mode::GalacticThreat => "Click / Space / Enter: choose prediction | Arrows: navigate",
+            Mode::GalacticThreat | Mode::KeleresRider => {
+                "Click / Space / Enter: choose prediction | Arrows: navigate"
+            }
             Mode::Agenda if game.agenda.single_vote() => {
                 "Select outcome | Enter: cast 1 vote | D: abstain"
             }

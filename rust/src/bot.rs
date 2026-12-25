@@ -629,6 +629,18 @@ impl Bot {
                     game.predict_galactic_threat(state, seat, outcome.as_deref())?;
                     return Ok(true);
                 }
+                if let Some((_, seat)) = game.pending_keleres_rider() {
+                    if seat == human {
+                        return Ok(false);
+                    }
+                    let outcome = game
+                        .agenda_options(state)
+                        .into_iter()
+                        .next()
+                        .map(|(id, _)| id);
+                    game.predict_keleres_rider(state, seat, outcome.as_deref())?;
+                    return Ok(true);
+                }
                 let seat = game.agenda.current(game.speaker).ok_or("No agenda vote")?;
                 if seat == human {
                     return Ok(false);

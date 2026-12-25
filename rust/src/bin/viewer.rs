@@ -126,7 +126,8 @@ async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
-    let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
+    let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
+    let agenda_smoke = rider_smoke || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
     let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
@@ -4429,6 +4430,15 @@ async fn main() {
                         .unwrap();
                     note.holder = 1;
                 }
+                if rider_smoke {
+                    g.notes.push(ti4_core::promissory::Note {
+                        kind: ti4_core::promissory::Kind::KeleresRider,
+                        owner: 0,
+                        holder: 1,
+                        in_play: false,
+                        attached_planet: None,
+                    });
+                }
                 g.next_round(&board).unwrap();
                 if arms_smoke {
                     use ti4_core::tactical::{Kind, Location};
@@ -4495,7 +4505,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if political_smoke {
+                        .join(if rider_smoke {
+                            "rust-keleres-rider-smoke.png"
+                        } else if political_smoke {
                             "rust-political-secret-smoke.png"
                         } else if defense_smoke {
                             "rust-defense-act-smoke.png"
@@ -4677,6 +4689,8 @@ async fn main() {
                     prediction_decided: false,
                     prediction: None,
                     quash_decided: !quash_smoke,
+                    keleres_rider_decided: false,
+                    keleres_rider: None,
                 });
                 human = Some(0);
                 play = play_ui::PlayUi::default();

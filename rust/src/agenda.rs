@@ -224,6 +224,10 @@ pub struct Session {
     pub prediction: Option<(Seat, String)>,
     #[serde(default)]
     pub quash_decided: bool,
+    #[serde(default)]
+    pub keleres_rider_decided: bool,
+    #[serde(default)]
+    pub keleres_rider: Option<(usize, String)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -299,6 +303,8 @@ impl State {
             prediction_decided: false,
             prediction: None,
             quash_decided: false,
+            keleres_rider_decided: false,
+            keleres_rider: None,
         });
         Ok(())
     }
@@ -328,6 +334,62 @@ impl State {
 }
 
 impl Game {
+    /// The holder may predict an outcome after reveal and before voting.
+    pub fn pending_keleres_rider(&self) -> Option<(usize, Seat)> {
+        if self.pending_quash().is_some()
+            || self.pending_galactic_threat().is_some()
+            || self.pending_political_secret().is_some()
+        {
+            return None;
+        }
+        let session = self.agenda.session.as_ref()?;
+        if session.keleres_rider_decided || !session.votes.is_empty() || !session.tied.is_empty() {
+            return None;
+        }
+        self.notes.iter().enumerate().find_map(|(i, n)| {
+            (n.kind == crate::promissory::Kind::KeleresRider && n.holder != n.owner && !n.in_play)
+                .then_some((i, n.holder))
+        })
+    }
+
+    pub fn predict_keleres_rider(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        outcome: Option<&str>,
+    ) -> Result<(), &'static str> {
+        let (index, holder) = self
+            .pending_keleres_rider()
+            .ok_or("Keleres Rider unavailable")?;
+        if holder != seat {
+            return Err("This rider belongs to another player");
+        }
+        if let Some(outcome) = outcome {
+            if !self
+                .agenda_options(state)
+                .iter()
+                .any(|(id, _)| id == outcome)
+            {
+                return Err("Invalid prediction");
+            }
+        }
+        let session = self.agenda.session.as_mut().ok_or("No agenda")?;
+        session.keleres_rider_decided = true;
+        if let Some(outcome) = outcome {
+            session.keleres_rider = Some((index, outcome.into()));
+            session.order.retain(|&s| s != seat);
+            if session.order.is_empty() {
+                let tied: Vec<_> = self
+                    .agenda_options(state)
+                    .into_iter()
+                    .map(|(id, _)| id)
+                    .collect();
+                self.agenda.session.as_mut().unwrap().tied = tied;
+            }
+        }
+        Ok(())
+    }
+
     /// Quash is offered when an agenda is revealed and replaces that reveal.
     pub fn pending_quash(&self) -> Option<Seat> {
         let session = self.agenda.session.as_ref()?;
@@ -1040,6 +1102,9 @@ impl Game {
         if self.pending_galactic_threat().is_some() {
             return Err("Resolve Galactic Threat first");
         }
+        if self.pending_keleres_rider().is_some() {
+            return Err("Resolve Keleres Rider first");
+        }
         if self.players.get(seat).is_some_and(|p| p.faction == "nekro")
             && !self.nekro_can_vote(seat)
         {
@@ -1686,6 +1751,16 @@ impl Game {
                 }
             }
             _ => return Err("Unsupported agenda"),
+        }
+        if let Some((index, predicted)) = &session.keleres_rider {
+            let note = self.notes.get(*index).ok_or("Missing Keleres Rider")?;
+            let holder = note.holder;
+            let owner = note.owner;
+            if predicted == outcome {
+                self.draw_actions(holder, 1);
+                *state.production.trade_goods.entry(holder).or_default() += 2;
+            }
+            self.notes[*index].holder = owner;
         }
         if let Some((nekro, predicted)) = &session.prediction {
             if predicted == outcome {

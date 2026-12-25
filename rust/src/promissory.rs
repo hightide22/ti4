@@ -23,6 +23,7 @@ pub enum Kind {
     SpyNet,
     PromiseOfProtection,
     Antivirus,
+    KeleresRider,
     Unavailable,
 }
 
@@ -42,6 +43,7 @@ impl Kind {
             Self::SpyNet => "Spy Net",
             Self::PromiseOfProtection => "Promise of Protection",
             Self::Antivirus => "Antivirus",
+            Self::KeleresRider => "Keleres Rider",
             Self::Unavailable => "Unavailable",
         }
     }
@@ -56,12 +58,18 @@ impl Kind {
             Self::SpyNet => Some("yssaril"),
             Self::PromiseOfProtection => Some("mentak"),
             Self::Antivirus => Some("nekro"),
+            Self::KeleresRider => Some("keleres"),
             _ => None,
         }
     }
 
     pub fn available(self) -> bool {
         self != Self::Unavailable
+    }
+
+    fn belongs_to(self, faction: &str) -> bool {
+        self.faction()
+            .is_none_or(|f| f == faction || (f == "keleres" && faction.starts_with("keleres")))
     }
 }
 
@@ -85,10 +93,9 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
     // Earlier saves included every supported faction note for every seat.
     // Keep indices stable while removing cards belonging to absent factions.
     for note in notes.iter_mut() {
-        if note
-            .kind
-            .faction()
-            .is_some_and(|f| factions.get(note.owner).map(String::as_str) != Some(f))
+        if !factions
+            .get(note.owner)
+            .is_some_and(|f| note.kind.belongs_to(f))
         {
             note.kind = Kind::Unavailable;
             note.in_play = false;
@@ -110,9 +117,10 @@ pub(crate) fn add_missing_notes(notes: &mut Vec<Note>, factions: &[String]) {
         Kind::SpyNet,
         Kind::PromiseOfProtection,
         Kind::Antivirus,
+        Kind::KeleresRider,
     ] {
         for (owner, faction) in factions.iter().enumerate() {
-            if kind.faction().is_some_and(|f| f != faction) {
+            if !kind.belongs_to(faction) {
                 continue;
             }
             if !notes.iter().any(|n| n.kind == kind && n.owner == owner) {
