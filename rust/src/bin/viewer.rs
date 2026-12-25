@@ -138,6 +138,7 @@ async fn main() {
     let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
     let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
     let antivirus_smoke = args.iter().any(|a| a == "--antivirus-smoke-test");
+    let reclamation_smoke = args.iter().any(|a| a == "--reclamation-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -230,6 +231,7 @@ async fn main() {
         || harrow_smoke
         || nekro_smoke
         || antivirus_smoke
+        || reclamation_smoke
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
@@ -4301,6 +4303,30 @@ async fn main() {
                         } else {
                             "rust-agenda-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if reclamation_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Reclamation smoke test requires a game");
+                g.agenda
+                    .directives
+                    .push_back(ti4_core::agenda::DirectiveChoice::Reclamation {
+                        seat: 0,
+                        kind: Kind::Pds,
+                    });
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-reclamation-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

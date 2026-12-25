@@ -1370,6 +1370,9 @@ impl Game {
         self.return_play_area_notes(seat, &activation);
         self.return_ceasefire(&activation);
         activation.finish(state);
+        if gained_planets.iter().any(|(_, planet)| planet == "mr") {
+            self.queue_reclamation(state, seat);
+        }
         if self.players[seat].faction == "saar" {
             for _ in &gained_planets {
                 state.production.gain_trade_goods(seat, 1);

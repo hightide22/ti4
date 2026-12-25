@@ -5006,3 +5006,67 @@ fn antivirus_blocks_singularity_for_its_holder() {
     game.collect_technological_singularity(&state, &mut battle);
     assert!(game.pending_directive().is_none());
 }
+
+#[test]
+fn winnu_reclamation_offers_each_structure_after_taking_mecatol() {
+    use ti4_core::{
+        agenda::{DirectiveChoice, DirectiveDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "winnu".into();
+    state.technology.factions.insert(seat, "winnu".into());
+    game.custodians_removed = true;
+    let system = *state
+        .planets
+        .iter()
+        .find(|(_, p)| p.contains("mr"))
+        .unwrap()
+        .0;
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 99999;
+    infantry.owner = seat;
+    infantry.location = Location::Planet {
+        system,
+        planet: "mr".into(),
+    };
+    state.units.insert(infantry.id, infantry);
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    state.claim(&activation, "mr").unwrap();
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert!(matches!(
+        game.pending_directive(),
+        Some(DirectiveChoice::Reclamation {
+            kind: Kind::Pds,
+            ..
+        })
+    ));
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(true))
+        .unwrap();
+    assert!(matches!(
+        game.pending_directive(),
+        Some(DirectiveChoice::Reclamation {
+            kind: Kind::SpaceDock,
+            ..
+        })
+    ));
+    game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Place(false))
+        .unwrap();
+    assert!(game.pending_directive().is_none());
+    assert!(state.units.values().any(|u| u.owner == seat
+        && u.kind == Kind::Pds
+        && u.location
+            == (Location::Planet {
+                system,
+                planet: "mr".into()
+            })));
+}

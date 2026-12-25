@@ -154,6 +154,10 @@ pub enum DirectiveChoice {
         #[serde(default)]
         combat: bool,
     },
+    Reclamation {
+        seat: Seat,
+        kind: Kind,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -173,6 +177,7 @@ impl DirectiveChoice {
             | Self::ReadyPlanet { seat, .. }
             | Self::ExhaustPlanet { seat, .. }
             | Self::DestroyNonFighter { seat }
+            | Self::Reclamation { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -184,6 +189,7 @@ pub enum DirectiveDecision {
     Unit(u64),
     Technology(TechnologyGain),
     Decline,
+    Place(bool),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -716,6 +722,28 @@ impl Game {
                 game.agenda.directives.pop_front();
             }
             (DirectiveChoice::GainTechnology { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::Reclamation { kind, .. }, DirectiveDecision::Place(place)) => {
+                if place {
+                    let system = next
+                        .planets
+                        .iter()
+                        .find_map(|(&h, planets)| planets.contains("mr").then_some(h))
+                        .ok_or("Mecatol Rex unavailable")?;
+                    if next.planet_owners.get(&(system, "mr".into())) != Some(&seat) {
+                        return Err("Mecatol Rex is not controlled");
+                    }
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        kind,
+                        Location::Planet {
+                            system,
+                            planet: "mr".into(),
+                        },
+                    )?;
+                }
                 game.agenda.directives.pop_front();
             }
             _ => return Err("Invalid directive choice"),

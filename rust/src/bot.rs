@@ -238,6 +238,7 @@ impl Bot {
                         .ok_or("No technology for directive")?
                         .clone(),
                 ),
+                DirectiveChoice::Reclamation { .. } => DirectiveDecision::Place(true),
             };
             game.resolve_directive(state, board, seat, decision)?;
             return Ok(true);

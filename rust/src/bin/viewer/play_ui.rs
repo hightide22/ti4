@@ -107,6 +107,7 @@ enum Op {
     DirectivePlanet(Hex, String),
     DirectiveUnit(u64),
     DirectiveGain(Option<ti4_core::agenda::TechnologyGain>),
+    DirectivePlace(bool),
     Predict(Option<String>),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
@@ -688,6 +689,14 @@ impl PlayUi {
                             }
                             rows.push(row("Decline technology", Op::DirectiveGain(None)));
                             format!("Seat {} | Nekro technology", seat + 1)
+                        }
+                        DirectiveChoice::Reclamation { kind, .. } => {
+                            rows.push(row(
+                                format!("Place {kind:?} on Mecatol Rex"),
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Decline placement", Op::DirectivePlace(false)));
+                            format!("Seat {} | Reclamation", seat + 1)
                         }
                     }
                 } else {
@@ -2460,6 +2469,19 @@ impl PlayUi {
                         board,
                         seat,
                         ti4_core::agenda::DirectiveDecision::Unit(id),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectivePlace(place) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Place(place),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),

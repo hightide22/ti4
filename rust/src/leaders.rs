@@ -9,6 +9,23 @@ use crate::{
 };
 
 impl Game {
+    pub(crate) fn queue_reclamation(&mut self, state: &TacticalState, seat: Seat) {
+        if self.players[seat].faction != "winnu" || !self.can_use_faction_ability(seat) {
+            return;
+        }
+        for kind in [crate::tactical::Kind::Pds, crate::tactical::Kind::SpaceDock] {
+            let count = state
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind == kind)
+                .count();
+            if crate::production::limit(kind).is_none_or(|limit| count < limit) {
+                self.agenda
+                    .directives
+                    .push_back(crate::agenda::DirectiveChoice::Reclamation { seat, kind });
+            }
+        }
+    }
     /// Carth of Golden Sands can be exhausted once per round during the action phase.
     pub fn can_use_hacan_agent(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players.get(seat).is_some_and(|p| p.faction == "hacan")
