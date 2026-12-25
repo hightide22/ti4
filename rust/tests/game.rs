@@ -663,6 +663,53 @@ fn prophecy_is_discarded_when_its_owner_produces_fewer_than_two_fighters() {
 }
 
 #[test]
+fn star_forge_spends_a_strategy_token_without_reducing_fleet_supply() {
+    use ti4_core::{
+        game::Component,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "muaat".into();
+    state.technology.factions.insert(seat, "muaat".into());
+    let ship = state
+        .units
+        .values_mut()
+        .find(|u| u.owner == seat && u.kind == Kind::Carrier)
+        .unwrap();
+    ship.kind = Kind::WarSun;
+    let Location::Space(system) = ship.location else {
+        panic!("Expected ship in space")
+    };
+    game.players[seat].strategic = 1;
+    let fleet = state.production.fleet_supply[&seat];
+    game.component(
+        &mut state,
+        &board,
+        Component::StarForge {
+            system,
+            kind: Kind::Fighter,
+        },
+    )
+    .unwrap();
+    assert_eq!(game.players[seat].strategic, 0);
+    assert_eq!(state.production.fleet_supply[&seat], fleet);
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::StarForge {
+                system,
+                kind: Kind::Destroyer
+            }
+        )
+        .is_err());
+}
+
+#[test]
 fn homeland_defense_repeal_removes_excess_pds_by_planet() {
     use ti4_core::{
         agenda::{DirectiveChoice, DirectiveDecision, Law},

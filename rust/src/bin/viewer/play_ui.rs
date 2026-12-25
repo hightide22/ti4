@@ -819,7 +819,10 @@ impl PlayUi {
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
                 }
-                if game.players[seat].faction == "muaat" {
+                if game.players[seat].faction == "muaat"
+                    && game.players[seat].strategic > 0
+                    && game.can_use_faction_ability(seat)
+                {
                     rows.push(row("Star Forge", Op::Component("forge".into())));
                 }
                 if game.players[seat].faction == "yssaril" && !game.players[seat].actions.is_empty()

@@ -2089,7 +2089,7 @@ impl Game {
                 if !game.can_use_faction_ability(seat)
                     || game.players[seat].faction != "muaat"
                     || !matches!(kind, Kind::Destroyer | Kind::Fighter)
-                    || *next.production.fleet_supply.get(&seat).unwrap_or(&0) == 0
+                    || game.players[seat].strategic == 0
                     || !next.units.values().any(|u| {
                         u.owner == seat
                             && u.kind == Kind::WarSun
@@ -2098,7 +2098,7 @@ impl Game {
                 {
                     return Err("Star Forge unavailable");
                 }
-                *next.production.fleet_supply.get_mut(&seat).unwrap() -= 1;
+                game.players[seat].strategic -= 1;
                 for _ in 0..if kind == Kind::Fighter { 2 } else { 1 } {
                     Self::place_unit(&mut next, seat, kind, Location::Space(system))?;
                 }
