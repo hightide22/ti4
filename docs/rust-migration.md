@@ -63,6 +63,9 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Press **E** to end the turn or pass when eligible. Press **F5** between actions to save and **F9** to load. Loading replaces the current game. The local save is `saves/rust-game.json` and includes hidden decks and random state. Keep it private.
 - When an action secret objective becomes eligible, use **Up/Down** to choose one, then **Enter** to score or **D** to decline. Supported events include the last pass and several combat victories.
 - After the custodians token is removed, two agendas are resolved after each status phase. Select an outcome and ready planets to exhaust for votes. Press **Enter** to vote or **D** to abstain. The speaker breaks ties.
+- Press **I** between actions to view secret objectives revealed by Search Warrant. Press **Escape** to close the view.
+- Yin may select a ship and an opposing target for Devotion after a space combat round. Click both ships and press **Enter**, or press **D** to decline.
+- At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 
 The old unrestricted tactical viewer is available with `--sandbox`.
 
@@ -72,7 +75,9 @@ Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It al
 
 The Rust core includes draft and initiative, strategy cards and secondaries, tactical movement and transport, basic space and ground combat, production, technology research and upgrades, planet exploration, fragments and relic draws, public and several secret objectives, status allocation, basic transactions, agenda voting and local saves. The computer opponents use the same game commands and can advance through rounds. The viewer retains the existing asset identifiers and uses a GPU-rendered window.
 
-Rules still requiring work include many faction and leader abilities, most action-card effects, several technology and relic effects, remaining event-based secret objectives, and complete transaction reactions. Bombardment currently offers planets with defending ground forces. The agenda deck contains 23 supported cards from the base game and Prophecy of Kings. Recent additions include planet attachments, Shared Research, Regulated Conscription, and Executive Sanctions. Other agendas and their effects remain to be ported. Agenda-phase transactions and riders are not implemented. Thunder's Edge is still pending. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
+Rules still requiring work include most agents and heroes, several commanders and faction abilities, action cards with interrupt timing, technology and relic effects, event-based secret objectives, and transaction reactions. The Council Keleres setup is unavailable. Bombardment currently offers planets with defending ground forces. The agenda deck contains a supported subset of the base game and Prophecy of Kings. Remaining agendas include Classified Document Leaks, Colonial Redistribution, Committee Formation, and Ixthian Artifact. Agenda-phase transactions and riders are not implemented. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
+
+Implemented leader effects include Hacan's agent, the commanders of Hacan, Xxcha, Winnu, L1Z1X, Muaat, Titans, Sol and Nekro, and Alliance access to supported commanders. Recent faction abilities include Mentak Ambush, L1Z1X Harrow, Yin Devotion, Naalu Foresight, Xxcha Quash, Winnu Reclamation, and Nekro's technology gains. Search Warrant and Research Grant Reallocation are supported. The action deck includes Signal Jamming. The catalogs deliberately exclude unsupported cards from draws.
 
 The Prophecy of Kings setup excludes the base-game agendas listed in the expansion rulebook. Representative Government uses its expansion version. Older saves containing removed agendas remain readable.
 
@@ -80,9 +85,23 @@ Agenda timing and voting follow the [Fantasy Flight Games rules reference](https
 
 ## Architecture and expansion work
 
-`game.rs` owns the game lifecycle, decks and scoring. `turns.rs` schedules turns. `tactical.rs`, `combat.rs`, `fire.rs`, `production.rs`, `technology.rs`, `exploration.rs`, `objectives.rs`, `secrets.rs`, `agenda.rs` and `transactions.rs` implement rules without a window. `bot.rs` submits commands to the same controllers as the UI. `save.rs` stores a versioned snapshot and checks the map on load. The viewer and its forms live under `src/bin/`.
+`game.rs` owns the game lifecycle, decks and scoring. `turns.rs` schedules turns. `tactical.rs`, `combat.rs`, `fire.rs`, `production.rs`, `technology.rs`, `exploration.rs`, `objectives.rs`, `secrets.rs`, `agenda.rs`, `leaders.rs` and `transactions.rs` implement rules without a window. `bot.rs` submits commands to the same controllers as the UI. `save.rs` stores a versioned snapshot and checks the map on load. The viewer and its forms live under `src/bin/`.
 
-For an expansion, add its catalog data and explicit rules to the relevant core modules, then add UI choices and bot decisions. New phases and persistent state also need save-version and regression tests. Thunder's Edge needs additional systems, including breakthroughs, the expedition, the Fracture and Galactic Events. Twilight's Fall needs its own setup and turn rules.
+### Technical debt and the migration design
+
+The Rust port separates board state, rule validation and rendering. Movement, payment, production and combat choices go through core methods shared by the viewer and bots. Complex commands often validate changes on a cloned state before committing them. This keeps rejected choices from partially changing the game. Saves contain the game state and random state, and loading checks the map identity.
+
+Some shortcuts remain. Supported cards are explicitly filtered in `game.rs` and `agenda.rs`, so a playable deck is smaller than the physical deck. Timing windows are distributed across the relevant controllers and the viewer. The directive queue currently lives in agenda state even for abilities triggered outside the agenda phase. The viewer also contains feature-specific prompts and smoke-test setup. Adding a new effect can therefore require edits in several places. These are maintenance costs to remove as the rules coverage grows.
+
+For the next expansion, add catalog entries and rules with their timing, eligibility, choices and save defaults together. Keep choices in the core so humans and bots use the same validation. Consolidating the pending-choice queue and timing dispatch outside the agenda controller would reduce cross-module changes. New phases and map mechanics also need explicit turn and movement support. Thunder's Edge is not implemented and will require its own rules for breakthroughs, the expedition, the Fracture and Galactic Events. Twilight's Fall would need separate setup and turn rules.
+
+### Remaining parity work
+
+1. Complete faction setup, including Council Keleres choices, and add missing leader and faction abilities. Verify unlocks, Alliance access and timing windows.
+2. Complete interrupt cards, agenda effects, riders and agenda transactions. Replace catalog exclusions as each effect becomes playable.
+3. Finish technology, relic, exploration and objective edge cases. Compare representative complete games against the rules reference and Python behavior.
+4. Expand bot decisions for the completed rules and verify full games across faction combinations. Measure equivalent scenarios before making speed comparisons.
+5. Add expansion-specific state, UI and save compatibility tests before enabling the next expansion.
 
 ## Checks
 
