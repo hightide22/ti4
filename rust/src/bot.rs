@@ -816,6 +816,10 @@ impl Bot {
                 if self.expand(game, state, board, seat)? {
                     return Ok(true);
                 }
+                if game.can_use_keleres_harka_hero(state, seat) {
+                    game.component(state, board, Component::KeleresHarkaHero)?;
+                    return Ok(true);
+                }
                 if game.can_use_naalu_hero(state, seat) {
                     game.component(state, board, Component::NaaluHero)?;
                     return Ok(true);

@@ -218,10 +218,12 @@ async fn main() {
     let empyrean_hero_smoke = args.iter().any(|a| a == "--empyrean-hero-smoke-test");
     let jolnar_hero_smoke = args.iter().any(|a| a == "--jolnar-hero-smoke-test");
     let nekro_hero_smoke = args.iter().any(|a| a == "--nekro-hero-smoke-test");
+    let harka_hero_smoke = args.iter().any(|a| a == "--harka-hero-smoke-test");
     let winnu_hero_smoke = args.iter().any(|a| a == "--winnu-hero-smoke-test");
     let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
     let jamming_smoke = args.iter().any(|a| a == "--jamming-smoke-test");
-    let component_smoke = winnu_hero_smoke
+    let component_smoke = harka_hero_smoke
+        || winnu_hero_smoke
         || nekro_hero_smoke
         || jolnar_hero_smoke
         || empyrean_hero_smoke
@@ -4206,6 +4208,13 @@ async fn main() {
                     g.pick(card).unwrap();
                 }
                 let owner = g.turns.active();
+                if harka_hero_smoke {
+                    g.players[owner].faction = "keleresm".into();
+                    g.players[owner]
+                        .scored_public
+                        .extend(["a".into(), "b".into(), "c".into()]);
+                    assert!(g.can_use_keleres_harka_hero(&tactical, owner));
+                }
                 if winnu_hero_smoke {
                     g.players[owner].faction = "winnu".into();
                     g.players[owner]
@@ -4327,7 +4336,9 @@ async fn main() {
                 human = Some(owner);
                 play = play_ui::PlayUi::default();
                 play.human = human;
-                play.show_component(if winnu_hero_smoke {
+                play.show_component(if harka_hero_smoke {
+                    "keleres_harka".into()
+                } else if winnu_hero_smoke {
                     "winnu_hero".into()
                 } else if nekro_hero_smoke {
                     "nekro_hero".into()
@@ -4366,7 +4377,9 @@ async fn main() {
                         "Nekro smoke lost its target"
                     );
                 }
-                let filename = if winnu_hero_smoke {
+                let filename = if harka_hero_smoke {
+                    "rust-harka-hero-smoke.png"
+                } else if winnu_hero_smoke {
                     "rust-winnu-hero-smoke.png"
                 } else if nekro_hero_smoke {
                     "rust-nekro-hero-smoke.png"

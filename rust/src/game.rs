@@ -31,6 +31,45 @@ pub struct Card {
     pub source: String,
 }
 
+impl Card {
+    /// Action cards whose printed timing is a component action.
+    pub fn is_component_action(&self) -> bool {
+        matches!(
+            self.name.as_str(),
+            "War Effort"
+                | "Focused Research"
+                | "Impersonation"
+                | "Scuttle"
+                | "Lucky Shot"
+                | "Plague"
+                | "Spy"
+                | "Repeal Law"
+                | "Archaeological Expedition"
+                | "Exploration Probe"
+                | "Seize Artifact"
+                | "Refit Troops"
+                | "Fighter Conscription"
+                | "Plagiarize"
+                | "Frontline Deployment"
+                | "Rise of a Messiah"
+                | "Industrial Initiative"
+                | "Mining Initiative"
+                | "Economic Initiative"
+                | "Forward Supply Base"
+                | "Unexpected Action"
+                | "Ghost Ship"
+                | "Cripple Defenses"
+                | "Ancient Burial Sites"
+                | "Insubordination"
+                | "Uprising"
+                | "Unstable Planet"
+                | "Tactical Bombardment"
+                | "Reactor Meltdown"
+                | "Signal Jamming"
+        )
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Decks {
     pub agendas: Vec<agenda::Card>,
@@ -281,6 +320,7 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    KeleresHarkaHero,
     NaaluHero,
     WinnuHero {
         card: u8,
@@ -1866,6 +1906,34 @@ impl Game {
             }
         }
         match choice {
+            Component::KeleresHarkaHero => {
+                if !game.can_use_keleres_harka_hero(&next, seat) {
+                    return Err("Erwan's Covenant unavailable");
+                }
+                let mut revealed = Vec::new();
+                let mut gained = Vec::new();
+                let mut recycled = false;
+                while gained.len() < 3 {
+                    if game.action_deck.is_empty() && !recycled {
+                        game.action_deck.append(&mut game.action_discard);
+                        Self::shuffle(&mut game.rng, &mut game.action_deck);
+                        recycled = true;
+                    }
+                    let Some(card) = game.action_deck.pop() else {
+                        break;
+                    };
+                    if card.is_component_action() {
+                        gained.push(card);
+                    } else {
+                        revealed.push(card);
+                    }
+                }
+                game.action_deck.extend(revealed);
+                Self::shuffle(&mut game.rng, &mut game.action_deck);
+                game.players[seat].actions.extend(gained);
+                game.queue_action_limit(seat);
+                game.purged_heroes.insert(seat);
+            }
             Component::NaaluHero => {
                 if !game.can_use_naalu_hero(&next, seat) {
                     return Err("The Oracle unavailable");

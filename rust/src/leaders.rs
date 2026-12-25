@@ -9,6 +9,16 @@ use crate::{
 };
 
 impl Game {
+    pub fn can_use_keleres_harka_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.faction == "keleresm")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+    }
+
     pub fn can_use_naalu_hero(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players.get(seat).is_some_and(|p| p.faction == "naalu")
             && self.turns.active() == seat

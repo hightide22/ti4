@@ -143,6 +143,33 @@ fn naalu_hero_lets_each_player_choose_a_note_and_applies_receipt_effects() {
 }
 
 #[test]
+fn keleres_harka_draws_component_actions_and_enforces_hand_limit() {
+    use ti4_core::game::Component;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "keleresa".into();
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    assert!(game
+        .component(&mut state, &board, Component::KeleresHarkaHero)
+        .is_err());
+    game.players[seat].faction = "keleresm".into();
+    game.players[seat].actions = (0..7).map(|i| rider_card(&format!("old_{i}"))).collect();
+    game.component(&mut state, &board, Component::KeleresHarkaHero)
+        .unwrap();
+    assert_eq!(game.players[seat].actions.len(), 10);
+    assert!(game.players[seat].actions[7..]
+        .iter()
+        .all(|c| c.is_component_action()));
+    assert_eq!(game.pending_action_discard(), Some(seat));
+    assert!(!game.hero_unlocked(seat));
+}
+
+#[test]
 fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() {
     use ti4_core::tactical::Location;
     let Some((board, mut state, mut game)) = setup() else {

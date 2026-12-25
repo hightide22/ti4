@@ -1368,6 +1368,12 @@ impl PlayUi {
                 if game.can_use_yssaril_hero(state, seat) {
                     rows.push(row("Guild of Spies", Op::Component("yssaril_hero".into())));
                 }
+                if game.can_use_keleres_harka_hero(state, seat) {
+                    rows.push(row(
+                        "Erwan's Covenant",
+                        Op::Component("keleres_harka".into()),
+                    ));
+                }
                 if game.can_use_naalu_hero(state, seat) {
                     rows.push(row("The Oracle", Op::Component("naalu_hero".into())));
                 }
@@ -1404,39 +1410,7 @@ impl PlayUi {
                     .iter()
                     .filter(|_| game.can_play_actions(seat))
                 {
-                    if matches!(
-                        card.name.as_str(),
-                        "War Effort"
-                            | "Focused Research"
-                            | "Impersonation"
-                            | "Scuttle"
-                            | "Lucky Shot"
-                            | "Plague"
-                            | "Spy"
-                            | "Repeal Law"
-                            | "Archaeological Expedition"
-                            | "Exploration Probe"
-                            | "Seize Artifact"
-                            | "Refit Troops"
-                            | "Fighter Conscription"
-                            | "Plagiarize"
-                            | "Frontline Deployment"
-                            | "Rise of a Messiah"
-                            | "Industrial Initiative"
-                            | "Mining Initiative"
-                            | "Economic Initiative"
-                            | "Forward Supply Base"
-                            | "Unexpected Action"
-                            | "Ghost Ship"
-                            | "Cripple Defenses"
-                            | "Ancient Burial Sites"
-                            | "Insubordination"
-                            | "Uprising"
-                            | "Unstable Planet"
-                            | "Tactical Bombardment"
-                            | "Reactor Meltdown"
-                            | "Signal Jamming"
-                    ) {
+                    if card.is_component_action() {
                         rows.push(row(card.name.clone(), Op::Component(card.alias.clone())));
                     }
                 }
@@ -1460,6 +1434,9 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "keleres_harka" => {
+                        rows.push(row("Draw three component action cards", Op::Submit))
+                    }
                     "naalu_hero" => rows.push(row(
                         "Request a promissory note from each other player",
                         Op::Submit,
@@ -2186,6 +2163,7 @@ impl PlayUi {
                         "yssaril_hero" => "Guild of Spies",
                         "winnu_hero" => "Reclamation",
                         "naalu_hero" => "The Oracle",
+                        "keleres_harka" => "Erwan's Covenant",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2811,6 +2789,7 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "keleres_harka" => Some(Component::KeleresHarkaHero),
                     "naalu_hero" => Some(Component::NaaluHero),
                     "winnu_hero" => self.form.winnu_card.map(|card| Component::WinnuHero {
                         card,
