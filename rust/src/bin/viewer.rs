@@ -105,6 +105,7 @@ async fn main() {
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
     let plague_smoke = args.iter().any(|a| a == "--plague-smoke-test");
+    let repeal_smoke = args.iter().any(|a| a == "--repeal-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -172,6 +173,7 @@ async fn main() {
         || research_card_smoke
         || scuttle_smoke
         || plague_smoke
+        || repeal_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2581,7 +2583,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if research_card_smoke || scuttle_smoke || plague_smoke {
+        if research_card_smoke || scuttle_smoke || plague_smoke || repeal_smoke {
             frames += 1;
             if frames == 1 {
                 let g = game
@@ -2590,7 +2592,20 @@ async fn main() {
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).unwrap();
                 }
-                let (alias, name) = if plague_smoke {
+                let (alias, name) = if repeal_smoke {
+                    let card = g
+                        .agenda
+                        .deck
+                        .iter()
+                        .find(|c| c.alias == "conventions")
+                        .unwrap()
+                        .clone();
+                    g.agenda.laws.push(ti4_core::agenda::Law {
+                        card,
+                        target: "for".into(),
+                    });
+                    ("repeal", "Repeal Law")
+                } else if plague_smoke {
                     ("plague", "Plague")
                 } else if scuttle_smoke {
                     ("scuttle", "Scuttle")
@@ -2613,7 +2628,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if plague_smoke {
+                let filename = if repeal_smoke {
+                    "rust-repeal-smoke.png"
+                } else if plague_smoke {
                     "rust-plague-smoke.png"
                 } else if scuttle_smoke {
                     "rust-scuttle-smoke.png"

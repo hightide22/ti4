@@ -1167,6 +1167,92 @@ fn lucky_shot_plague_and_spy_validate_targets_and_resolve() {
 }
 
 #[test]
+fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
+    use ti4_core::{
+        agenda::Law,
+        game::{Card, Component},
+    };
+    for alias in [
+        "conventions",
+        "travel_ban",
+        "shared_research",
+        "conscription",
+        "core_mining",
+        "demilitarized_zone",
+    ] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        draft(&mut game);
+        let seat = game.turns.active();
+        let card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone();
+        let key = state.planet_owners.keys().next().unwrap().clone();
+        let target = format!("planet:{}", key.1);
+        game.agenda.laws.push(Law { card, target });
+        state.conventions_of_war = true;
+        state.enforced_travel_ban = true;
+        state.shared_research = true;
+        state.regulated_conscription = true;
+        let info = state.planet_info.get_mut(&key).unwrap();
+        info.attachments = 2;
+        info.blocked = true;
+        info.blocked_by_exploration = true;
+        if alias == "core_mining" {
+            *state.production.resources.get_mut(&key).unwrap() += 2;
+        }
+        let resources = state.production.resources[&key];
+        game.players[seat].actions.push(Card {
+            alias: "repeal".into(),
+            name: "Repeal Law".into(),
+            text: String::new(),
+            points: 0,
+            phase: String::new(),
+            source: "base".into(),
+        });
+        assert!(game
+            .component(
+                &mut state,
+                &board,
+                Component::RepealLaw {
+                    card: "repeal".into(),
+                    law: "missing".into()
+                }
+            )
+            .is_err());
+        game.component(
+            &mut state,
+            &board,
+            Component::RepealLaw {
+                card: "repeal".into(),
+                law: alias.into(),
+            },
+        )
+        .unwrap();
+        assert!(!game.agenda.has_law(alias));
+        match alias {
+            "conventions" => assert!(!state.conventions_of_war),
+            "travel_ban" => assert!(!state.enforced_travel_ban),
+            "shared_research" => assert!(!state.shared_research),
+            "conscription" => assert!(!state.regulated_conscription),
+            "core_mining" => {
+                assert_eq!(state.production.resources[&key], resources - 2);
+                assert_eq!(state.planet_info[&key].attachments, 1);
+            }
+            _ => {
+                assert!(state.planet_info[&key].blocked);
+                assert_eq!(state.planet_info[&key].attachments, 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

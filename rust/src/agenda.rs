@@ -168,6 +168,64 @@ impl State {
 }
 
 impl Game {
+    /// Discard a law and remove its ongoing effects. One-time effects remain.
+    pub(crate) fn repeal_law(
+        &mut self,
+        state: &mut TacticalState,
+        alias: &str,
+    ) -> Result<(), &'static str> {
+        let index = self
+            .agenda
+            .laws
+            .iter()
+            .position(|law| law.card.alias == alias)
+            .ok_or("Law is not in play")?;
+        let law = self.agenda.laws.remove(index);
+        match alias {
+            "conventions" => state.conventions_of_war = false,
+            "travel_ban" => state.enforced_travel_ban = false,
+            "shared_research" => state.shared_research = false,
+            "conscription" => state.regulated_conscription = false,
+            "core_mining"
+            | "demilitarized_zone"
+            | "senate_sanctuary"
+            | "terraforming_initiative" => {
+                let planet = law
+                    .target
+                    .strip_prefix("planet:")
+                    .ok_or("Missing elected planet")?;
+                let key = state
+                    .planets
+                    .iter()
+                    .find_map(|(&h, planets)| {
+                        planets.contains(planet).then(|| (h, planet.to_owned()))
+                    })
+                    .ok_or("Planet unavailable")?;
+                if let Some(info) = state.planet_info.get_mut(&key) {
+                    info.attachments = info.attachments.saturating_sub(1);
+                    if alias == "demilitarized_zone" {
+                        info.blocked = info.blocked_by_exploration;
+                    }
+                }
+                let (resources, influence) = match alias {
+                    "core_mining" => (2, 0),
+                    "senate_sanctuary" => (0, 2),
+                    "terraforming_initiative" => (1, 1),
+                    _ => (0, 0),
+                };
+                if let Some(n) = state.production.resources.get_mut(&key) {
+                    *n = n.saturating_sub(resources);
+                }
+                if let Some(n) = state.production.influence.get_mut(&key) {
+                    *n = n.saturating_sub(influence);
+                }
+            }
+            _ => {}
+        }
+        self.agenda.discard.push(law.card);
+        Ok(())
+    }
+
     pub fn agenda_options(&self, state: &TacticalState) -> Vec<(String, String)> {
         let Some(s) = &self.agenda.session else {
             return Vec::new();
@@ -414,6 +472,7 @@ impl Game {
                     let info = state.planet_info.entry(key.clone()).or_default();
                     info.attachments = info.attachments.saturating_add(1);
                     if alias == "demilitarized_zone" {
+                        info.blocked_by_exploration |= info.blocked;
                         info.blocked = true;
                         state.units.retain(|_, u| !on_planet(u));
                     } else {

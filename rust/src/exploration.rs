@@ -319,6 +319,7 @@ pub fn apply(
                 info.attachments = info.attachments.saturating_add(1);
                 if id == "dmz" {
                     info.blocked = true;
+                    info.blocked_by_exploration = true;
                     state.units.retain(|_, u| !matches!(&u.location, Location::Planet { system, planet: p }
                         if *system == offer.system && p == &planet && matches!(u.kind, Kind::Pds | Kind::SpaceDock)));
                     for u in state.units.values_mut() {

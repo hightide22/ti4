@@ -544,6 +544,7 @@ impl PlayUi {
                             | "Lucky Shot"
                             | "Plague"
                             | "Spy"
+                            | "Repeal Law"
                             | "Refit Troops"
                             | "Fighter Conscription"
                             | "Plagiarize"
@@ -870,6 +871,17 @@ impl PlayUi {
                                         h.r
                                     ),
                                     Op::System(h),
+                                ));
+                            }
+                        } else if name == Some("Repeal Law") {
+                            for law in &game.agenda.laws {
+                                rows.push(row(
+                                    format!(
+                                        "{} {}",
+                                        mark(self.form.public.as_ref() == Some(&law.card.alias)),
+                                        law.card.name
+                                    ),
+                                    Op::Public(law.card.alias.clone()),
                                 ));
                             }
                         } else if name == Some("Spy") {
@@ -1701,6 +1713,11 @@ impl PlayUi {
                         .form
                         .speaker
                         .map(|target| Component::Spy { card: id, target }),
+                    _ if card_name == Some("Repeal Law") => self
+                        .form
+                        .public
+                        .clone()
+                        .map(|law| Component::RepealLaw { card: id, law }),
                     _ if card_name == Some("Fighter Conscription") => {
                         Some(Component::FighterConscription { card: id })
                     }

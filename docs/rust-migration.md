@@ -49,6 +49,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Focused Research spends four trade goods to research a technology. Select any specialty planets and AI Development Algorithm as needed. Impersonation spends three influence to draw a secret objective.
 - Scuttle returns one or two non-fighter ships for trade goods equal to their combined cost. Cargo is reassigned where capacity permits.
 - Lucky Shot destroys an eligible ship in a system with a planet you control. Plague rolls for infantry on an opponent's planet. Spy takes a random action card from another player.
+- Repeal Law removes an active law and its ongoing effects. One-time effects remain resolved.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
 - Plagiarize is available under component actions. Select a non-faction technology owned by a neighbor and pay 5 influence using ready planets or trade goods. The technology is gained without prerequisites.
 - Component actions also support Frontline Deployment, Rise of a Messiah, Industrial Initiative, Mining Initiative, Economic Initiative, Forward Supply Base, Unexpected Action, Ghost Ship, and Cripple Defenses. Select any required target and press **Enter** to resolve the card.

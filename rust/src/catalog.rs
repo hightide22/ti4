@@ -318,6 +318,7 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
                     legendary: planet.legendary_ability_name.is_some(),
                     attachments: 0,
                     blocked: false,
+                    ..Default::default()
                 },
             );
             state

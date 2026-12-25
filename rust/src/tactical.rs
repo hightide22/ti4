@@ -74,6 +74,8 @@ pub struct PlanetInfo {
     pub legendary: bool,
     pub attachments: u8,
     pub blocked: bool,
+    #[serde(default)]
+    pub blocked_by_exploration: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

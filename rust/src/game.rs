@@ -156,6 +156,7 @@ const ACTION_DECK: &[&str] = &[
     "lucky",
     "plague",
     "spy",
+    "repeal",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -366,6 +367,10 @@ pub enum Component {
     Spy {
         card: String,
         target: Seat,
+    },
+    RepealLaw {
+        card: String,
+        law: String,
     },
     OrbitalDrop {
         system: Hex,
@@ -1279,6 +1284,7 @@ impl Game {
             | Component::LuckyShot { card, .. }
             | Component::Plague { card, .. }
             | Component::Spy { card, .. }
+            | Component::RepealLaw { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -1308,6 +1314,7 @@ impl Game {
                 Component::LuckyShot { .. } => "Lucky Shot",
                 Component::Plague { .. } => "Plague",
                 Component::Spy { .. } => "Spy",
+                Component::RepealLaw { .. } => "Repeal Law",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -1697,6 +1704,7 @@ impl Game {
                 game.players[seat].actions.push(card);
                 game.queue_action_limit(seat);
             }
+            Component::RepealLaw { law, .. } => game.repeal_law(&mut next, &law)?,
             Component::FighterConscription { .. } => {
                 let systems: BTreeSet<_> = next
                     .units
