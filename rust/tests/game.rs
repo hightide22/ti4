@@ -831,6 +831,78 @@ fn winnu_blood_ties_removes_custodians_without_payment() {
 }
 
 #[test]
+fn yin_indoctrination_replaces_only_participating_infantry_atomically() {
+    use ti4_core::{
+        combat::{Battle, Outcome},
+        game::Payment,
+        tactical::{Kind, Location},
+    };
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let h = state.planet_owners.keys().next().unwrap().0;
+    state.units.clear();
+    infantry.location = Location::Planet {
+        system: h,
+        planet: "test".into(),
+    };
+    infantry.id = 1;
+    infantry.owner = 0;
+    state.units.insert(1, infantry.clone());
+    infantry.id = 2;
+    infantry.owner = 1;
+    state.units.insert(2, infantry);
+    game.players[0].faction = "yin".into();
+    state.production.trade_goods.insert(0, 3);
+    let mut battle = Battle::ground(&state, h, "test", 0).unwrap().unwrap();
+    let (side, targets, kinds) = game.indoctrination_options(&state, &battle).unwrap();
+    assert_eq!(side, 0);
+    assert_eq!(targets, vec![2]);
+    assert!(kinds.contains(&Kind::Mech));
+    assert!(game
+        .resolve_indoctrination(
+            &mut state,
+            &mut battle,
+            Some((2, Kind::Mech, Payment::default()))
+        )
+        .is_err());
+    assert!(state.units.contains_key(&2));
+    assert_eq!(state.production.trade_goods[&0], 3);
+    game.resolve_indoctrination(
+        &mut state,
+        &mut battle,
+        Some((
+            2,
+            Kind::Mech,
+            Payment {
+                goods: 3,
+                ..Default::default()
+            },
+        )),
+    )
+    .unwrap();
+    assert!(!state.units.contains_key(&2));
+    assert!(state
+        .units
+        .values()
+        .any(|u| u.owner == 0 && u.kind == Kind::Mech));
+    assert_eq!(state.production.trade_goods[&0], 0);
+    assert_eq!(battle.outcome(), Outcome::Winner(0));
+    assert!(game.indoctrination_options(&state, &battle).is_none());
+    battle.apply(&mut state).unwrap();
+    assert!(state
+        .units
+        .values()
+        .any(|u| u.owner == 0 && u.kind == Kind::Mech));
+}
+
+#[test]
 fn save_round_trip_preserves_hidden_decks_and_board_state() {
     let Some((board, state, game)) = setup() else {
         return;

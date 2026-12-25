@@ -1765,6 +1765,101 @@ impl Game {
         Ok(())
     }
 
+    /// Available targets and replacement units at the start of ground combat.
+    pub fn indoctrination_options(
+        &self,
+        state: &TacticalState,
+        battle: &crate::combat::Battle,
+    ) -> Option<(usize, Vec<UnitId>, Vec<Kind>)> {
+        if !battle.indoctrination_open() {
+            return None;
+        }
+        let side = (0..2).find(|&s| {
+            battle
+                .owner(s)
+                .is_some_and(|p| self.players[p].faction == "yin")
+        })?;
+        let seat = battle.owner(side)?;
+        let targets: Vec<_> = battle
+            .side(1 - side)?
+            .keys()
+            .copied()
+            .filter(|id| {
+                state
+                    .units
+                    .get(id)
+                    .is_some_and(|u| u.kind == Kind::Infantry)
+            })
+            .collect();
+        let influence: u32 = state
+            .planet_owners
+            .iter()
+            .filter(|(key, &owner)| {
+                owner == seat && !state.production.exhausted.contains(&(seat, key.1.clone()))
+            })
+            .map(|(key, _)| u32::from(*state.production.influence.get(key).unwrap_or(&0)))
+            .sum::<u32>()
+            + u32::from(*state.production.trade_goods.get(&seat).unwrap_or(&0));
+        let kinds: Vec<_> = [(Kind::Infantry, 2), (Kind::Mech, 3)]
+            .into_iter()
+            .filter(|&(kind, cost)| {
+                influence >= cost
+                    && state.production.profiles.contains_key(&(seat, kind))
+                    && !crate::production::limit(kind).is_some_and(|max| {
+                        state
+                            .units
+                            .values()
+                            .filter(|u| u.owner == seat && u.kind == kind)
+                            .count()
+                            >= max
+                    })
+            })
+            .map(|(kind, _)| kind)
+            .collect();
+        (!targets.is_empty() && !kinds.is_empty()).then_some((side, targets, kinds))
+    }
+
+    pub fn resolve_indoctrination(
+        &self,
+        state: &mut TacticalState,
+        battle: &mut crate::combat::Battle,
+        choice: Option<(UnitId, Kind, Payment)>,
+    ) -> Result<(), &'static str> {
+        let (side, targets, kinds) = self
+            .indoctrination_options(state, battle)
+            .ok_or("Indoctrination unavailable")?;
+        let Some((target, kind, payment)) = choice else {
+            battle.close_indoctrination();
+            return Ok(());
+        };
+        if !targets.contains(&target) || !kinds.contains(&kind) {
+            return Err("Invalid Indoctrination choice");
+        }
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        let mut next = state.clone();
+        self.pay(
+            &mut next,
+            seat,
+            &payment,
+            if kind == Kind::Mech { 3 } else { 2 },
+            true,
+        )?;
+        let location = next
+            .units
+            .get(&target)
+            .ok_or("Unknown unit")?
+            .location
+            .clone();
+        Self::place_unit(&mut next, seat, kind, location)?;
+        let id = *next.units.keys().next_back().unwrap();
+        let mut next_battle = battle.clone();
+        next.units.remove(&target);
+        next_battle.replace_indoctrinated(&next, side, target, &next.units[&id])?;
+        *state = next;
+        *battle = next_battle;
+        Ok(())
+    }
+
     pub fn can_use_munitions(
         &self,
         state: &TacticalState,

@@ -15,6 +15,8 @@ use ti4_core::{
     tactical::{Activation, Kind, Location},
 };
 
+#[path = "viewer/indoctrination.rs"]
+mod indoctrination;
 #[path = "viewer/play_ui.rs"]
 mod play_ui;
 #[path = "viewer/setup.rs"]
@@ -99,6 +101,7 @@ async fn main() {
     let fleet_smoke = args.iter().any(|a| a == "--fleet-smoke-test");
     let munitions_smoke = args.iter().any(|a| a == "--munitions-smoke-test");
     let blood_ties_smoke = args.iter().any(|a| a == "--blood-ties-smoke-test");
+    let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -162,6 +165,7 @@ async fn main() {
         || fleet_smoke
         || munitions_smoke
         || blood_ties_smoke
+        || indoctrination_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -251,6 +255,7 @@ async fn main() {
     let mut invasion_form = false;
     let mut invasion_offset = 0usize;
     let mut invasion_card_index = 0usize;
+    let mut indoctrination = indoctrination::IndoctrinationUi::default();
     let mut production_open = false;
     let mut order = Order::default();
     let mut rng = 0x71_04_2026_u64;
@@ -1030,6 +1035,10 @@ async fn main() {
         }
         if battle.is_some()
             && game.is_some()
+            && !game
+                .as_ref()
+                .zip(battle.as_ref())
+                .is_some_and(|(g, b)| g.indoctrination_options(&tactical, b).is_some())
             && !retreat_picker
             && fire_team.is_none()
             && skilled_retreat.is_none()
@@ -1083,10 +1092,22 @@ async fn main() {
         let munitions_side = battle
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
+        let indoctrination_open = game
+            .as_ref()
+            .zip(battle.as_ref())
+            .is_some_and(|(g, b)| g.indoctrination_options(&tactical, b).is_some());
+        if indoctrination_open {
+            if let (Some(g), Some(b)) = (game.as_ref(), battle.as_mut()) {
+                if let Some(message) = indoctrination.update(g, &mut tactical, b) {
+                    notice = message;
+                }
+            }
+        }
         let combat_input = combat_menu
             || fire_team.is_some()
             || skilled_retreat.is_some()
-            || munitions_side.is_some();
+            || munitions_side.is_some()
+            || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
                 if let Some(side) = (0..2).find(|&s| g.can_use_munitions(&tactical, b, s)) {
@@ -2293,6 +2314,9 @@ async fn main() {
                 SKYBLUE,
             );
         }
+        if let (Some(g), Some(b)) = (game.as_ref(), battle.as_ref()) {
+            indoctrination.draw(g, &tactical, b);
+        }
         if landing {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 242));
             draw_text("PLANETARY LANDING", 32.0, 42.0, 28.0, SKYBLUE);
@@ -2548,6 +2572,49 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data()
                     .export_png(&directory.join("rust-munitions-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if indoctrination_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Indoctrination smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "yin".into();
+                tactical.production.trade_goods.insert(0, 3);
+                let h = board.tiles().next().unwrap().position;
+                let mut infantry = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                tactical.units.clear();
+                infantry.location = Location::Planet {
+                    system: h,
+                    planet: "test".into(),
+                };
+                infantry.id = 1;
+                infantry.owner = 0;
+                tactical.units.insert(1, infantry.clone());
+                infantry.id = 2;
+                infantry.owner = 1;
+                tactical.units.insert(2, infantry);
+                battle = Battle::ground(&tactical, h, "test", 0).unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-indoctrination-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

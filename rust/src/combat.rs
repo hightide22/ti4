@@ -90,6 +90,7 @@ pub struct Battle {
     ground_rolls: Option<[Vec<GroundDie>; 2]>,
     space_rolls: Option<[Vec<GroundDie>; 2]>,
     munitions: [bool; 2],
+    indoctrination_closed: bool,
     skilled_retreat: bool,
     retreat_draw: bool,
 }
@@ -242,6 +243,7 @@ impl Battle {
             ground_rolls: None,
             space_rolls: None,
             munitions: [false; 2],
+            indoctrination_closed: false,
             skilled_retreat: false,
             retreat_draw: false,
         })
@@ -249,6 +251,36 @@ impl Battle {
 
     pub fn owner(&self, side: usize) -> Option<Seat> {
         self.owners.get(side).copied().flatten()
+    }
+
+    pub(crate) fn indoctrination_open(&self) -> bool {
+        !self.space && self.round == 0 && !self.indoctrination_closed
+    }
+
+    pub(crate) fn close_indoctrination(&mut self) {
+        self.indoctrination_closed = true;
+    }
+
+    pub(crate) fn replace_indoctrinated(
+        &mut self,
+        state: &crate::tactical::TacticalState,
+        side: usize,
+        old: UnitId,
+        unit: &crate::tactical::Unit,
+    ) -> Result<(), &'static str> {
+        if !self.indoctrination_open() || side > 1 || !self.sides[1 - side].contains_key(&old) {
+            return Err("Indoctrination unavailable");
+        }
+        let replacement = Combatant::from_unit(unit).ok_or("Missing combat profile")?;
+        self.sides[1 - side].remove(&old);
+        self.participants.retain(|id| *id != old);
+        self.sides[side].insert(unit.id, replacement);
+        self.participants.push(unit.id);
+        self.close_indoctrination();
+        if let Some(system) = self.system {
+            self.set_unit_modifiers(state, system);
+        }
+        Ok(())
     }
 
     pub fn system(&self) -> Option<Hex> {
