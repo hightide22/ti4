@@ -69,6 +69,8 @@ fn barrage_is_simultaneous_and_validates_dice() {
     assert!(!battle.side(0).unwrap().contains_key(&2));
     assert!(!battle.side(1).unwrap().contains_key(&4));
     assert!(battle.roll_barrage([&[10, 1], &[10, 1]]).is_err());
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
     battle.roll([&[1], &[1]], [0, 0]).unwrap();
 }
 

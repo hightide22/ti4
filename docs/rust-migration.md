@@ -26,6 +26,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Follow the draft and strategy forms. Click a row or use **Up**, **Down** and **Space** to select it. **Enter** confirms forms and **D** declines an optional secondary or status choice.
 - Press **A** on a selected system to activate it. Select a ship and its cargo, then press **M** to move. **C** cancels the activation before combat resolution begins. Follow the prompts for combat and landing. **R** rolls combat dice, **S** sustains damage, and **D** destroys a selected unit when assigning hits.
 - After movement, Space Cannon windows let each player roll with **R** or decline with **D**. Click a target and use **S** or **D** to assign each hit. Anti-Fighter Barrage resolves before the first space combat round. Space Cannon Defense resolves after landing.
+- Before each space combat roll, the defender can announce a retreat first. Press **T** to choose a destination, or **D** to decline. Retreats resolve after hits are assigned. Excess ships and cargo are selected automatically when limits require removal.
 - After space combat, the bombardment form assigns each ship to a planet. Use **Up/Down** to select a ship, **Left/Right** to change its target, and **Space** to toggle it. **Enter** confirms and **D** declines. Planetary Shield and War Suns are accounted for. Plasma Scoring is assigned automatically to the first eligible roll.
 - During production press **P** to open the order form. Select units and payment, then press **Enter** to produce. **Escape** closes the form.
 - Press **S** for a strategy action, **X** for supported component actions, **R** to exchange fragments, and **T** for a transaction. Confirm the agreed transaction with **Enter**.
@@ -38,7 +39,7 @@ The old unrestricted tactical viewer is available with `--sandbox`.
 
 The Rust core includes draft and initiative, strategy cards and secondaries, tactical movement and transport, basic space and ground combat, production, technology research and upgrades, planet exploration, fragments and relic draws, public and several secret objectives, status allocation, basic transactions, agenda voting and local saves. The computer opponents use the same game commands and can advance through rounds. The viewer retains the existing asset identifiers and uses a GPU-rendered window.
 
-Rules still requiring work include many faction and leader abilities, most action-card effects, several technology and relic effects, retreat, event-based secret objectives, and complete transaction reactions. Bombardment currently offers planets with defending ground forces. The agenda deck currently contains 14 supported cards from the base game and Prophecy of Kings. Other agendas and their effects remain to be ported. Agenda-phase transactions and riders are not implemented. Thunder's Edge is still pending. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
+Rules still requiring work include many faction and leader abilities, most action-card effects, several technology and relic effects, event-based secret objectives, and complete transaction reactions. Bombardment currently offers planets with defending ground forces. The agenda deck currently contains 14 supported cards from the base game and Prophecy of Kings. Other agendas and their effects remain to be ported. Agenda-phase transactions and riders are not implemented. Thunder's Edge is still pending. The computer opponents use a simple expansion and scoring policy and do not yet match the Python planner. These limitations affect game outcomes.
 
 Agenda timing and voting follow the [Fantasy Flight Games rules reference](https://images-cdn.fantasyflightgames.com/filer_public/e3/ae/e3ae7182-66db-4d58-ad20-83a6b87dec25/ti4_living_rules_reference_v1_3_web.pdf). Card text is loaded from the local component data.
 
@@ -58,6 +59,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --agenda-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --fire-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --bombard-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --retreat-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

@@ -768,6 +768,45 @@ impl Game {
         16u16.saturating_sub(on_board + tactical + fleet + u16::from(self.players[seat].strategic))
     }
 
+    /// Place a command token after a successful retreat.
+    pub fn place_retreat_token(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        destination: Hex,
+    ) -> Result<(), &'static str> {
+        if self.players.get(seat).is_none() {
+            return Err("Unknown player");
+        }
+        if state
+            .tokens
+            .get(&destination)
+            .is_some_and(|s| s.contains(&seat))
+        {
+            return Ok(());
+        }
+        if self.reinforcements(state, seat) == 0 {
+            if self.players[seat].strategic > 0 {
+                self.players[seat].strategic -= 1;
+            } else if state.reserves.get(&seat).copied().unwrap_or(0) > 0 {
+                *state.reserves.get_mut(&seat).unwrap() -= 1;
+            } else if state
+                .production
+                .fleet_supply
+                .get(&seat)
+                .copied()
+                .unwrap_or(0)
+                > 0
+            {
+                *state.production.fleet_supply.get_mut(&seat).unwrap() -= 1;
+            } else {
+                return Err("No command token available");
+            }
+        }
+        state.tokens.entry(destination).or_default().insert(seat);
+        Ok(())
+    }
+
     fn allocate(&mut self, state: &mut TacticalState, seat: Seat, allocation: Allocation) {
         *state.reserves.entry(seat).or_default() += allocation.tactical;
         *state.production.fleet_supply.entry(seat).or_default() += u16::from(allocation.fleet);

@@ -1,7 +1,12 @@
 //! Base combat round resolution. Dice are supplied by the game RNG so replay
 //! and undo do not depend on a global random generator.
-use crate::{production::Ability, tactical::UnitId};
-use std::collections::BTreeMap;
+use crate::{
+    board::Board,
+    hex::Hex,
+    production::Ability,
+    tactical::{Location, Seat, TacticalState, UnitId},
+};
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Clone)]
 pub struct Combatant {
@@ -44,6 +49,11 @@ pub struct Battle {
     barrage: [Vec<Ability>; 2],
     barrage_pending: bool,
     space: bool,
+    system: Option<Hex>,
+    retreat_stage: Option<usize>,
+    retreat: Option<(usize, Hex)>,
+    round_end_pending: bool,
+    retreated: BTreeSet<UnitId>,
 }
 
 impl Battle {
@@ -100,6 +110,8 @@ impl Battle {
         }
         let mut battle = Self::new(sides)?;
         battle.space = true;
+        battle.system = Some(target);
+        battle.retreat_stage = Some(1);
         battle.fighters = state
             .units
             .values()
@@ -152,7 +164,235 @@ impl Battle {
             barrage: Default::default(),
             barrage_pending: false,
             space: false,
+            system: None,
+            retreat_stage: None,
+            retreat: None,
+            round_end_pending: false,
+            retreated: BTreeSet::new(),
         })
+    }
+
+    pub fn retreat_stage(&self) -> Option<usize> {
+        if self.barrage_pending || self.outcome() != Outcome::Ongoing {
+            None
+        } else {
+            self.retreat_stage
+        }
+    }
+
+    pub fn announced_retreat(&self) -> Option<(usize, Hex)> {
+        self.retreat
+    }
+
+    pub fn retreat_destinations(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        side: usize,
+    ) -> Vec<Hex> {
+        let (Some(system), Some(units)) = (self.system, self.sides.get(side)) else {
+            return Vec::new();
+        };
+        let Some(owner) = units
+            .keys()
+            .find_map(|id| state.units.get(id).map(|u| u.owner))
+        else {
+            return Vec::new();
+        };
+        let mut destinations = state.adjacent(board, system);
+        destinations.retain(|h| {
+            let friendly = state
+                .planet_owners
+                .iter()
+                .any(|((p, _), &s)| p == h && s == owner)
+                || state.units.values().any(|u| {
+                    u.owner == owner
+                        && match &u.location {
+                            Location::Space(p) | Location::Planet { system: p, .. } => p == h,
+                            Location::Cargo { .. } => false,
+                        }
+                });
+            let hostile_ships = state
+                .units
+                .values()
+                .any(|u| u.owner != owner && u.kind.is_ship() && u.location == Location::Space(*h));
+            friendly && !hostile_ships
+        });
+        destinations.sort();
+        destinations.dedup();
+        destinations
+    }
+
+    pub fn decline_retreat(&mut self, side: usize) -> Result<(), &'static str> {
+        if self.retreat_stage() != Some(side) {
+            return Err("Not this player's retreat step");
+        }
+        self.retreat_stage = if side == 1 { Some(0) } else { None };
+        Ok(())
+    }
+
+    pub fn announce_retreat(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        side: usize,
+        destination: Hex,
+    ) -> Result<(), &'static str> {
+        if self.retreat_stage() != Some(side)
+            || !self
+                .retreat_destinations(state, board, side)
+                .contains(&destination)
+        {
+            return Err("Invalid retreat destination");
+        }
+        self.retreat = Some((side, destination));
+        self.retreat_stage = None;
+        Ok(())
+    }
+
+    /// Resolve an announced retreat after hits are assigned. Return the token to place.
+    pub fn finish_space_round(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+    ) -> Result<Option<(Seat, Hex)>, &'static str> {
+        if !self.round_end_pending || self.pending != [0, 0] {
+            return Err("Space round is not ready");
+        }
+        self.round_end_pending = false;
+        let announced = self.retreat.take();
+        if self.outcome() != Outcome::Ongoing {
+            return Ok(None);
+        }
+        if let Some((side, destination)) = announced {
+            if self
+                .retreat_destinations(state, board, side)
+                .contains(&destination)
+            {
+                let mut ids: Vec<_> = self.sides[side].keys().copied().collect();
+                let owner = state.units[&ids[0]].owner;
+                let mut cargo_sources: BTreeSet<_> = self.participants.iter().copied().collect();
+                if let Some(&fleet) = state.production.fleet_supply.get(&owner) {
+                    let mut ships: Vec<_> = state
+                        .units
+                        .values()
+                        .filter(|u| {
+                            u.owner == owner
+                                && u.kind.is_ship()
+                                && u.kind != crate::tactical::Kind::Fighter
+                                && (u.location == Location::Space(destination)
+                                    || ids.contains(&u.id))
+                        })
+                        .map(|u| {
+                            (
+                                state
+                                    .production
+                                    .profiles
+                                    .get(&(owner, u.kind))
+                                    .map_or(0, |p| p.cost_halves),
+                                u.id,
+                            )
+                        })
+                        .collect();
+                    ships.sort();
+                    let excess = ships.len().saturating_sub(usize::from(fleet));
+                    for (_, id) in ships.into_iter().take(excess) {
+                        if ids.contains(&id) {
+                            ids.retain(|v| *v != id);
+                            self.sides[side].remove(&id);
+                        } else {
+                            cargo_sources.insert(id);
+                            state.units.remove(&id);
+                        }
+                    }
+                }
+                // Capacity is checked after combat. Preserve ground forces first, then fighters.
+                let mut carriers: Vec<_> = ids
+                    .iter()
+                    .filter_map(|id| {
+                        state
+                            .units
+                            .get(id)
+                            .filter(|u| u.capacity > 0)
+                            .map(|u| (u.id, u16::from(u.capacity)))
+                    })
+                    .collect();
+                for u in state.units.values().filter(|u| {
+                    u.owner == owner
+                        && u.kind.is_ship()
+                        && u.location == Location::Space(destination)
+                        && u.capacity > 0
+                }) {
+                    let used: u16 = state
+                        .units
+                        .values()
+                        .filter(|c| {
+                            c.location == (Location::Cargo { carrier: u.id })
+                                && !cargo_sources.contains(&u.id)
+                        })
+                        .map(|c| u16::from(c.capacity_used))
+                        .sum();
+                    carriers.push((u.id, u16::from(u.capacity).saturating_sub(used)));
+                }
+                let mut cargo: Vec<_> = state.units.values().filter(|u| u.owner == owner &&
+                    matches!(u.location, Location::Cargo { carrier } if cargo_sources.contains(&carrier)))
+                    .map(|u| (u.id, u.capacity_used)).collect();
+                cargo.sort();
+                for (id, used) in cargo {
+                    if let Some((carrier, free)) = carriers
+                        .iter_mut()
+                        .find(|(_, free)| *free >= u16::from(used))
+                    {
+                        *free -= u16::from(used);
+                        state.units.get_mut(&id).unwrap().location =
+                            Location::Cargo { carrier: *carrier };
+                    } else {
+                        state.units.remove(&id);
+                    }
+                }
+                let mut capacity: u16 = carriers.iter().map(|(_, free)| *free).sum();
+                let existing_fighters: Vec<_> = state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner == owner
+                            && u.kind == crate::tactical::Kind::Fighter
+                            && u.location == Location::Space(destination)
+                    })
+                    .map(|u| (u.id, u16::from(u.capacity_used)))
+                    .collect();
+                for (id, used) in existing_fighters {
+                    if used > capacity {
+                        state.units.remove(&id);
+                    } else {
+                        capacity -= used;
+                    }
+                }
+                let mut moved = false;
+                for id in ids {
+                    let unit = &state.units[&id];
+                    if unit.kind == crate::tactical::Kind::Fighter {
+                        let used = u16::from(unit.capacity_used);
+                        if used > capacity {
+                            self.sides[side].remove(&id);
+                            continue;
+                        }
+                        capacity -= used;
+                    }
+                    state.units.get_mut(&id).unwrap().location = Location::Space(destination);
+                    self.retreated.insert(id);
+                    self.sides[side].remove(&id);
+                    moved = true;
+                }
+                return Ok(moved.then_some((owner, destination)));
+            }
+        }
+        self.retreat_stage = Some(1);
+        Ok(None)
+    }
+
+    pub fn round_needs_finish(&self) -> bool {
+        self.round_end_pending && self.pending == [0, 0]
     }
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
@@ -249,10 +489,13 @@ impl Battle {
     /// Commit resolved casualties to the tactical state, including cargo lost
     /// with destroyed carriers. Other units are left untouched.
     pub fn apply(&self, state: &mut crate::tactical::TacticalState) -> Result<(), &'static str> {
-        if self.outcome() == Outcome::Ongoing {
+        if self.outcome() == Outcome::Ongoing || self.round_end_pending {
             return Err("Battle is not resolved");
         }
         for id in &self.participants {
+            if self.retreated.contains(id) {
+                continue;
+            }
             let survivor = self.sides.iter().find_map(|side| side.get(id));
             if let Some(unit) = survivor {
                 if let Some(target) = state.units.get_mut(id) {
@@ -270,7 +513,12 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.barrage_pending || self.pending != [0, 0] || self.outcome() != Outcome::Ongoing {
+        if self.barrage_pending
+            || self.retreat_stage.is_some()
+            || self.round_end_pending
+            || self.pending != [0, 0]
+            || self.outcome() != Outcome::Ongoing
+        {
             return Err("Cannot roll now");
         }
         let mut hits = [0u32; 2];
@@ -309,6 +557,7 @@ impl Battle {
             self.pending[side] = hits[1 - side].min(hp);
         }
         self.round += 1;
+        self.round_end_pending = self.space;
         Ok(())
     }
 

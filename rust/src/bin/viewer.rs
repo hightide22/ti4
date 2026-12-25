@@ -85,6 +85,7 @@ async fn main() {
     let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
+    let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
     let setup_result = if setup_smoke || args.iter().any(|a| a == "--setup") {
@@ -110,6 +111,7 @@ async fn main() {
     let mut game = if args.iter().any(|a| a == "--sandbox")
         || fire_smoke
         || bombard_smoke
+        || retreat_smoke
         || smoke
         || board.tiles().filter(|t| t.faction.is_some()).count() < 3
     {
@@ -189,6 +191,8 @@ async fn main() {
     let mut bombardment_active = false;
     let mut bombard_choice = 0usize;
     let mut bombard_orders: BTreeMap<u64, String> = BTreeMap::new();
+    let mut retreat_picker = false;
+    let mut retreat_index = 0usize;
     let mut production_open = false;
     let mut order = Order::default();
     let mut rng = 0x71_04_2026_u64;
@@ -729,7 +733,7 @@ async fn main() {
                 };
             }
         }
-        if battle.is_some() && game.is_some() && is_key_pressed(KeyCode::K) {
+        if battle.is_some() && game.is_some() && !retreat_picker && is_key_pressed(KeyCode::K) {
             combat_menu = !combat_menu;
         }
         let combat_rows = || -> Vec<(usize, String, String)> {
@@ -789,7 +793,53 @@ async fn main() {
             }
         }
         if let Some(b) = battle.as_mut().filter(|_| !combat_input) {
-            if is_key_pressed(KeyCode::R) && b.pending(0) == Some(0) && b.pending(1) == Some(0) {
+            while let Some(side) = b.retreat_stage() {
+                let destinations = b.retreat_destinations(&tactical, &board, side);
+                if destinations.is_empty() {
+                    let _ = b.decline_retreat(side);
+                    continue;
+                }
+                if retreat_picker {
+                    if is_key_pressed(KeyCode::Escape) {
+                        retreat_picker = false;
+                    }
+                    if is_key_pressed(KeyCode::Down) {
+                        retreat_index = (retreat_index + 1) % destinations.len();
+                    }
+                    if is_key_pressed(KeyCode::Up) {
+                        retreat_index =
+                            (retreat_index + destinations.len() - 1) % destinations.len();
+                    }
+                    if is_key_pressed(KeyCode::Enter) {
+                        match b.announce_retreat(
+                            &tactical,
+                            &board,
+                            side,
+                            destinations[retreat_index],
+                        ) {
+                            Ok(()) => {
+                                retreat_picker = false;
+                                notice = "Retreat announced".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                } else if is_key_pressed(KeyCode::T) {
+                    retreat_index = 0;
+                    retreat_picker = true;
+                } else if is_key_pressed(KeyCode::D) {
+                    let _ = b.decline_retreat(side);
+                }
+                break;
+            }
+            if !retreat_picker
+                && b.retreat_stage().is_none()
+                && !b.round_needs_finish()
+                && b.outcome() == Outcome::Ongoing
+                && is_key_pressed(KeyCode::R)
+                && b.pending(0) == Some(0)
+                && b.pending(1) == Some(0)
+            {
                 let mut rolls = [Vec::new(), Vec::new()];
                 for (side, values) in rolls.iter_mut().enumerate() {
                     let count = if b.barrage_pending() {
@@ -831,6 +881,28 @@ async fn main() {
                     }
                     battle_choice = None;
                 }
+            }
+        }
+        if let Some(b) = battle.as_mut().filter(|b| b.round_needs_finish()) {
+            match b.finish_space_round(&mut tactical, &board) {
+                Ok(Some((owner, destination))) => {
+                    let result = if let Some(g) = game.as_mut() {
+                        g.place_retreat_token(&mut tactical, owner, destination)
+                    } else {
+                        tactical
+                            .tokens
+                            .entry(destination)
+                            .or_default()
+                            .insert(owner);
+                        Ok(())
+                    };
+                    notice = match result {
+                        Ok(()) => "Retreat resolved".into(),
+                        Err(e) => e.into(),
+                    };
+                }
+                Ok(None) => (),
+                Err(e) => notice = e.into(),
             }
         }
         if is_key_pressed(KeyCode::Enter)
@@ -1322,6 +1394,20 @@ async fn main() {
                 SKYBLUE,
             );
             draw_text(&format!("Round {}", b.round()), 32.0, 74.0, 20.0, LIGHTGRAY);
+            if let Some((side, destination)) = b.announced_retreat() {
+                draw_text(
+                    &format!(
+                        "{} announced retreat to {}, {}",
+                        if side == 0 { "Attacker" } else { "Defender" },
+                        destination.q,
+                        destination.r
+                    ),
+                    32.0,
+                    101.0,
+                    17.0,
+                    SKYBLUE,
+                );
+            }
             for side in 0..2 {
                 let x = size.x * 0.5 * side as f32 + 32.0;
                 draw_text(
@@ -1357,6 +1443,8 @@ async fn main() {
             }
             let hint = if b.barrage_pending() {
                 "R: roll anti-fighter barrage"
+            } else if b.retreat_stage().is_some() {
+                "T: choose retreat | D: decline retreat"
             } else if b.outcome() != Outcome::Ongoing {
                 "Enter: resolve battle"
             } else if b.pending(0) != Some(0) || b.pending(1) != Some(0) {
@@ -1365,6 +1453,39 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
+            if retreat_picker {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("RETREAT DESTINATION", 32.0, 42.0, 28.0, SKYBLUE);
+                if let Some(side) = b.retreat_stage() {
+                    for (i, h) in b
+                        .retreat_destinations(&tactical, &board, side)
+                        .iter()
+                        .enumerate()
+                    {
+                        let name = board.get(*h).map(|t| t.id.as_str()).unwrap_or("");
+                        draw_text(
+                            &format!(
+                                "{} System {} ({}, {})",
+                                if i == retreat_index { ">" } else { " " },
+                                name,
+                                h.q,
+                                h.r
+                            ),
+                            32.0,
+                            169.0 + i as f32 * 25.0,
+                            18.0,
+                            if i == retreat_index { GOLD } else { WHITE },
+                        );
+                    }
+                }
+                draw_text(
+                    "Up/Down: select | Enter: announce | Escape: close",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            }
         }
         if combat_menu {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
@@ -1543,6 +1664,61 @@ async fn main() {
         }
         if feedback_frames > 0 {
             draw_text(&save_feedback, 32.0, 92.0, 20.0, GOLD);
+        }
+        if retreat_smoke {
+            frames += 1;
+            if frames == 1 {
+                let system = board
+                    .tiles()
+                    .find(|t| board.neighbors(t.position).next().is_some())
+                    .unwrap()
+                    .position;
+                let destination = board.neighbors(system).next().unwrap().position;
+                let ships: Vec<_> = (0..2)
+                    .map(|owner| {
+                        tactical
+                            .units
+                            .values()
+                            .find(|u| u.owner == owner && u.kind == Kind::Cruiser)
+                            .map(|u| u.id)
+                            .or_else(|| {
+                                tactical
+                                    .units
+                                    .values()
+                                    .find(|u| u.owner == owner && u.kind == Kind::Carrier)
+                                    .map(|u| u.id)
+                            })
+                            .unwrap()
+                    })
+                    .collect();
+                tactical.units.retain(|_, u| {
+                    !matches!(u.location, Location::Space(h) if h == system)
+                        || ships.contains(&u.id)
+                });
+                tactical.units.retain(|_, u| {
+                    !(u.owner != 1
+                        && u.kind.is_ship()
+                        && u.location == Location::Space(destination)
+                        && !ships.contains(&u.id))
+                });
+                for id in ships {
+                    tactical.units.get_mut(&id).unwrap().location = Location::Space(system);
+                }
+                tactical
+                    .planet_owners
+                    .insert((destination, "smoke".into()), 1);
+                battle = Battle::space(&tactical, system, 0).unwrap();
+                assert!(battle.as_ref().is_some_and(|b| !b.barrage_pending()
+                    && !b.retreat_destinations(&tactical, &board, 1).is_empty()));
+                retreat_picker = true;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).expect("Cannot create preview directory");
+                get_screen_data()
+                    .export_png(&directory.join("rust-retreat-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
         }
         if bombard_smoke {
             frames += 1;
