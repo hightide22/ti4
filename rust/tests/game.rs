@@ -648,6 +648,187 @@ fn elected_planet_agendas_apply_to_units_and_values() {
 }
 
 #[test]
+fn component_cards_resolve_atomically_and_consume_their_cards() {
+    use ti4_core::{
+        game::{Card, Component},
+        tactical::{Kind, Location},
+    };
+    let Some((board, state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == seat)
+        .unwrap()
+        .0
+        .clone();
+    let card = |name: &str| Card {
+        alias: "test".into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "base".into(),
+    };
+    for (name, choice) in [
+        (
+            "Frontline Deployment",
+            Component::FrontlineDeployment {
+                card: "test".into(),
+                system,
+                planet: planet.clone(),
+            },
+        ),
+        (
+            "Rise of a Messiah",
+            Component::RiseOfAMessiah {
+                card: "test".into(),
+            },
+        ),
+        (
+            "Industrial Initiative",
+            Component::IndustrialInitiative {
+                card: "test".into(),
+            },
+        ),
+        (
+            "Mining Initiative",
+            Component::MiningInitiative {
+                card: "test".into(),
+                system,
+                planet: planet.clone(),
+            },
+        ),
+        (
+            "Economic Initiative",
+            Component::EconomicInitiative {
+                card: "test".into(),
+            },
+        ),
+        (
+            "Forward Supply Base",
+            Component::ForwardSupplyBase {
+                card: "test".into(),
+                recipient: (seat + 1) % game.players.len(),
+            },
+        ),
+        (
+            "Unexpected Action",
+            Component::UnexpectedAction {
+                card: "test".into(),
+                system,
+            },
+        ),
+        (
+            "Ghost Ship",
+            Component::GhostShip {
+                card: "test".into(),
+                system,
+            },
+        ),
+        (
+            "Cripple Defenses",
+            Component::CrippleDefenses {
+                card: "test".into(),
+                system,
+                planet: planet.clone(),
+            },
+        ),
+    ] {
+        let mut game = game.clone();
+        let mut state = state.clone();
+        game.players[seat].actions = vec![card(name)];
+        state.tokens.entry(system).or_default().insert(seat);
+        let template = state.units.values().next().unwrap().clone();
+        let mut pds = template.clone();
+        pds.id = 10000;
+        pds.kind = Kind::Pds;
+        pds.location = Location::Planet {
+            system,
+            planet: planet.clone(),
+        };
+        state.units.insert(pds.id, pds);
+        let before = state.units.len();
+        let goods = state
+            .production
+            .trade_goods
+            .get(&seat)
+            .copied()
+            .unwrap_or(0);
+        let resources = state.production.resources[&(system, planet.clone())];
+        if name == "Industrial Initiative" {
+            state
+                .planet_info
+                .entry((system, planet.clone()))
+                .or_default()
+                .trait_name = Some("INDUSTRIAL".into());
+        }
+        if name == "Economic Initiative" {
+            state
+                .planet_info
+                .entry((system, planet.clone()))
+                .or_default()
+                .trait_name = Some("CULTURAL".into());
+            state.production.exhausted.insert((seat, planet.clone()));
+        }
+        if name == "Ghost Ship" {
+            assert!(game.component(&mut state, &board, choice.clone()).is_err());
+            assert_eq!(state.units.len(), before);
+            assert_eq!(game.players[seat].actions.len(), 1);
+            let target = board
+                .tiles()
+                .find(|t| {
+                    !board.is_home_system(t.position)
+                        && !state.units.values().any(|u| {
+                            u.owner != seat
+                                && u.kind.is_ship()
+                                && u.location == Location::Space(t.position)
+                        })
+                })
+                .unwrap()
+                .position;
+            state
+                .terrain
+                .entry(target)
+                .or_default()
+                .wormholes
+                .insert("ALPHA".into());
+            game.component(
+                &mut state,
+                &board,
+                Component::GhostShip {
+                    card: "test".into(),
+                    system: target,
+                },
+            )
+            .unwrap();
+            assert_eq!(state.units.len(), before + 1);
+            continue;
+        }
+        game.component(&mut state, &board, choice).unwrap();
+        assert!(game.players[seat].actions.is_empty());
+        match name {
+            "Frontline Deployment" => assert_eq!(state.units.len(), before + 3),
+            "Rise of a Messiah" => assert!(state.units.len() > before),
+            "Mining Initiative" => {
+                assert_eq!(state.production.trade_goods[&seat], goods + resources)
+            }
+            "Forward Supply Base" => assert_eq!(state.production.trade_goods[&seat], goods + 3),
+            "Industrial Initiative" => assert!(state.production.trade_goods[&seat] > goods),
+            "Economic Initiative" => {
+                assert!(!state.production.exhausted.contains(&(seat, planet.clone())))
+            }
+            "Unexpected Action" => assert!(!state.tokens[&system].contains(&seat)),
+            "Cripple Defenses" => assert!(!state.units.contains_key(&10000)),
+            _ => (),
+        }
+    }
+}
+
+#[test]
 fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {

@@ -93,6 +93,7 @@ async fn main() {
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
     let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
+    let component_smoke = args.iter().any(|a| a == "--component-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let setup_smoke = args.iter().any(|a| a == "--setup-smoke-test");
@@ -2371,6 +2372,38 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-invasion-card-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if component_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Component smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let owner = g.turns.active();
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: "f_deployment".into(),
+                    name: "Frontline Deployment".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "base".into(),
+                });
+                human = Some(owner);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+                play.show_component("f_deployment".into());
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-component-card-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

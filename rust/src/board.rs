@@ -78,6 +78,13 @@ impl Board {
         self.setup.as_deref() == Some("starting_fleets")
     }
 
+    pub fn is_home_system(&self, position: Hex) -> bool {
+        self.get(position).is_some_and(|tile| {
+            tile.faction.is_some()
+                || (tile.id == "51" && self.tiles().any(|t| t.faction.as_deref() == Some("ghost")))
+        })
+    }
+
     /// Replace the starter home systems while preserving their seat colors.
     pub fn with_factions(&self, factions: &[FactionSetup]) -> Result<Self, String> {
         let mut board = self.clone();

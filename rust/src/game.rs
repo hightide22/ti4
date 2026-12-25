@@ -67,7 +67,7 @@ impl Decks {
                 &["base", "pok", "codex1"],
             )?
             .into_iter()
-            .filter(|c| REFERENCE_ACTION_DECK.contains(&c.alias.as_str()))
+            .filter(|c| ACTION_DECK.contains(&c.alias.as_str()))
             .collect(),
             secrets: cards(
                 resources,
@@ -83,8 +83,8 @@ impl Decks {
     }
 }
 
-// Match the curated deck used by the Python reference game.
-const REFERENCE_ACTION_DECK: &[&str] = &[
+// Cards with supported timing windows, including the Python reference deck.
+const ACTION_DECK: &[&str] = &[
     "fs1",
     "fs2",
     "fs3",
@@ -135,6 +135,15 @@ const REFERENCE_ACTION_DECK: &[&str] = &[
     "plagiarize",
     "master_plan",
     "f_conscription",
+    "f_deployment",
+    "messiah",
+    "industrial_initiative",
+    "mining_initiative",
+    "economic_initiative",
+    "fsb",
+    "unexpected",
+    "ghost_ship",
+    "cripple",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -240,6 +249,42 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    FrontlineDeployment {
+        card: String,
+        system: Hex,
+        planet: String,
+    },
+    RiseOfAMessiah {
+        card: String,
+    },
+    IndustrialInitiative {
+        card: String,
+    },
+    MiningInitiative {
+        card: String,
+        system: Hex,
+        planet: String,
+    },
+    EconomicInitiative {
+        card: String,
+    },
+    ForwardSupplyBase {
+        card: String,
+        recipient: Seat,
+    },
+    UnexpectedAction {
+        card: String,
+        system: Hex,
+    },
+    GhostShip {
+        card: String,
+        system: Hex,
+    },
+    CrippleDefenses {
+        card: String,
+        system: Hex,
+        planet: String,
+    },
     WarEffort {
         card: String,
         system: Hex,
@@ -974,7 +1019,16 @@ impl Game {
         let mut next = state.clone();
         let seat = game.turns.active();
         let card = match &choice {
-            Component::WarEffort { card, .. }
+            Component::FrontlineDeployment { card, .. }
+            | Component::RiseOfAMessiah { card }
+            | Component::IndustrialInitiative { card }
+            | Component::MiningInitiative { card, .. }
+            | Component::EconomicInitiative { card }
+            | Component::ForwardSupplyBase { card, .. }
+            | Component::UnexpectedAction { card, .. }
+            | Component::GhostShip { card, .. }
+            | Component::CrippleDefenses { card, .. }
+            | Component::WarEffort { card, .. }
             | Component::Refit { card, .. }
             | Component::Plagiarize { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
@@ -982,6 +1036,15 @@ impl Game {
         };
         if let Some(alias) = &card {
             let expected = match &choice {
+                Component::FrontlineDeployment { .. } => "Frontline Deployment",
+                Component::RiseOfAMessiah { .. } => "Rise of a Messiah",
+                Component::IndustrialInitiative { .. } => "Industrial Initiative",
+                Component::MiningInitiative { .. } => "Mining Initiative",
+                Component::EconomicInitiative { .. } => "Economic Initiative",
+                Component::ForwardSupplyBase { .. } => "Forward Supply Base",
+                Component::UnexpectedAction { .. } => "Unexpected Action",
+                Component::GhostShip { .. } => "Ghost Ship",
+                Component::CrippleDefenses { .. } => "Cripple Defenses",
                 Component::WarEffort { .. } => "War Effort",
                 Component::Refit { .. } => "Refit Troops",
                 Component::Plagiarize { .. } => "Plagiarize",
@@ -996,6 +1059,121 @@ impl Game {
             }
         }
         match choice {
+            Component::FrontlineDeployment { system, planet, .. } => {
+                if next.planet_owners.get(&(system, planet.clone())) != Some(&seat) {
+                    return Err("Choose a planet you control");
+                }
+                for _ in 0..3 {
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        Kind::Infantry,
+                        Location::Planet {
+                            system,
+                            planet: planet.clone(),
+                        },
+                    )?;
+                }
+            }
+            Component::RiseOfAMessiah { .. } => {
+                let planets: Vec<_> = next
+                    .planet_owners
+                    .iter()
+                    .filter(|(k, &owner)| {
+                        owner == seat && !next.planet_info.get(*k).is_some_and(|p| p.blocked)
+                    })
+                    .map(|((h, p), _)| (*h, p.clone()))
+                    .collect();
+                for (system, planet) in planets {
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        Kind::Infantry,
+                        Location::Planet { system, planet },
+                    )?;
+                }
+            }
+            Component::IndustrialInitiative { .. } | Component::EconomicInitiative { .. } => {
+                let industrial = matches!(choice, Component::IndustrialInitiative { .. });
+                let trait_name = if industrial { "INDUSTRIAL" } else { "CULTURAL" };
+                let planets: Vec<_> = next
+                    .planet_owners
+                    .iter()
+                    .filter(|(k, &owner)| {
+                        owner == seat
+                            && next
+                                .planet_info
+                                .get(*k)
+                                .and_then(|p| p.trait_name.as_deref())
+                                .is_some_and(|t| t.split(',').any(|v| v.trim() == trait_name))
+                    })
+                    .map(|(k, _)| k.1.clone())
+                    .collect();
+                if industrial {
+                    *next.production.trade_goods.entry(seat).or_default() += planets.len() as u16;
+                } else {
+                    for planet in planets {
+                        next.production.exhausted.remove(&(seat, planet));
+                    }
+                }
+            }
+            Component::MiningInitiative { system, planet, .. } => {
+                let key = (system, planet);
+                if next.planet_owners.get(&key) != Some(&seat) {
+                    return Err("Choose a planet you control");
+                }
+                let value = *next
+                    .production
+                    .resources
+                    .get(&key)
+                    .ok_or("Missing resources")?;
+                *next.production.trade_goods.entry(seat).or_default() += value;
+            }
+            Component::ForwardSupplyBase { recipient, .. } => {
+                if recipient == seat || recipient >= game.players.len() {
+                    return Err("Choose another player");
+                }
+                *next.production.trade_goods.entry(seat).or_default() += 3;
+                *next.production.trade_goods.entry(recipient).or_default() += 1;
+            }
+            Component::UnexpectedAction { system, .. } => {
+                if !next.tokens.get(&system).is_some_and(|s| s.contains(&seat)) {
+                    return Err("Choose one of your command tokens");
+                }
+                next.tokens.get_mut(&system).unwrap().remove(&seat);
+            }
+            Component::GhostShip { system, .. } => {
+                if board.get(system).is_none()
+                    || board.is_home_system(system)
+                    || !next
+                        .terrain
+                        .get(&system)
+                        .is_some_and(|t| !t.wormholes.is_empty())
+                    || next.units.values().any(|u| {
+                        u.owner != seat && u.kind.is_ship() && u.location == Location::Space(system)
+                    })
+                {
+                    return Err("Choose a non-home wormhole system without enemy ships");
+                }
+                Self::place_unit(&mut next, seat, Kind::Destroyer, Location::Space(system))?;
+            }
+            Component::CrippleDefenses { system, planet, .. } => {
+                if !next
+                    .planets
+                    .get(&system)
+                    .is_some_and(|p| p.contains(&planet))
+                {
+                    return Err("Choose a planet");
+                }
+                next.units.retain(|_, u| {
+                    !(u.kind == Kind::Pds
+                        && u.location
+                            == (Location::Planet {
+                                system,
+                                planet: planet.clone(),
+                            }))
+                });
+            }
             Component::WarEffort { system, .. } => {
                 if !next.units.values().any(|u| {
                     u.owner == seat && u.kind.is_ship() && u.location == Location::Space(system)

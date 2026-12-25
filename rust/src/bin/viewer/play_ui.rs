@@ -158,6 +158,10 @@ impl Default for PlayUi {
 }
 
 impl PlayUi {
+    pub fn show_component(&mut self, alias: String) {
+        self.mode(Mode::Component(alias));
+    }
+
     pub fn is_idle(&self) -> bool {
         matches!(self.mode, Mode::Idle)
     }
@@ -403,7 +407,19 @@ impl PlayUi {
                 for card in &game.players[seat].actions {
                     if matches!(
                         card.name.as_str(),
-                        "War Effort" | "Refit Troops" | "Fighter Conscription" | "Plagiarize"
+                        "War Effort"
+                            | "Refit Troops"
+                            | "Fighter Conscription"
+                            | "Plagiarize"
+                            | "Frontline Deployment"
+                            | "Rise of a Messiah"
+                            | "Industrial Initiative"
+                            | "Mining Initiative"
+                            | "Economic Initiative"
+                            | "Forward Supply Base"
+                            | "Unexpected Action"
+                            | "Ghost Ship"
+                            | "Cripple Defenses"
                     ) {
                         rows.push(row(card.name.clone(), Op::Component(card.alias.clone())));
                     }
@@ -460,7 +476,74 @@ impl PlayUi {
                             .iter()
                             .find(|c| &c.alias == id)
                             .map(|c| c.name.as_str());
-                        if name == Some("War Effort") {
+                        if matches!(
+                            name,
+                            Some("Frontline Deployment" | "Mining Initiative" | "Cripple Defenses")
+                        ) {
+                            for (h, planets) in &state.planets {
+                                for p in planets {
+                                    if name != Some("Cripple Defenses")
+                                        && state.planet_owners.get(&(*h, p.clone())) != Some(&seat)
+                                    {
+                                        continue;
+                                    }
+                                    rows.push(row(
+                                        format!(
+                                            "{} {p}",
+                                            mark(
+                                                self.form.system == Some(*h)
+                                                    && self.form.production.planet.as_ref()
+                                                        == Some(p)
+                                            )
+                                        ),
+                                        Op::GroundAt(*h, p.clone()),
+                                    ));
+                                }
+                            }
+                        } else if name == Some("Forward Supply Base") {
+                            for (other, player) in
+                                game.players.iter().enumerate().filter(|(s, _)| *s != seat)
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} {}",
+                                        mark(self.form.speaker == Some(other)),
+                                        player.faction
+                                    ),
+                                    Op::Speaker(other),
+                                ));
+                            }
+                        } else if matches!(name, Some("Unexpected Action" | "Ghost Ship")) {
+                            for tile in board.tiles() {
+                                let h = tile.position;
+                                let eligible = if name == Some("Unexpected Action") {
+                                    state.tokens.get(&h).is_some_and(|s| s.contains(&seat))
+                                } else {
+                                    !board.is_home_system(h)
+                                        && state
+                                            .terrain
+                                            .get(&h)
+                                            .is_some_and(|t| !t.wormholes.is_empty())
+                                        && !state.units.values().any(|u| {
+                                            u.owner != seat
+                                                && u.kind.is_ship()
+                                                && u.location
+                                                    == ti4_core::tactical::Location::Space(h)
+                                        })
+                                };
+                                if eligible {
+                                    rows.push(row(
+                                        format!(
+                                            "{} System {},{}",
+                                            mark(self.form.system == Some(h)),
+                                            h.q,
+                                            h.r
+                                        ),
+                                        Op::System(h),
+                                    ));
+                                }
+                            }
+                        } else if name == Some("War Effort") {
                             let systems: std::collections::BTreeSet<_> = state
                                 .units
                                 .values()
@@ -533,7 +616,13 @@ impl PlayUi {
                         }
                     }
                 }
-                format!("Component action | {id}")
+                let title = game.players[seat]
+                    .actions
+                    .iter()
+                    .find(|c| &c.alias == id)
+                    .map(|c| c.name.as_str())
+                    .unwrap_or(id);
+                format!("Component action | {title}")
             }
             Mode::Strategies => {
                 let seat = game.turns.active();
@@ -1031,6 +1120,58 @@ impl PlayUi {
                         .form
                         .system
                         .map(|system| Component::WarEffort { card: id, system }),
+                    _ if card_name == Some("Frontline Deployment") => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::FrontlineDeployment {
+                            card: id,
+                            system,
+                            planet,
+                        }),
+                    _ if card_name == Some("Mining Initiative") => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::MiningInitiative {
+                            card: id,
+                            system,
+                            planet,
+                        }),
+                    _ if card_name == Some("Cripple Defenses") => self
+                        .form
+                        .system
+                        .zip(self.form.production.planet.clone())
+                        .map(|(system, planet)| Component::CrippleDefenses {
+                            card: id,
+                            system,
+                            planet,
+                        }),
+                    _ if card_name == Some("Forward Supply Base") => {
+                        self.form
+                            .speaker
+                            .map(|recipient| Component::ForwardSupplyBase {
+                                card: id,
+                                recipient,
+                            })
+                    }
+                    _ if card_name == Some("Unexpected Action") => self
+                        .form
+                        .system
+                        .map(|system| Component::UnexpectedAction { card: id, system }),
+                    _ if card_name == Some("Ghost Ship") => self
+                        .form
+                        .system
+                        .map(|system| Component::GhostShip { card: id, system }),
+                    _ if card_name == Some("Rise of a Messiah") => {
+                        Some(Component::RiseOfAMessiah { card: id })
+                    }
+                    _ if card_name == Some("Industrial Initiative") => {
+                        Some(Component::IndustrialInitiative { card: id })
+                    }
+                    _ if card_name == Some("Economic Initiative") => {
+                        Some(Component::EconomicInitiative { card: id })
+                    }
                     _ if card_name == Some("Refit Troops") => Some(Component::Refit {
                         card: id,
                         infantry: self.form.units.clone(),
