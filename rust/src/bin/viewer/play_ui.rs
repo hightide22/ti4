@@ -968,6 +968,7 @@ impl PlayUi {
                             | "Unstable Planet"
                             | "Tactical Bombardment"
                             | "Reactor Meltdown"
+                            | "Signal Jamming"
                     ) {
                         rows.push(row(card.name.clone(), Op::Component(card.alias.clone())));
                     }
@@ -1230,6 +1231,30 @@ impl PlayUi {
                                 }
                             }
                         } else if name == Some("Forward Supply Base") {
+                            for (other, player) in
+                                game.players.iter().enumerate().filter(|(s, _)| *s != seat)
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} {}",
+                                        mark(self.form.speaker == Some(other)),
+                                        player.faction
+                                    ),
+                                    Op::Speaker(other),
+                                ));
+                            }
+                        } else if name == Some("Signal Jamming") {
+                            for h in game.signal_jamming_systems(state, board, seat) {
+                                rows.push(row(
+                                    format!(
+                                        "{} System {},{}",
+                                        mark(self.form.system == Some(h)),
+                                        h.q,
+                                        h.r
+                                    ),
+                                    Op::System(h),
+                                ));
+                            }
                             for (other, player) in
                                 game.players.iter().enumerate().filter(|(s, _)| *s != seat)
                             {
@@ -2130,6 +2155,15 @@ impl PlayUi {
                         .form
                         .speaker
                         .map(|target| Component::Insubordination { card: id, target }),
+                    _ if card_name == Some("Signal Jamming") => self
+                        .form
+                        .system
+                        .zip(self.form.speaker)
+                        .map(|(system, target)| Component::SignalJamming {
+                            card: id,
+                            system,
+                            target,
+                        }),
                     _ if card_name == Some("Uprising") => self
                         .form
                         .system

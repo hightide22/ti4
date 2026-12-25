@@ -180,9 +180,11 @@ async fn main() {
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let fabrication_smoke = args.iter().any(|a| a == "--fabrication-smoke-test");
+    let jamming_smoke = args.iter().any(|a| a == "--jamming-smoke-test");
     let component_smoke = targeted_smoke
         || stall_smoke
         || fabrication_smoke
+        || jamming_smoke
         || args.iter().any(|a| a == "--component-card-smoke-test");
     let invasion_smoke = args.iter().any(|a| a == "--invasion-card-smoke-test");
     let resources = root.join("assets/source/asyncti4/src/main/resources");
@@ -3992,7 +3994,9 @@ async fn main() {
                         }],
                     );
                 }
-                let (alias, name) = if targeted_smoke {
+                let (alias, name) = if jamming_smoke {
+                    ("jamming", "Signal Jamming")
+                } else if targeted_smoke {
                     ("uprising", "Uprising")
                 } else {
                     ("f_deployment", "Frontline Deployment")
@@ -4033,7 +4037,9 @@ async fn main() {
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                let filename = if fabrication_smoke {
+                let filename = if jamming_smoke {
+                    "rust-jamming-smoke.png"
+                } else if fabrication_smoke {
                     "rust-fabrication-smoke.png"
                 } else if stall_smoke {
                     "rust-stall-smoke.png"

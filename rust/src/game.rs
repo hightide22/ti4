@@ -160,6 +160,7 @@ const ACTION_DECK: &[&str] = &[
     "arch_expedition",
     "probe",
     "seize",
+    "jamming",
 ];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -391,6 +392,11 @@ pub enum Component {
         card: String,
         target: Seat,
         fragment: usize,
+    },
+    SignalJamming {
+        card: String,
+        system: Hex,
+        target: Seat,
     },
     OrbitalDrop {
         system: Hex,
@@ -1557,6 +1563,29 @@ impl Game {
         targets.into_iter().collect()
     }
 
+    pub fn signal_jamming_systems(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Vec<Hex> {
+        let mut systems = BTreeSet::new();
+        for unit in state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind.is_ship())
+        {
+            if let Location::Space(h) = unit.location {
+                systems.insert(h);
+                systems.extend(state.adjacent(board, h));
+            }
+        }
+        systems
+            .into_iter()
+            .filter(|h| !board.is_home_system(*h))
+            .collect()
+    }
+
     /// Resolve an action-phase component ability as a single transaction.
     pub fn component(
         &mut self,
@@ -1600,6 +1629,7 @@ impl Game {
             | Component::ArchaeologicalExpedition { card, .. }
             | Component::ExplorationProbe { card, .. }
             | Component::SeizeArtifact { card, .. }
+            | Component::SignalJamming { card, .. }
             | Component::FighterConscription { card } => Some(card.clone()),
             _ => None,
         };
@@ -1636,6 +1666,7 @@ impl Game {
                 Component::ArchaeologicalExpedition { .. } => "Archaeological Expedition",
                 Component::ExplorationProbe { .. } => "Exploration Probe",
                 Component::SeizeArtifact { .. } => "Seize Artifact",
+                Component::SignalJamming { .. } => "Signal Jamming",
                 _ => "Fighter Conscription",
             };
             if !game.players[seat]
@@ -1647,6 +1678,23 @@ impl Game {
             }
         }
         match choice {
+            Component::SignalJamming { system, target, .. } => {
+                if target == seat
+                    || target >= game.players.len()
+                    || !game
+                        .signal_jamming_systems(&next, board, seat)
+                        .contains(&system)
+                    || next
+                        .tokens
+                        .get(&system)
+                        .is_some_and(|tokens| tokens.contains(&target))
+                {
+                    return Err(
+                        "Choose an eligible system and another player without a token there",
+                    );
+                }
+                game.place_retreat_token(&mut next, target, system)?;
+            }
             Component::AncientBurialSites { target, .. } => {
                 if target >= game.players.len() {
                     return Err("Choose a player");

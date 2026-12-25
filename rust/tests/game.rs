@@ -5245,3 +5245,68 @@ fn yin_devotion_sacrifices_a_ship_and_allows_sustain() {
     battle.use_devotion(&state, None).unwrap();
     assert_eq!(battle.retreat_stage(), Some(1));
 }
+
+#[test]
+fn signal_jamming_places_an_opponents_token_without_accepting_invalid_targets() {
+    use ti4_core::{
+        game::{Card, Component},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let target = (seat + 1) % game.players.len();
+    game.players[seat].actions.push(Card {
+        alias: "jamming".into(),
+        name: "Signal Jamming".into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    });
+    let h = board
+        .tiles()
+        .find(|t| !board.is_home_system(t.position))
+        .unwrap()
+        .position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 99000;
+    ship.owner = seat;
+    ship.location = Location::Space(h);
+    state.units.insert(ship.id, ship);
+    state.tokens.entry(h).or_default().remove(&target);
+    assert!(game
+        .signal_jamming_systems(&state, &board, seat)
+        .contains(&h));
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::SignalJamming {
+                card: "jamming".into(),
+                system: h,
+                target: seat
+            }
+        )
+        .is_err());
+    assert_eq!(game.players[seat].actions.len(), 1);
+    game.component(
+        &mut state,
+        &board,
+        Component::SignalJamming {
+            card: "jamming".into(),
+            system: h,
+            target,
+        },
+    )
+    .unwrap();
+    assert!(state.tokens[&h].contains(&target));
+    assert!(game.players[seat].actions.is_empty());
+}
