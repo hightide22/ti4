@@ -2517,7 +2517,7 @@ impl Game {
             .filter(|(key, &owner)| {
                 owner == seat && !state.production.exhausted.contains(&(seat, key.1.clone()))
             })
-            .map(|(key, _)| u32::from(*state.production.influence.get(key).unwrap_or(&0)))
+            .map(|(key, _)| u32::from(state.production.planet_value(seat, key, true).unwrap_or(0)))
             .sum::<u32>()
             + u32::from(*state.production.trade_goods.get(&seat).unwrap_or(&0));
         let kinds: Vec<_> = [(Kind::Infantry, 2), (Kind::Mech, 3)]
@@ -2778,12 +2778,12 @@ impl Game {
                 .iter()
                 .find_map(|(key, &owner)| (owner == seat && &key.1 == planet).then_some(key))
                 .ok_or("Planet not controlled")?;
-            let values = if influence {
-                &state.production.influence
-            } else {
-                &state.production.resources
-            };
-            value += u32::from(*values.get(key).ok_or("Missing planet value")?);
+            value += u32::from(
+                state
+                    .production
+                    .planet_value(seat, key, influence)
+                    .ok_or("Missing planet value")?,
+            );
         }
         if value < u32::from(cost) {
             return Err("Insufficient payment");
@@ -3297,7 +3297,12 @@ impl Game {
         Ok(())
     }
 
-    pub fn score_action_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
+    pub fn score_action_secret(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        alias: &str,
+    ) -> Result<(), &'static str> {
         if self.has_pending_discards() {
             return Err("Resolve card discards first");
         }
@@ -3321,6 +3326,7 @@ impl Game {
             self.winner = Some(seat);
             self.action_secret_windows.clear();
         }
+        self.refresh_heroes(state);
         Ok(())
     }
 
@@ -3830,6 +3836,7 @@ impl Game {
         }
         state.tokens.clear();
         self.refresh_commanders(state);
+        self.refresh_heroes(state);
         self.exhausted_agents.clear();
         state.production.exhausted.clear();
         state.technology.exhausted.clear();

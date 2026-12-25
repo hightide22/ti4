@@ -33,7 +33,7 @@ pub fn encode(board: &Board, game: &Game, tactical: &TacticalState) -> Result<St
 }
 
 pub fn decode(board: &Board, data: &str) -> Result<(Game, TacticalState), String> {
-    let snapshot: Snapshot = serde_json::from_str(data).map_err(|e| e.to_string())?;
+    let mut snapshot: Snapshot = serde_json::from_str(data).map_err(|e| e.to_string())?;
     if snapshot.version != VERSION {
         return Err("Unsupported save version".into());
     }
@@ -42,6 +42,9 @@ pub fn decode(board: &Board, data: &str) -> Result<(Game, TacticalState), String
     }
     if snapshot.tactical.active.is_some() || snapshot.game.strategy.is_some() {
         return Err("Save contains an unfinished action".into());
+    }
+    if snapshot.game.turns.phase() != &crate::turns::Phase::Status {
+        snapshot.game.refresh_heroes(&mut snapshot.tactical);
     }
     Ok((snapshot.game, snapshot.tactical))
 }

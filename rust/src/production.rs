@@ -60,9 +60,27 @@ pub struct Economy {
     pub fleet_supply: BTreeMap<Seat, u16>,
     pub war_sun: BTreeSet<Seat>,
     pub sarween: BTreeSet<Seat>,
+    #[serde(default)]
+    pub combined_planet_values: BTreeSet<Seat>,
 }
 
 impl Economy {
+    /// Spend a planet's value for one purpose. Political Data Nexus combines
+    /// its printed values without changing production capacity or other traits.
+    pub fn planet_value(&self, seat: Seat, planet: &(Hex, String), influence: bool) -> Option<u16> {
+        if self.combined_planet_values.contains(&seat) {
+            Some(
+                self.resources
+                    .get(planet)?
+                    .saturating_add(*self.influence.get(planet)?),
+            )
+        } else if influence {
+            self.influence.get(planet).copied()
+        } else {
+            self.resources.get(planet).copied()
+        }
+    }
+
     /// Record each gain separately for abilities that react to trade goods.
     pub fn gain_trade_goods(&mut self, seat: Seat, amount: u16) {
         if amount > 0 {
@@ -520,7 +538,7 @@ impl TacticalState {
                 .iter()
                 .find_map(|(key, &seat)| {
                     if seat == owner && &key.1 == planet {
-                        self.production.resources.get(key).copied()
+                        self.production.planet_value(owner, key, false)
                     } else {
                         None
                     }

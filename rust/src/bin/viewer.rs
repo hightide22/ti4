@@ -127,7 +127,9 @@ async fn main() {
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let rider_smoke = args.iter().any(|a| a == "--keleres-rider-smoke-test");
-    let agenda_smoke = rider_smoke || args.iter().any(|a| a == "--agenda-smoke-test");
+    let xxcha_hero_smoke = args.iter().any(|a| a == "--xxcha-hero-smoke-test");
+    let agenda_smoke =
+        rider_smoke || xxcha_hero_smoke || args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
     let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
@@ -533,7 +535,7 @@ async fn main() {
             let aliases = aliases.to_vec();
             let g = game.as_mut().unwrap();
             if human.is_some_and(|h| h != owner) {
-                let _ = g.score_action_secret(owner, &aliases[0]);
+                let _ = g.score_action_secret(&mut tactical, owner, &aliases[0]);
                 action_secret_cursor = 0;
                 next_frame().await;
                 continue;
@@ -546,7 +548,7 @@ async fn main() {
                 action_secret_cursor = (action_secret_cursor + aliases.len() - 1) % aliases.len();
             }
             if is_key_pressed(KeyCode::Enter) {
-                match g.score_action_secret(owner, &aliases[action_secret_cursor]) {
+                match g.score_action_secret(&mut tactical, owner, &aliases[action_secret_cursor]) {
                     Ok(()) => {
                         action_secret_cursor = 0;
                         notice = "Secret objective scored".into();
@@ -4390,6 +4392,11 @@ async fn main() {
                 if zeal_smoke {
                     g.players[g.speaker].faction = "argent".into();
                 }
+                if xxcha_hero_smoke {
+                    g.players[0].faction = "xxcha".into();
+                    g.players[0].strategic = 0;
+                    g.players[0].scored_public = ["a".into(), "b".into(), "c".into()].into();
+                }
                 for card in [1, 2, 3, 4, 5, 6] {
                     g.pick(card).unwrap();
                 }
@@ -4462,6 +4469,12 @@ async fn main() {
                     });
                 }
                 g.next_round(&board).unwrap();
+                if xxcha_hero_smoke {
+                    let order = &mut g.agenda.session.as_mut().unwrap().order;
+                    order.retain(|&seat| seat != 0);
+                    order.insert(0, 0);
+                    assert!(tactical.production.combined_planet_values.contains(&0));
+                }
                 if arms_smoke {
                     use ti4_core::tactical::{Kind, Location};
                     let mut ship = tactical
@@ -4527,7 +4540,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if rider_smoke {
+                        .join(if xxcha_hero_smoke {
+                            "rust-xxcha-hero-smoke.png"
+                        } else if rider_smoke {
                             "rust-keleres-rider-smoke.png"
                         } else if political_smoke {
                             "rust-political-secret-smoke.png"

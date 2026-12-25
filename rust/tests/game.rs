@@ -1572,7 +1572,7 @@ fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
 
 #[test]
 fn last_player_to_pass_can_score_prove_endurance() {
-    let Some((_, state, mut game)) = setup() else {
+    let Some((_, mut state, mut game)) = setup() else {
         return;
     };
     draft(&mut game);
@@ -1606,8 +1606,10 @@ fn last_player_to_pass_can_score_prove_endurance() {
     let (owner, aliases) = game.action_secret_window().unwrap();
     assert_eq!(owner, last);
     assert_eq!(aliases, &["pe".to_string()]);
-    assert!(game.score_action_secret((last + 1) % 3, "pe").is_err());
-    game.score_action_secret(last, "pe").unwrap();
+    assert!(game
+        .score_action_secret(&mut state, (last + 1) % 3, "pe")
+        .is_err());
+    game.score_action_secret(&mut state, last, "pe").unwrap();
     assert_eq!(game.players[last].points, 1);
     assert!(game.action_secret_window().is_none());
 }
@@ -3771,6 +3773,44 @@ fn xxcha_agent_readies_an_exhausted_planet_and_can_remove_infantry() {
     assert!(!state.units.contains_key(&infantry.id));
     assert_eq!(game.turns.actions_taken(), 1);
     assert!(!game.can_use_xxcha_agent(&state, seat));
+}
+
+#[test]
+fn xxcha_hero_combines_spending_after_status_scoring() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let seat = 0;
+    game.players[seat].faction = "xxcha".into();
+    game.players[seat].scored_public = ["a".into(), "b".into(), "c".into()].into();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(_, &owner)| owner == seat)
+        .unwrap()
+        .0
+        .clone();
+    state.production.resources.insert(planet.clone(), 2);
+    state.production.influence.insert(planet.clone(), 3);
+    assert_eq!(state.production.planet_value(seat, &planet, false), Some(2));
+    assert_eq!(state.production.planet_value(seat, &planet, true), Some(3));
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(state.production.planet_value(seat, &planet, false), Some(5));
+    assert_eq!(state.production.planet_value(seat, &planet, true), Some(5));
+    assert_eq!(
+        state
+            .production
+            .planet_value((seat + 1) % 3, &planet, false),
+        Some(2)
+    );
+    assert_eq!(state.production.resources[&planet], 2);
+    assert_eq!(state.production.influence[&planet], 3);
+    let encoded = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (_, restored) = ti4_core::save::decode(&board, &encoded).unwrap();
+    assert_eq!(
+        restored.production.planet_value(seat, &planet, true),
+        Some(5)
+    );
 }
 
 #[test]

@@ -275,11 +275,6 @@ impl PlayUi {
             _ => &self.form.score.influence,
         };
         let influence = kind == 2 || kind == 5;
-        let values = if influence {
-            &state.production.influence
-        } else {
-            &state.production.resources
-        };
         let label = match kind {
             0 => "Payment",
             1 => "Resources",
@@ -295,7 +290,10 @@ impl PlayUi {
                     mark(pay.planets.contains(&key.1)),
                     label,
                     key.1,
-                    values.get(key).unwrap_or(&0)
+                    state
+                        .production
+                        .planet_value(seat, key, influence)
+                        .unwrap_or(0)
                 ),
                 Op::PayPlanet(key.1.clone(), kind),
             ));
@@ -1634,7 +1632,7 @@ impl PlayUi {
                                     && !state.production.exhausted.contains(&(seat, key.1.clone()))
                                 {
                                     let value =
-                                        state.production.influence.get(key).copied().unwrap_or(0);
+                                        state.production.planet_value(seat, key, true).unwrap_or(0);
                                     rows.push(row(
                                         format!(
                                             "{} {} | {value} influence",
@@ -1764,7 +1762,7 @@ impl PlayUi {
                             && !state.production.exhausted.contains(&(seat, key.1.clone()))
                         {
                             let influence =
-                                state.production.influence.get(key).copied().unwrap_or(0);
+                                state.production.planet_value(seat, key, true).unwrap_or(0);
                             if influence > 0 || xxcha {
                                 rows.push(row(
                                     format!(
@@ -3048,6 +3046,7 @@ impl PlayUi {
         if game.pending_political_secret().is_none() && game.turns.phase() == &Phase::Agenda {
             if let Some(seat) = game.agenda.current(game.speaker) {
                 if game.political_secret_blocks(seat)
+                    && !game.can_use_commander(state, seat, "xxcha")
                     && game
                         .agenda
                         .session

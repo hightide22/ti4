@@ -9,6 +9,18 @@ use crate::{
 };
 
 impl Game {
+    /// Political Data Nexus is active after three scored objectives.
+    /// Status scoring is simultaneous, so refresh it after that scoring step.
+    pub(crate) fn refresh_heroes(&self, state: &mut TacticalState) {
+        for (seat, player) in self.players.iter().enumerate() {
+            if player.faction == "xxcha"
+                && player.scored_public.len() + player.scored_secrets.len() >= 3
+            {
+                state.production.combined_planet_values.insert(seat);
+            }
+        }
+    }
+
     /// Ggrocuto Rinn can ready any exhausted planet as a component action.
     pub fn can_use_xxcha_agent(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players.get(seat).is_some_and(|p| p.faction == "xxcha")

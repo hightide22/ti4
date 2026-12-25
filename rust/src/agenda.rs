@@ -1110,7 +1110,10 @@ impl Game {
         {
             return Err("Nekro cannot vote on agendas");
         }
-        if self.political_secret_blocks(seat) && outcome.is_some() {
+        if self.political_secret_blocks(seat)
+            && !self.can_use_commander(state, seat, "xxcha")
+            && outcome.is_some()
+        {
             return Err("Political Secret prevents voting");
         }
         if self.agenda.current(self.speaker) != Some(seat)
@@ -1159,10 +1162,9 @@ impl Game {
                     .find_map(|(k, &o)| (o == seat && &k.1 == planet).then_some(k))
                     .ok_or("Planet not controlled")?;
                 votes += u32::from(
-                    *state
+                    state
                         .production
-                        .influence
-                        .get(key)
+                        .planet_value(seat, key, true)
                         .ok_or("Missing influence")?,
                 );
                 votes += u32::from(xxcha);

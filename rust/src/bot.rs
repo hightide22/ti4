@@ -60,11 +60,6 @@ fn payment(
     influence: bool,
     excluded: &BTreeSet<String>,
 ) -> Payment {
-    let values = if influence {
-        &state.production.influence
-    } else {
-        &state.production.resources
-    };
     let mut planets: Vec<_> = state
         .planet_owners
         .iter()
@@ -73,7 +68,15 @@ fn payment(
                 && !excluded.contains(&key.1)
                 && !state.production.exhausted.contains(&(seat, key.1.clone()))
         })
-        .map(|(key, _)| (key.1.clone(), *values.get(key).unwrap_or(&0)))
+        .map(|(key, _)| {
+            (
+                key.1.clone(),
+                state
+                    .production
+                    .planet_value(seat, key, influence)
+                    .unwrap_or(0),
+            )
+        })
         .collect();
     planets.sort_by_key(|(name, value)| (std::cmp::Reverse(*value), name.clone()));
     let mut p = Payment::default();
@@ -403,7 +406,7 @@ impl Bot {
                 return Ok(false);
             }
             let alias = aliases[0].clone();
-            game.score_action_secret(seat, &alias)?;
+            game.score_action_secret(state, seat, &alias)?;
             return Ok(true);
         }
         if let Some((seat, system, ships)) = state.fleet_violation() {
@@ -660,6 +663,7 @@ impl Bot {
                     return Ok(false);
                 }
                 if game.political_secret_blocks(seat)
+                    && !game.can_use_commander(state, seat, "xxcha")
                     && game
                         .agenda
                         .session
@@ -697,7 +701,7 @@ impl Bot {
                         .filter(|(key, &owner)| {
                             owner == seat
                                 && !state.production.exhausted.contains(&(seat, key.1.clone()))
-                                && (state.production.influence.get(*key).copied().unwrap_or(0) > 0
+                                && (state.production.planet_value(seat, key, true).unwrap_or(0) > 0
                                     || xxcha)
                         })
                         .map(|(key, _)| key.1.clone())
