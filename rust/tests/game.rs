@@ -2389,6 +2389,124 @@ fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
 }
 
 #[test]
+fn public_execution_changes_speaker_and_skips_the_elected_vote() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let get = |g: &Game, alias: &str| {
+        g.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![get(&game, "economic_equality"), get(&game, "execution")];
+    enter_agenda(&board, &mut state, &mut game);
+    let old_speaker = game.speaker;
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(
+        &mut state,
+        &board,
+        old_speaker,
+        &format!("player:{old_speaker}"),
+    )
+    .unwrap();
+    assert_ne!(game.speaker, old_speaker);
+    assert!(game.players[old_speaker].actions.is_empty());
+    assert!(!game
+        .agenda
+        .session
+        .as_ref()
+        .unwrap()
+        .order
+        .contains(&old_speaker));
+    for _ in 0..game.players.len() - 1 {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+        .unwrap();
+    assert!(game.agenda.cannot_vote.is_empty());
+}
+
+#[test]
+fn constitution_and_abolishment_skip_without_laws_and_remove_active_laws() {
+    use std::collections::BTreeSet;
+    use ti4_core::agenda::Law;
+    for alias in ["constitution", "abolishment"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let get = |g: &Game, name: &str| {
+            g.agenda
+                .deck
+                .iter()
+                .find(|c| c.alias == name)
+                .unwrap()
+                .clone()
+        };
+        let directive = get(&game, alias);
+        let second = get(&game, "economic_equality");
+        let law = get(&game, "travel_ban");
+        game.agenda.deck = vec![second.clone(), directive.clone()];
+        game.agenda.laws.push(Law {
+            card: law,
+            target: "for".into(),
+        });
+        state.enforced_travel_ban = true;
+        enter_agenda(&board, &mut state, &mut game);
+        for _ in 0..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        if alias == "constitution" {
+            game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+                .unwrap();
+        }
+        assert!(!state.enforced_travel_ban);
+        assert!(game.agenda.laws.is_empty());
+        for _ in 0..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+            .unwrap();
+        for (key, &seat) in &state.planet_owners {
+            let home = board.get(key.0).and_then(|t| t.faction.as_deref())
+                == Some(game.players[seat].faction.as_str());
+            assert_eq!(
+                state.production.exhausted.contains(&(seat, key.1.clone())),
+                alias == "constitution" && home
+            );
+        }
+    }
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let get = |name: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == name)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![get("secret"), get("constitution"), get("abolishment")];
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.agenda.session.as_ref().unwrap().card.alias, "secret");
+    assert_eq!(game.agenda.discard.len(), 2);
+}
+
+#[test]
 fn wormhole_reconstruction_resolves_both_outcomes() {
     use std::collections::BTreeSet;
     use ti4_core::tactical::Location;

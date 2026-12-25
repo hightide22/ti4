@@ -55,6 +55,9 @@ const SUPPORTED: &[&str] = &[
     "minister_commerce",
     "regulations",
     "censure",
+    "execution",
+    "constitution",
+    "abolishment",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -120,6 +123,10 @@ pub struct State {
     pub session: Option<Session>,
     #[serde(default)]
     pub exhaust_cultural: BTreeSet<Seat>,
+    #[serde(default)]
+    pub cannot_vote: BTreeSet<Seat>,
+    #[serde(default)]
+    pub exhaust_homes: bool,
 }
 
 impl State {
@@ -156,6 +163,7 @@ impl State {
             .position(|&s| s == speaker)
             .ok_or("Invalid speaker")?;
         order.rotate_left((speaker_index + 1) % count);
+        order.retain(|seat| !self.cannot_vote.contains(seat));
         self.session = Some(Session {
             card,
             number,
@@ -287,6 +295,12 @@ impl Game {
                 .iter()
                 .enumerate()
                 .map(|(i, p)| (format!("player:{i}"), p.faction.clone()))
+                .collect(),
+            _ if s.card.alias == "abolishment" => self
+                .agenda
+                .laws
+                .iter()
+                .map(|law| (format!("law:{}", law.card.alias), law.card.name.clone()))
                 .collect(),
             "Elect Planet" => state
                 .planets
@@ -468,6 +482,40 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "execution" => {
+                let seat = elected.ok_or("Missing elected player")?;
+                self.discard_actions(seat);
+                if seat == self.speaker {
+                    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+                    homes.sort_by_key(|t| t.position);
+                    let mut order: Vec<_> = (0..homes.len()).collect();
+                    order.sort_by(|&a, &b| {
+                        let angle = |i: usize| {
+                            let (x, y) = homes[i].position.world();
+                            y.atan2(x)
+                        };
+                        angle(b).total_cmp(&angle(a))
+                    });
+                    let index = order
+                        .iter()
+                        .position(|&s| s == seat)
+                        .ok_or("Invalid speaker")?;
+                    self.speaker = order[(index + 1) % order.len()];
+                }
+                self.agenda.cannot_vote.insert(seat);
+            }
+            "constitution" => {
+                if outcome == "for" {
+                    while let Some(alias) = self.agenda.laws.first().map(|l| l.card.alias.clone()) {
+                        self.repeal_law(state, &alias)?;
+                    }
+                    self.agenda.exhaust_homes = true;
+                }
+            }
+            "abolishment" => {
+                let alias = outcome.strip_prefix("law:").ok_or("Missing elected law")?;
+                self.repeal_law(state, alias)?;
+            }
             "censure" => {
                 let seat = elected.ok_or("Missing elected player")?;
                 self.players[seat].points = self.players[seat].points.saturating_add(1);
@@ -800,6 +848,12 @@ impl Game {
         } else {
             state.production.exhausted.clear();
             for (key, &seat) in &state.planet_owners {
+                if self.agenda.exhaust_homes
+                    && board.get(key.0).and_then(|t| t.faction.as_deref())
+                        == Some(self.players[seat].faction.as_str())
+                {
+                    state.production.exhausted.insert((seat, key.1.clone()));
+                }
                 if self.agenda.exhaust_cultural.contains(&seat)
                     && state
                         .planet_info
@@ -811,6 +865,8 @@ impl Game {
                 }
             }
             self.agenda.exhaust_cultural.clear();
+            self.agenda.cannot_vote.clear();
+            self.agenda.exhaust_homes = false;
             self.begin_draft()?;
         }
         Ok(())

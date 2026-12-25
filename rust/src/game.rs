@@ -3483,12 +3483,29 @@ impl Game {
     }
 
     pub(crate) fn open_agenda(&mut self, board: &Board, number: u8) -> Result<(), &'static str> {
-        if self.agenda.deck.is_empty() {
-            self.agenda.deck.append(&mut self.agenda.discard);
-            Self::shuffle(&mut self.rng, &mut self.agenda.deck);
+        let limit = self.agenda.deck.len() + self.agenda.discard.len();
+        let mut skipped = Vec::new();
+        for _ in 0..limit {
+            if self.agenda.deck.is_empty() {
+                self.agenda.deck.append(&mut self.agenda.discard);
+                Self::shuffle(&mut self.rng, &mut self.agenda.deck);
+            }
+            let Some(card) = self.agenda.deck.last() else {
+                break;
+            };
+            if self.agenda.laws.is_empty()
+                && matches!(card.alias.as_str(), "constitution" | "abolishment")
+            {
+                skipped.push(self.agenda.deck.pop().unwrap());
+            } else {
+                self.agenda.discard.append(&mut skipped);
+                return self
+                    .agenda
+                    .open(board, self.speaker, self.players.len(), number);
+            }
         }
-        self.agenda
-            .open(board, self.speaker, self.players.len(), number)
+        self.agenda.discard.append(&mut skipped);
+        Err("No eligible agenda available")
     }
 
     pub(crate) fn discard_actions(&mut self, seat: Seat) {
