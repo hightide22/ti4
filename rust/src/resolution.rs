@@ -123,6 +123,12 @@ pub enum ResolutionChoice {
         player: Seat,
         card: String,
     },
+    KeleresUnlock {
+        seat: Seat,
+    },
+    KeleresAdditionalAction {
+        seat: Seat,
+    },
     NaaluNote {
         seat: Seat,
         hero: Seat,
@@ -164,6 +170,8 @@ impl ResolutionChoice {
             | Self::SardakkInfantry { seat, .. }
             | Self::YssarilShow { seat, .. }
             | Self::YssarilChoice { seat, .. }
+            | Self::KeleresUnlock { seat }
+            | Self::KeleresAdditionalAction { seat }
             | Self::NaaluNote { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
@@ -262,7 +270,28 @@ impl Game {
         }
         let mut game = self.clone();
         let mut next = state.clone();
+        let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::KeleresUnlock { .. }, ResolutionDecision::Place(spend)) => {
+                if spend {
+                    let goods = next.production.trade_goods.entry(seat).or_default();
+                    *goods = goods.checked_sub(1).ok_or("One trade good is required")?;
+                    game.unlocked_commanders.insert(seat);
+                }
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::KeleresAdditionalAction { .. },
+                ResolutionDecision::Place(use_ability),
+            ) => {
+                if use_ability {
+                    if game.turns.active() != seat {
+                        return Err("It is not your turn");
+                    }
+                    game.turns.grant_additional_action()?;
+                }
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::NaaluNote { hero, .. }, ResolutionDecision::Note(index)) => {
                 if !game
                     .notes
@@ -758,6 +787,9 @@ impl Game {
             }
         }
         game.refresh_commanders(&next);
+        if arborec_action {
+            game.queue_keleres_component(game.turns.active(), false, &next);
+        }
         game.collect_pillage(&mut next);
         *self = game;
         *state = next;

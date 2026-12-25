@@ -741,6 +741,22 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::KeleresUnlock { .. } => {
+                            rows.push(row(
+                                "Spend 1 trade good to unlock Suffi An",
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Keep the trade good", Op::DirectivePlace(false)));
+                            format!("Seat {} | Unlock Keleres commander", seat + 1)
+                        }
+                        ResolutionChoice::KeleresAdditionalAction { .. } => {
+                            rows.push(row(
+                                "Perform an additional action",
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Decline", Op::DirectivePlace(false)));
+                            format!("Seat {} | Suffi An", seat + 1)
+                        }
                         ResolutionChoice::NaaluNote { hero, .. } => {
                             for (index, note) in game.notes.iter().enumerate().filter(|(_, n)| {
                                 n.holder == seat && !n.in_play && n.kind.available()

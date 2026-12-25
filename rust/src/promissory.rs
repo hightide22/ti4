@@ -206,6 +206,7 @@ impl Game {
         self.turns
             .complete_action(state.technology.has(self.turns.active(), "fl"))?;
         self.notes[index].in_play = true;
+        self.queue_keleres_component(self.turns.active(), false, state);
         Ok(())
     }
 
@@ -468,6 +469,7 @@ impl Game {
         info.attachments = info.attachments.saturating_add(1);
         self.notes[index].in_play = true;
         self.notes[index].attached_planet = Some(target);
+        self.queue_keleres_component(seat, false, state);
         Ok(())
     }
 
@@ -504,6 +506,7 @@ impl Game {
         self.turns
             .complete_action(state.technology.has(self.turns.active(), "fl"))?;
         self.notes[index].in_play = true;
+        self.queue_keleres_component(self.turns.active(), false, state);
         Ok(())
     }
 

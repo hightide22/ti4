@@ -2700,6 +2700,7 @@ impl Game {
                 }
             }
         }
+        let played_card = card.is_some();
         if let Some(alias) = card {
             let index = game.players[seat]
                 .actions
@@ -2712,6 +2713,7 @@ impl Game {
         game.turns
             .complete_action(next.technology.has(seat, "fl"))?;
         game.refresh_commanders(&next);
+        game.queue_keleres_component(seat, played_card, &next);
         game.collect_pillage(&mut next);
         *self = game;
         *state = next;
@@ -3997,6 +3999,7 @@ impl Game {
             fragments.remove(index);
         }
         self.draw_relic(seat);
+        self.queue_keleres_component(seat, false, state);
         Ok(())
     }
 

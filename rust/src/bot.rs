@@ -182,6 +182,10 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::KeleresUnlock { .. }
+                | ResolutionChoice::KeleresAdditionalAction { .. } => {
+                    ResolutionDecision::Place(true)
+                }
                 ResolutionChoice::NaaluNote { .. } => {
                     let index = game
                         .notes
@@ -809,7 +813,7 @@ impl Bot {
                     game.component(state, board, Component::YssarilHero)?;
                     return Ok(true);
                 }
-                if game.turns.actions_taken() > 0 {
+                if game.turns.actions_taken() > 0 && !game.can_act(state) {
                     game.end_turn(state)?;
                     return Ok(true);
                 }

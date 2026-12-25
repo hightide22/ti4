@@ -9,6 +9,45 @@ use crate::{
 };
 
 impl Game {
+    pub(crate) fn queue_keleres_component(
+        &mut self,
+        seat: Seat,
+        played_card: bool,
+        state: &TacticalState,
+    ) {
+        let own = self
+            .players
+            .get(seat)
+            .is_some_and(|p| p.faction.starts_with("keleres"));
+        let unlocked = own && self.unlocked_commanders.contains(&seat)
+            || self.notes.iter().any(|n| {
+                n.kind == NoteKind::Alliance
+                    && n.in_play
+                    && n.holder == seat
+                    && self
+                        .players
+                        .get(n.owner)
+                        .is_some_and(|p| p.faction.starts_with("keleres"))
+                    && self.unlocked_commanders.contains(&n.owner)
+            });
+        if unlocked {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::KeleresAdditionalAction { seat });
+        } else if own
+            && played_card
+            && state
+                .production
+                .trade_goods
+                .get(&seat)
+                .copied()
+                .unwrap_or(0)
+                > 0
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::KeleresUnlock { seat });
+        }
+    }
+
     pub fn can_use_keleres_harka_hero(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players
             .get(seat)
@@ -327,6 +366,7 @@ impl Game {
             state.units.remove(&id);
         }
         self.exhausted_agents.insert(seat);
+        self.queue_keleres_component(seat, false, state);
         Ok(())
     }
 
@@ -657,6 +697,7 @@ impl Game {
                 .iter()
                 .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
             "muaat" => false,
+            "keleresm" | "keleresx" | "keleresa" => false,
             "nekro" => state
                 .technology
                 .owned

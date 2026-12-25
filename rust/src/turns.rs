@@ -21,6 +21,8 @@ pub struct TurnOrder {
     initiative: Vec<usize>,
     active: usize,
     actions: u8,
+    #[serde(default)]
+    additional_actions: u8,
 }
 
 impl TurnOrder {
@@ -39,6 +41,7 @@ impl TurnOrder {
             initiative: (0..seats).collect(),
             active: speaker,
             actions: 0,
+            additional_actions: 0,
         })
     }
 
@@ -59,7 +62,8 @@ impl TurnOrder {
     pub fn can_act(&self, fleet_logistics: bool) -> bool {
         self.phase == Phase::Action
             && !self.passed[self.active]
-            && self.actions < if fleet_logistics { 2 } else { 1 }
+            && self.actions
+                < (if fleet_logistics { 2u8 } else { 1u8 }).saturating_add(self.additional_actions)
     }
 
     pub fn used(&self, seat: usize, card: u8) -> bool {
@@ -133,6 +137,17 @@ impl TurnOrder {
         Ok(())
     }
 
+    pub(crate) fn grant_additional_action(&mut self) -> Result<(), &'static str> {
+        if self.phase != Phase::Action || self.actions == 0 {
+            return Err("No completed action");
+        }
+        self.additional_actions = self
+            .additional_actions
+            .checked_add(1)
+            .ok_or("Too many actions")?;
+        Ok(())
+    }
+
     pub fn use_strategy(&mut self, card: u8, fleet_logistics: bool) -> Result<(), &'static str> {
         if !self.cards[self.active].contains(&card) || self.used[self.active].contains(&card) {
             return Err("Strategy card unavailable");
@@ -156,6 +171,7 @@ impl TurnOrder {
             self.passed[self.active] = true;
         }
         self.actions = 0;
+        self.additional_actions = 0;
         if self.passed.iter().all(|&p| p) {
             self.phase = Phase::Status;
             return Ok(());

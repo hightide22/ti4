@@ -170,6 +170,77 @@ fn keleres_harka_draws_component_actions_and_enforces_hand_limit() {
 }
 
 #[test]
+fn keleres_commander_unlocks_after_a_card_and_can_chain_later_actions() {
+    use ti4_core::{
+        game::Component,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "keleresm".into();
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .insert("fl".into());
+    state.production.trade_goods.insert(seat, 2);
+    game.players[seat].actions = (0..3)
+        .map(|i| {
+            let mut card = rider_card(&format!("economic_{i}"));
+            card.name = "Economic Initiative".into();
+            card
+        })
+        .collect();
+    game.component(
+        &mut state,
+        &board,
+        Component::EconomicInitiative {
+            card: "economic_0".into(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::KeleresUnlock { .. })
+    ));
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&seat], 1);
+    assert!(game.pending_resolution().is_none());
+    game.component(
+        &mut state,
+        &board,
+        Component::EconomicInitiative {
+            card: "economic_1".into(),
+        },
+    )
+    .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::KeleresAdditionalAction { .. })
+    ));
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(game.can_act(&state));
+    game.component(
+        &mut state,
+        &board,
+        Component::EconomicInitiative {
+            card: "economic_2".into(),
+        },
+    )
+    .unwrap();
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(false))
+        .unwrap();
+    assert!(!game.can_act(&state));
+    game.end_turn(&state).unwrap();
+}
+
+#[test]
 fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() {
     use ti4_core::tactical::Location;
     let Some((board, mut state, mut game)) = setup() else {
