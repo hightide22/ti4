@@ -141,6 +141,13 @@ impl Bot {
             game.discard_secret(seat, &alias)?;
             return Ok(true);
         }
+        if let Some(seat) = game.pending_action_discard() {
+            if seat == human {
+                return Ok(false);
+            }
+            game.discard_action_card(seat, 0)?;
+            return Ok(true);
+        }
         if let Some((seat, _, _)) = game.custodians {
             if seat == human {
                 return Ok(false);

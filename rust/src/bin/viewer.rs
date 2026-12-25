@@ -94,6 +94,7 @@ async fn main() {
     let secret_smoke = args.iter().any(|a| a == "--secret-smoke-test");
     let starting_secret_smoke = args.iter().any(|a| a == "--starting-secret-smoke-test");
     let secret_discard_smoke = args.iter().any(|a| a == "--secret-discard-smoke-test");
+    let action_discard_smoke = args.iter().any(|a| a == "--action-discard-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let component_smoke = targeted_smoke || args.iter().any(|a| a == "--component-card-smoke-test");
@@ -147,6 +148,7 @@ async fn main() {
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
+        || action_discard_smoke
     {
         if let Some(g) = game.as_mut() {
             while let Some((seat, cards)) = g.starting_secret_choice() {
@@ -2390,6 +2392,66 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-invasion-card-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if action_discard_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Action discard smoke test needs a game");
+                for card in [3, 1, 2, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                while g.turns.active() != 0 {
+                    let seat = g.turns.active();
+                    if let Some(card) = g
+                        .turns
+                        .cards(seat)
+                        .unwrap()
+                        .iter()
+                        .copied()
+                        .find(|&c| !g.turns.used(seat, c))
+                    {
+                        g.turns.use_strategy(card, false).unwrap();
+                    }
+                    g.end_turn(&tactical).unwrap();
+                }
+                let sample = ti4_core::game::Card {
+                    alias: "test".into(),
+                    name: "Test card".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "base".into(),
+                };
+                g.players[0].actions = (0..7)
+                    .map(|i| {
+                        let mut card = sample.clone();
+                        card.alias = format!("test{i}");
+                        card.name = format!("Test card {i}");
+                        card
+                    })
+                    .collect();
+                g.start_strategy(&tactical, 3).unwrap();
+                g.resolve(
+                    &mut tactical,
+                    ti4_core::game::Choice::Politics { speaker: Some(1) },
+                    &board,
+                )
+                .unwrap();
+                assert_eq!(g.pending_action_discard(), Some(0));
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-action-discard-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

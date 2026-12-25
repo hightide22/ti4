@@ -39,7 +39,7 @@ impl Game {
     pub fn can_trade(&self, state: &TacticalState, board: &Board, partner: Seat) -> bool {
         let active = self.turns.active();
         if self.turns.phase() != &Phase::Action
-            || self.pending_secret_discard().is_some()
+            || self.has_pending_discards()
             || self.winner.is_some()
             || self.strategy.is_some()
             || state.active.is_some()
@@ -110,13 +110,6 @@ impl Game {
         {
             return Err("An action card is unavailable");
         }
-        if (pa.faction != "yssaril"
-            && pa.actions.len() - offer.give_cards.len() + offer.take_cards.len() > 7)
-            || (pb.faction != "yssaril"
-                && pb.actions.len() - offer.take_cards.len() + offer.give_cards.len() > 7)
-        {
-            return Err("Action card limit exceeded");
-        }
         let ga = *state.production.trade_goods.get(&a).unwrap_or(&0);
         let gb = *state.production.trade_goods.get(&b).unwrap_or(&0);
         if ga < offer.give_goods
@@ -166,6 +159,8 @@ impl Game {
         }
         self.players[a].actions.extend(received_a);
         self.players[b].actions.extend(received_b);
+        self.queue_action_limit(a);
+        self.queue_action_limit(b);
         self.players[a].commodities -= offer.give_commodities;
         self.players[b].commodities -= offer.take_commodities;
         state.production.trade_goods.insert(a, new_a);

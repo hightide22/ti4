@@ -383,6 +383,8 @@ pub struct Game {
     starting_secrets: BTreeMap<Seat, Vec<Card>>,
     #[serde(default)]
     secret_discards: Vec<Seat>,
+    #[serde(default)]
+    action_card_discards: Vec<Seat>,
     status_pending: Option<BTreeMap<Seat, u8>>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
@@ -464,6 +466,7 @@ impl Game {
             secret_deck: decks.secrets,
             starting_secrets: BTreeMap::new(),
             secret_discards: Vec::new(),
+            action_card_discards: Vec::new(),
             status_pending: None,
             scored_status: BTreeSet::new(),
             scored_secret_status: BTreeSet::new(),
@@ -598,15 +601,7 @@ impl Game {
     }
 
     pub(crate) fn draw_actions(&mut self, seat: Seat, count: usize) {
-        let limit = if self.players[seat].faction == "yssaril" {
-            usize::MAX
-        } else {
-            7
-        };
         for _ in 0..count {
-            if self.players[seat].actions.len() >= limit {
-                break;
-            }
             if self.action_deck.is_empty() {
                 self.action_deck.append(&mut self.action_discard);
                 Self::shuffle(&mut self.rng, &mut self.action_deck);
@@ -614,6 +609,59 @@ impl Game {
             if let Some(card) = self.action_deck.pop() {
                 self.players[seat].actions.push(card);
             }
+        }
+        self.queue_action_limit(seat);
+    }
+
+    pub fn action_hand_limit(&self, seat: Seat) -> usize {
+        if self.agenda.has_law("sanctions") {
+            3
+        } else if self.players[seat].faction == "yssaril" {
+            usize::MAX
+        } else {
+            7
+        }
+    }
+
+    pub(crate) fn queue_action_limit(&mut self, seat: Seat) {
+        let excess = self.players[seat]
+            .actions
+            .len()
+            .saturating_sub(self.action_hand_limit(seat));
+        let queued = self
+            .action_card_discards
+            .iter()
+            .filter(|&&s| s == seat)
+            .count();
+        self.action_card_discards
+            .extend(std::iter::repeat_n(seat, excess.saturating_sub(queued)));
+    }
+
+    pub fn pending_action_discard(&self) -> Option<Seat> {
+        self.action_card_discards.first().copied()
+    }
+
+    pub fn has_pending_discards(&self) -> bool {
+        !self.secret_discards.is_empty() || !self.action_card_discards.is_empty()
+    }
+
+    pub fn discard_action_card(&mut self, seat: Seat, index: usize) -> Result<(), &'static str> {
+        if self.pending_action_discard() != Some(seat) || index >= self.players[seat].actions.len()
+        {
+            return Err("Choose an action card to discard");
+        }
+        self.action_discard
+            .push(self.players[seat].actions.remove(index));
+        self.action_card_discards.remove(0);
+        Ok(())
+    }
+
+    pub(crate) fn discard_random_action(&mut self, seat: Seat) {
+        let mut indices: Vec<_> = (0..self.players[seat].actions.len()).collect();
+        Self::shuffle(&mut self.rng, &mut indices);
+        if let Some(&index) = indices.first() {
+            self.action_discard
+                .push(self.players[seat].actions.remove(index));
         }
     }
 
@@ -632,7 +680,7 @@ impl Game {
 
     pub fn can_act(&self, state: &TacticalState) -> bool {
         self.winner.is_none()
-            && self.secret_discards.is_empty()
+            && !self.has_pending_discards()
             && self.action_secret_windows.is_empty()
             && self.strategy.is_none()
             && self.exploration.pending.is_empty()
@@ -1656,8 +1704,8 @@ impl Game {
     }
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         if self.strategy.as_ref().is_none_or(|s| s.primary) {
             return Err("No secondary offer");
@@ -1763,8 +1811,8 @@ impl Game {
         choice: Choice,
         board: &Board,
     ) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         let mut next_game = self.clone();
         let mut next_state = state.clone();
@@ -2185,8 +2233,8 @@ impl Game {
     }
 
     pub fn decline_action_secret(&mut self) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         if self.action_secret_windows.is_empty() {
             return Err("No action objective window");
@@ -2196,8 +2244,8 @@ impl Game {
     }
 
     pub fn score_action_secret(&mut self, seat: Seat, alias: &str) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         let (owner, aliases) = self
             .action_secret_window()
@@ -2223,7 +2271,7 @@ impl Game {
     }
 
     pub fn end_turn(&mut self, state: &TacticalState) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty()
+        if self.has_pending_discards()
             || self.strategy.is_some()
             || !self.action_secret_windows.is_empty()
             || state.active.is_some()
@@ -2271,8 +2319,8 @@ impl Game {
         state: &mut TacticalState,
         choice: Option<&str>,
     ) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         let mut game = self.clone();
         let mut next = state.clone();
@@ -2319,8 +2367,8 @@ impl Game {
         payment: &Payment,
         influence: bool,
     ) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         let mut game = self.clone();
         let mut next = state.clone();
@@ -2581,7 +2629,7 @@ impl Game {
         alias: &str,
         payment: &ScorePayment,
     ) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty()
+        if self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
@@ -2607,7 +2655,7 @@ impl Game {
         alias: &str,
         discard: &[String],
     ) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty()
+        if self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
@@ -2654,7 +2702,7 @@ impl Game {
 
     /// Start command allocation after status scoring has finished.
     pub fn finish_status(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty()
+        if self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
             || self.status_pending.is_some()
@@ -2713,8 +2761,8 @@ impl Game {
         seat: Seat,
         allocation: Allocation,
     ) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         let pending = self.status_pending.as_ref().ok_or("No status allocation")?;
         if pending.get(&seat).copied().map(u16::from) != Some(allocation.total())
@@ -2728,7 +2776,7 @@ impl Game {
     }
 
     pub fn next_round(&mut self, board: &Board) -> Result<(), &'static str> {
-        if !self.secret_discards.is_empty()
+        if self.has_pending_discards()
             || self.status_pending.is_none()
             || self.pending_allocation().is_some()
         {

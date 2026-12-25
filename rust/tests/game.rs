@@ -131,6 +131,140 @@ fn drawing_a_fourth_secret_requires_returning_an_unscored_objective() {
 }
 
 #[test]
+fn action_cards_are_drawn_before_the_hand_limit_discard() {
+    use std::collections::BTreeSet;
+    use ti4_core::game::Card;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "unconventional")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, first];
+    enter_agenda(&board, &mut state, &mut game);
+    let voter = game.agenda.current(game.speaker).unwrap();
+    game.players[voter].actions = (0..7)
+        .map(|i| Card {
+            alias: format!("test{i}"),
+            name: format!("Test {i}"),
+            text: String::new(),
+            points: 0,
+            phase: "Action".into(),
+            source: "base".into(),
+        })
+        .collect();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == voter && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(&mut state, &board, voter, Some("for"), &[planet].into())
+        .unwrap();
+    for _ in 1..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    assert_eq!(game.players[voter].actions.len(), 9);
+    assert_eq!(game.pending_action_discard(), Some(voter));
+    assert!(game
+        .discard_action_card((voter + 1) % game.players.len(), 0)
+        .is_err());
+    assert!(game.discard_action_card(voter, 99).is_err());
+    game.discard_action_card(voter, 0).unwrap();
+    game.discard_action_card(voter, 0).unwrap();
+    assert_eq!(game.players[voter].actions.len(), 7);
+    assert!(game.pending_action_discard().is_none());
+}
+
+#[test]
+fn executive_sanctions_reduces_the_hand_limit_and_discards_randomly_against() {
+    use std::collections::BTreeSet;
+    use ti4_core::game::Card;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "sanctions")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second, first];
+    enter_agenda(&board, &mut state, &mut game);
+    for player in &mut game.players {
+        player.actions = (0..5)
+            .map(|i| Card {
+                alias: format!("test{i}"),
+                name: format!("Test {i}"),
+                text: String::new(),
+                points: 0,
+                phase: "Action".into(),
+                source: "base".into(),
+            })
+            .collect();
+    }
+    for outcome in ["for", "against"] {
+        let mut game = game.clone();
+        let mut state = state.clone();
+        let voter = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(k, &s)| {
+                s == voter && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+            })
+            .unwrap()
+            .0
+             .1
+            .clone();
+        game.cast_vote(&mut state, &board, voter, Some(outcome), &[planet].into())
+            .unwrap();
+        for _ in 1..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        if outcome == "for" {
+            assert!(game.agenda.has_law("sanctions"));
+            for seat in 0..game.players.len() {
+                assert_eq!(game.action_hand_limit(seat), 3);
+                assert_eq!(game.pending_action_discard(), Some(seat));
+                game.discard_action_card(seat, 0).unwrap();
+                game.discard_action_card(seat, 0).unwrap();
+                assert_eq!(game.players[seat].actions.len(), 3);
+            }
+        } else {
+            assert!(!game.agenda.has_law("sanctions"));
+            assert!(game.players.iter().all(|p| p.actions.len() == 4));
+        }
+        assert!(game.pending_action_discard().is_none());
+    }
+}
+
+#[test]
 fn last_player_to_pass_can_score_prove_endurance() {
     let Some((_, state, mut game)) = setup() else {
         return;

@@ -14,6 +14,7 @@ enum Mode {
     Idle,
     StartingSecret,
     DiscardSecret,
+    DiscardAction,
     Draft,
     Winner,
     Explore,
@@ -62,6 +63,7 @@ struct Form {
 enum Op {
     StartingSecret(String),
     DiscardSecret(String),
+    DiscardAction(usize),
     Pick(u8),
     Start(u8),
     StatusScore(String),
@@ -294,6 +296,16 @@ impl PlayUi {
                     )
                 } else {
                     "Secret objectives".into()
+                }
+            }
+            Mode::DiscardAction => {
+                if let Some(seat) = game.pending_action_discard() {
+                    for (index, card) in game.players[seat].actions.iter().enumerate() {
+                        rows.push(row(card.name.clone(), Op::DiscardAction(index)));
+                    }
+                    format!("Seat {} | Discard an action card", seat + 1)
+                } else {
+                    "Action cards".into()
                 }
             }
             Mode::Draft => {
@@ -1411,6 +1423,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DiscardAction(index) => {
+                if let Some(seat) = game.pending_action_discard() {
+                    match game.discard_action_card(seat, index) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Pick(card) => match game.pick(card) {
                 Ok(()) => self.mode(Mode::Idle),
                 Err(e) => self.error = e.into(),
@@ -1625,6 +1645,11 @@ impl PlayUi {
     ) -> bool {
         if game.pending_secret_discard().is_some() && !matches!(self.mode, Mode::DiscardSecret) {
             self.mode(Mode::DiscardSecret);
+        } else if game.pending_secret_discard().is_none()
+            && game.pending_action_discard().is_some()
+            && !matches!(self.mode, Mode::DiscardAction)
+        {
+            self.mode(Mode::DiscardAction);
         }
         if matches!(self.mode, Mode::Idle) {
             if game.winner.is_some() {
@@ -1730,6 +1755,7 @@ impl PlayUi {
                     self.mode,
                     Mode::StartingSecret
                         | Mode::DiscardSecret
+                        | Mode::DiscardAction
                         | Mode::Draft
                         | Mode::Strategies
                         | Mode::Status(_)
@@ -1777,7 +1803,10 @@ impl PlayUi {
                 draw_rectangle(
                     24.0,
                     y,
-                    if matches!(self.mode, Mode::StartingSecret | Mode::DiscardSecret) {
+                    if matches!(
+                        self.mode,
+                        Mode::StartingSecret | Mode::DiscardSecret | Mode::DiscardAction
+                    ) {
                         screen_width() * 0.50
                     } else {
                         screen_width() - 48.0
@@ -1794,12 +1823,18 @@ impl PlayUi {
                 if i == self.cursor { GOLD } else { WHITE },
             );
         }
-        if matches!(self.mode, Mode::StartingSecret | Mode::DiscardSecret) {
+        if matches!(
+            self.mode,
+            Mode::StartingSecret | Mode::DiscardSecret | Mode::DiscardAction
+        ) {
             let cards = match self.mode {
                 Mode::StartingSecret => game.starting_secret_choice().map(|(_, cards)| cards),
                 Mode::DiscardSecret => game
                     .pending_secret_discard()
                     .map(|seat| game.players[seat].secrets.as_slice()),
+                Mode::DiscardAction => game
+                    .pending_action_discard()
+                    .map(|seat| game.players[seat].actions.as_slice()),
                 _ => None,
             };
             if let Some(card) = cards.and_then(|cards| cards.get(self.cursor)) {
@@ -1885,6 +1920,7 @@ impl PlayUi {
                 "Select outcome | Enter: cast 1 vote | D: abstain"
             }
             Mode::Agenda => "Select outcome and planets | Enter: vote | D: abstain",
+            Mode::DiscardAction => "Click / Space / Enter: discard card | Arrows: navigate",
             Mode::StartingSecret | Mode::DiscardSecret => {
                 "Click / Space / Enter: choose objective | Arrows: navigate"
             }

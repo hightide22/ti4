@@ -37,6 +37,7 @@ const SUPPORTED: &[&str] = &[
     "demilitarized_zone",
     "shared_research",
     "conscription",
+    "sanctions",
     "mutiny",
     "unconventional",
     "plowshares",
@@ -212,8 +213,8 @@ impl Game {
         outcome: Option<&str>,
         planets: &BTreeSet<String>,
     ) -> Result<(), &'static str> {
-        if self.pending_secret_discard().is_some() {
-            return Err("Discard a secret objective first");
+        if self.has_pending_discards() {
+            return Err("Resolve card discards first");
         }
         let mut game = self.clone();
         let mut next = state.clone();
@@ -322,7 +323,7 @@ impl Game {
         seat: Seat,
         outcome: &str,
     ) -> Result<(), &'static str> {
-        if self.pending_secret_discard().is_some()
+        if self.has_pending_discards()
             || seat != self.speaker
             || !self
                 .agenda
@@ -362,6 +363,7 @@ impl Game {
     ) -> Result<(), &'static str> {
         let mut session = self.agenda.session.take().ok_or("No agenda")?;
         let alias = session.card.alias.as_str();
+        let sanctions = alias == "sanctions";
         let elected = outcome
             .strip_prefix("player:")
             .and_then(|s| s.parse::<usize>().ok());
@@ -372,6 +374,13 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "sanctions" => {
+                if outcome == "against" {
+                    for seat in 0..self.players.len() {
+                        self.discard_random_action(seat);
+                    }
+                }
+            }
             "incentive" => self.reveal_bonus_public(if outcome == "for" { 1 } else { 2 }),
             "disarmament" | "core_mining" | "demilitarized_zone" => {
                 let planet = outcome
@@ -641,6 +650,11 @@ impl Game {
                 card: session.card,
                 target: outcome.into(),
             });
+            if sanctions {
+                for seat in 0..self.players.len() {
+                    self.queue_action_limit(seat);
+                }
+            }
         } else {
             self.agenda.discard.push(session.card);
         }
