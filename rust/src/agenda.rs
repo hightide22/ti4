@@ -321,12 +321,27 @@ impl Game {
         outcome: Option<&str>,
         planets: &BTreeSet<String>,
     ) -> Result<(), &'static str> {
+        self.cast_vote_with_goods(state, board, seat, outcome, planets, 0)
+    }
+
+    /// Hacan's unlocked commander can spend trade goods for additional votes.
+    pub fn cast_vote_with_goods(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        outcome: Option<&str>,
+        planets: &BTreeSet<String>,
+        goods: u16,
+    ) -> Result<(), &'static str> {
         if self.has_pending_discards() {
             return Err("Resolve card discards first");
         }
         let mut game = self.clone();
         let mut next = state.clone();
-        game.cast_vote_inner(&mut next, board, seat, outcome, planets)?;
+        game.refresh_commanders(&next);
+        game.cast_vote_inner(&mut next, board, seat, outcome, planets, goods)?;
+        game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
@@ -339,6 +354,7 @@ impl Game {
         seat: Seat,
         outcome: Option<&str>,
         planets: &BTreeSet<String>,
+        goods: u16,
     ) -> Result<(), &'static str> {
         if self.agenda.current(self.speaker) != Some(seat)
             || self
@@ -358,8 +374,23 @@ impl Game {
                 return Err("Invalid agenda outcome");
             }
             let single_vote = self.agenda.single_vote();
-            if single_vote && !planets.is_empty() {
-                return Err("Planets cannot be exhausted under Representative Government");
+            if single_vote && (!planets.is_empty() || goods > 0) {
+                return Err("Additional votes are prohibited under Representative Government");
+            }
+            let commander = self.commander_unlocked(state, seat);
+            let hacan = commander && self.players[seat].faction == "hacan";
+            let xxcha = commander && self.players[seat].faction == "xxcha";
+            if goods > 0
+                && (!hacan
+                    || state
+                        .production
+                        .trade_goods
+                        .get(&seat)
+                        .copied()
+                        .unwrap_or(0)
+                        < goods)
+            {
+                return Err("Trade goods cannot be spent for these votes");
             }
             let mut votes = u32::from(single_vote);
             for planet in planets {
@@ -378,16 +409,21 @@ impl Game {
                         .get(key)
                         .ok_or("Missing influence")?,
                 );
+                votes += u32::from(xxcha);
             }
+            votes += u32::from(goods) * 2;
             if votes == 0 {
                 return Err("Select planets with influence or abstain");
             }
             for planet in planets {
                 state.production.exhausted.insert((seat, planet.clone()));
             }
+            if goods > 0 {
+                *state.production.trade_goods.entry(seat).or_default() -= goods;
+            }
             votes
         } else {
-            if !planets.is_empty() {
+            if !planets.is_empty() || goods > 0 {
                 return Err("Abstaining cannot exhaust planets");
             }
             0
@@ -457,6 +493,7 @@ impl Game {
         } else {
             game.resolve_agenda(&mut next, board, outcome, None)?;
         }
+        game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
@@ -502,7 +539,10 @@ impl Game {
                         .ok_or("Invalid speaker")?;
                     self.speaker = order[(index + 1) % order.len()];
                 }
-                self.agenda.cannot_vote.insert(seat);
+                if !(self.players[seat].faction == "xxcha" && self.commander_unlocked(state, seat))
+                {
+                    self.agenda.cannot_vote.insert(seat);
+                }
             }
             "constitution" => {
                 if outcome == "for" {

@@ -135,6 +135,7 @@ impl Game {
             .checked_add(offer.give_goods)
             .and_then(|n| n.checked_add(u16::from(offer.give_commodities)))
             .ok_or("Trade goods overflow")?;
+        self.refresh_commanders(state);
         let mut received_a = Vec::new();
         let mut received_b = Vec::new();
         for (i, card) in std::mem::take(&mut self.players[a].actions)
@@ -165,6 +166,7 @@ impl Game {
         self.players[b].commodities -= offer.take_commodities;
         state.production.trade_goods.insert(a, new_a);
         state.production.trade_goods.insert(b, new_b);
+        self.refresh_commanders(state);
         self.traded_with.insert(b);
         Ok(())
     }

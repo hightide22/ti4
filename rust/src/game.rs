@@ -428,6 +428,8 @@ pub struct Game {
     pub custodians: Option<(Seat, Hex, String)>,
     pub custodians_removed: bool,
     #[serde(default)]
+    pub(crate) unlocked_commanders: BTreeSet<Seat>,
+    #[serde(default)]
     custodians_units: Vec<UnitId>,
     #[serde(default)]
     custodians_landing: Option<(Seat, Hex, String)>,
@@ -522,6 +524,7 @@ impl Game {
             exploration: decks.exploration,
             custodians: None,
             custodians_removed: false,
+            unlocked_commanders: BTreeSet::new(),
             custodians_units: Vec::new(),
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
@@ -1123,11 +1126,13 @@ impl Game {
         let mut next = state.clone();
         next.effects.war_machine = card_index.is_some();
         let units = next.produce(seat, activation.target(), order)?;
+        self.refresh_commanders(state);
         if let Some(index) = card_index {
             self.action_discard
                 .push(self.players[seat].actions.remove(index));
         }
         *state = next;
+        self.refresh_commanders(state);
         Ok(units)
     }
 
@@ -1208,6 +1213,7 @@ impl Game {
             self.exploration
                 .draw(seat, target, None, "FRONTIER", &mut self.rng);
         }
+        self.refresh_commanders(state);
         Ok(())
     }
 
@@ -1356,6 +1362,7 @@ impl Game {
         }
         let mut game = self.clone();
         let mut next = state.clone();
+        game.refresh_commanders(&next);
         let seat = game.turns.active();
         let card = match &choice {
             Component::AncientBurialSites { card, .. }
@@ -2021,6 +2028,7 @@ impl Game {
         }
         game.turns
             .complete_action(next.technology.has(seat, "fl"))?;
+        game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
@@ -2429,7 +2437,9 @@ impl Game {
         }
         let mut next_game = self.clone();
         let mut next_state = state.clone();
+        next_game.refresh_commanders(&next_state);
         next_game.resolve_inner(&mut next_state, choice, board)?;
+        next_game.refresh_commanders(&next_state);
         *self = next_game;
         *state = next_state;
         Ok(())
@@ -2984,6 +2994,7 @@ impl Game {
                 next.land_at(seat, system, &planet, &self.custodians_units, true)?;
                 self.custodians_landing = Some((seat, system, planet));
             }
+            self.refresh_commanders(state);
             *state = next;
             self.custodians_removed = true;
             self.players[seat].points = self.players[seat].points.saturating_add(1);
@@ -3036,6 +3047,7 @@ impl Game {
             *next.reserves.entry(seat).or_default() += gain as u8;
         }
         game.exploration.finish(offer);
+        game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
@@ -3154,6 +3166,7 @@ impl Game {
         );
         game.exploration.pending.pop_front();
         game.exploration.finish(offer);
+        game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
@@ -3327,8 +3340,10 @@ impl Game {
         }
         let mut game = self.clone();
         let mut next = state.clone();
+        game.refresh_commanders(&next);
         game.score_public_inner(&mut next, board, seat, alias, payment)?;
         game.scored_status.insert(seat);
+        game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
@@ -3400,6 +3415,7 @@ impl Game {
             return Err("Status is not available");
         }
         state.tokens.clear();
+        self.refresh_commanders(state);
         state.production.exhausted.clear();
         state.technology.exhausted.clear();
         for unit in state.units.values_mut() {

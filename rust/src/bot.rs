@@ -382,20 +382,35 @@ impl Bot {
                             })
                         })
                         .or_else(|| options.first());
+                    let commander = game.commander_unlocked(state, seat);
                     let planets: BTreeSet<_> = state
                         .planet_owners
                         .iter()
                         .filter(|(key, &owner)| {
                             owner == seat
                                 && !state.production.exhausted.contains(&(seat, key.1.clone()))
-                                && state.production.influence.get(*key).copied().unwrap_or(0) > 0
+                                && (state.production.influence.get(*key).copied().unwrap_or(0) > 0
+                                    || (commander && game.players[seat].faction == "xxcha"))
                         })
                         .map(|(key, _)| key.1.clone())
                         .collect();
                     let single = game.agenda.single_vote();
-                    if let Some((id, _)) = choice.filter(|_| single || !planets.is_empty()) {
+                    let goods = if commander && game.players[seat].faction == "hacan" && !single {
+                        state
+                            .production
+                            .trade_goods
+                            .get(&seat)
+                            .copied()
+                            .unwrap_or(0)
+                            .min(2)
+                    } else {
+                        0
+                    };
+                    if let Some((id, _)) =
+                        choice.filter(|_| single || !planets.is_empty() || goods > 0)
+                    {
                         let votes = if single { BTreeSet::new() } else { planets };
-                        game.cast_vote(state, board, seat, Some(id), &votes)?;
+                        game.cast_vote_with_goods(state, board, seat, Some(id), &votes, goods)?;
                     } else {
                         game.cast_vote(state, board, seat, None, &BTreeSet::new())?;
                     }

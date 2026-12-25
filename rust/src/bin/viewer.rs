@@ -111,6 +111,7 @@ async fn main() {
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
     let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
+    let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -184,6 +185,7 @@ async fn main() {
     };
     if game_smoke
         || agenda_smoke
+        || commander_vote_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -3322,7 +3324,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if agenda_smoke {
+        if agenda_smoke || commander_vote_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game
@@ -3370,13 +3372,25 @@ async fn main() {
                 let card = g.agenda.deck.remove(i);
                 g.agenda.deck.push(card);
                 g.next_round(&board).unwrap();
+                if commander_vote_smoke {
+                    let seat = g.agenda.current(g.speaker).unwrap();
+                    g.players[seat].faction = "hacan".into();
+                    tactical.production.trade_goods.insert(seat, 10);
+                }
                 play = play_ui::PlayUi::default();
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
-                get_screen_data()
-                    .export_png(&directory.join("rust-agenda-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if commander_vote_smoke {
+                            "rust-commander-vote-smoke.png"
+                        } else {
+                            "rust-agenda-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

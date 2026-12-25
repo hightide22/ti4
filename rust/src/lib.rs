@@ -8,6 +8,7 @@ pub mod exploration;
 pub mod fire;
 pub mod game;
 pub mod hex;
+pub mod leaders;
 pub mod objectives;
 pub mod production;
 pub mod save;

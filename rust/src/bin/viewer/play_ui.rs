@@ -1158,23 +1158,40 @@ impl PlayUi {
                     }
                 }
                 if session.tied.is_empty() && !game.agenda.single_vote() {
+                    let commander = game.commander_unlocked(state, seat);
                     for (key, &owner) in &state.planet_owners {
                         if owner == seat
                             && !state.production.exhausted.contains(&(seat, key.1.clone()))
                         {
                             let influence =
                                 state.production.influence.get(key).copied().unwrap_or(0);
-                            if influence > 0 {
+                            if influence > 0 || (commander && game.players[seat].faction == "xxcha")
+                            {
                                 rows.push(row(
                                     format!(
-                                        "{} {} ({influence} votes)",
+                                        "{} {} ({} votes)",
                                         mark(self.form.payment.planets.contains(&key.1)),
-                                        key.1
+                                        key.1,
+                                        influence
+                                            + u16::from(
+                                                commander && game.players[seat].faction == "xxcha"
+                                            )
                                     ),
                                     Op::PayPlanet(key.1.clone(), 5),
                                 ));
                             }
                         }
+                    }
+                    if commander && game.players[seat].faction == "hacan" {
+                        let goods = self.form.payment.goods;
+                        rows.push(row(
+                            format!("Commander trade goods + ({goods})"),
+                            Op::Goods(5, 1),
+                        ));
+                        rows.push(row(
+                            format!("Commander trade goods - ({goods})"),
+                            Op::Goods(5, -1),
+                        ));
                     }
                 }
                 format!(
@@ -1587,12 +1604,13 @@ impl PlayUi {
                     let outcome = self.form.public.as_deref().ok_or("Choose a tied outcome")?;
                     game.break_agenda_tie(state, board, seat, outcome)
                 } else {
-                    game.cast_vote(
+                    game.cast_vote_with_goods(
                         state,
                         board,
                         seat,
                         self.form.public.as_deref(),
                         &self.form.payment.planets,
+                        self.form.payment.goods,
                     )
                 }
             })(),

@@ -2389,6 +2389,115 @@ fn agendas_exhaust_planets_resolve_laws_and_ready_after_second_vote() {
 }
 
 #[test]
+fn commanders_unlock_and_modify_agenda_votes() {
+    use std::collections::BTreeSet;
+    for faction in ["hacan", "xxcha"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let get = |name: &str| {
+            game.agenda
+                .deck
+                .iter()
+                .find(|c| c.alias == name)
+                .unwrap()
+                .clone()
+        };
+        game.agenda.deck = vec![get("mutiny"), get("economic_equality")];
+        enter_agenda(&board, &mut state, &mut game);
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.players[seat].faction = faction.into();
+        let key = state
+            .planet_owners
+            .iter()
+            .find(|(_, &s)| s == seat)
+            .unwrap()
+            .0
+            .clone();
+        if faction == "hacan" {
+            state.production.trade_goods.insert(seat, 10);
+            assert!(game.commander_unlocked(&state, seat));
+            assert!(game
+                .cast_vote_with_goods(&mut state, &board, seat, Some("for"), &BTreeSet::new(), 11)
+                .is_err());
+            game.cast_vote_with_goods(&mut state, &board, seat, Some("for"), &BTreeSet::new(), 3)
+                .unwrap();
+            assert_eq!(game.agenda.session.as_ref().unwrap().votes[0].votes, 6);
+            assert_eq!(state.production.trade_goods[&seat], 7);
+        } else {
+            state.production.influence.insert(key.clone(), 12);
+            assert!(game.commander_unlocked(&state, seat));
+            state.production.influence.insert(key.clone(), 0);
+            // Complete a game command while the condition is true to latch the unlock.
+            state.production.influence.insert(key.clone(), 12);
+            game.cast_vote(
+                &mut state,
+                &board,
+                seat,
+                Some("for"),
+                &[key.1.clone()].into(),
+            )
+            .unwrap();
+            assert_eq!(game.agenda.session.as_ref().unwrap().votes[0].votes, 13);
+            state.production.influence.insert(key.clone(), 0);
+            assert!(game.commander_unlocked(&state, seat));
+        }
+        assert!(game.commander_unlocked(&state, seat));
+        let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+        let (loaded, state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+        assert!(loaded.commander_unlocked(&state, seat));
+    }
+}
+
+#[test]
+fn xxcha_commander_can_vote_after_public_execution() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let get = |name: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == name)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![get("economic_equality"), get("execution")];
+    enter_agenda(&board, &mut state, &mut game);
+    let target = game.agenda.current(game.speaker).unwrap();
+    game.players[target].faction = "xxcha".into();
+    let key = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == target)
+        .unwrap()
+        .0
+        .clone();
+    state.production.influence.insert(key, 12);
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+            .unwrap();
+    }
+    game.break_agenda_tie(
+        &mut state,
+        &board,
+        game.speaker,
+        &format!("player:{target}"),
+    )
+    .unwrap();
+    assert!(game
+        .agenda
+        .session
+        .as_ref()
+        .unwrap()
+        .order
+        .contains(&target));
+    assert!(!game.agenda.cannot_vote.contains(&target));
+}
+
+#[test]
 fn public_execution_changes_speaker_and_skips_the_elected_vote() {
     use std::collections::BTreeSet;
     let Some((board, mut state, mut game)) = setup() else {
