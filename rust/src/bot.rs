@@ -808,6 +808,21 @@ impl Bot {
                 if self.expand(game, state, board, seat)? {
                     return Ok(true);
                 }
+                if game.can_use_winnu_hero(state, seat)
+                    && state.planet_owners.iter().any(|((h, _), &owner)| {
+                        owner == seat && board.get(*h).is_some_and(|tile| tile.id == "18")
+                    })
+                {
+                    game.component(
+                        state,
+                        board,
+                        Component::WinnuHero {
+                            card: 8,
+                            invited: vec![],
+                        },
+                    )?;
+                    return Ok(true);
+                }
                 if game.can_use_xxcha_agent(state, seat) {
                     let target = game
                         .xxcha_agent_planets(state)

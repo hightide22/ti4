@@ -281,6 +281,10 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    WinnuHero {
+        card: u8,
+        invited: Vec<Seat>,
+    },
     YssarilHero,
     NekroHero {
         system: Hex,
@@ -1861,6 +1865,29 @@ impl Game {
             }
         }
         match choice {
+            Component::WinnuHero { card, invited } => {
+                if !game.can_use_winnu_hero(&next, seat) || !(1..=8).contains(&card) {
+                    return Err("Reclamation unavailable");
+                }
+                let n = game.players.len();
+                let selected: BTreeSet<_> = invited.iter().copied().collect();
+                if selected.len() != invited.len() || selected.iter().any(|&s| s >= n || s == seat)
+                {
+                    return Err("Choose distinct other players");
+                }
+                game.strategy = Some(Strategy {
+                    card,
+                    owner: seat,
+                    actor: seat,
+                    primary: true,
+                    remaining: (1..n)
+                        .map(|offset| (seat + offset) % n)
+                        .filter(|s| selected.contains(s))
+                        .collect(),
+                    free_trade: BTreeSet::new(),
+                });
+                game.purged_heroes.insert(seat);
+            }
             Component::SignalJamming { system, target, .. } => {
                 if target == seat
                     || target >= game.players.len()

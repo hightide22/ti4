@@ -62,6 +62,7 @@ enum Mode {
 
 #[derive(Default)]
 struct Form {
+    winnu_card: Option<u8>,
     system: Option<Hex>,
     ready: Vec<String>,
     speaker: Option<Seat>,
@@ -90,6 +91,7 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    WinnuCard(u8),
     ReadOnly,
     StartingTechnology(Option<String>),
     StartingSecret(String),
@@ -1354,6 +1356,9 @@ impl PlayUi {
                 if game.can_use_yssaril_hero(state, seat) {
                     rows.push(row("Guild of Spies", Op::Component("yssaril_hero".into())));
                 }
+                if game.can_use_winnu_hero(state, seat) {
+                    rows.push(row("Reclamation", Op::Component("winnu_hero".into())));
+                }
                 if game.can_use_saar_hero(state, board, seat) {
                     rows.push(row(
                         "Captain of the First Fleet",
@@ -1440,6 +1445,33 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "winnu_hero" => {
+                        for card in 1..=8 {
+                            rows.push(row(
+                                format!(
+                                    "{} {}",
+                                    mark(self.form.winnu_card == Some(card)),
+                                    strategy_name(card)
+                                ),
+                                Op::WinnuCard(card),
+                            ));
+                        }
+                        for (other, player) in
+                            game.players.iter().enumerate().filter(|(s, _)| *s != seat)
+                        {
+                            rows.push(row(
+                                format!(
+                                    "{} Invite {}",
+                                    mark(self.form.free.contains(&other)),
+                                    player.faction
+                                ),
+                                Op::Free(other),
+                            ));
+                        }
+                        if self.form.winnu_card.is_some() {
+                            rows.push(row("Resolve strategy primary", Op::Submit));
+                        }
+                    }
                     "yssaril_hero" => {
                         rows.push(row("Each other player shows one action card", Op::Submit))
                     }
@@ -2133,6 +2165,7 @@ impl PlayUi {
                         "jolnar_hero" => "Genetic Memory",
                         "nekro_hero" => "Polymorphic Algorithm",
                         "yssaril_hero" => "Guild of Spies",
+                        "winnu_hero" => "Reclamation",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2758,6 +2791,10 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "winnu_hero" => self.form.winnu_card.map(|card| Component::WinnuHero {
+                        card,
+                        invited: self.form.free.clone(),
+                    }),
                     "yssaril_hero" => Some(Component::YssarilHero),
                     "nekro_hero" => self
                         .form
@@ -2992,6 +3029,9 @@ impl PlayUi {
             return;
         }
         match self.mode.clone() {
+            Mode::Component(ref id) if id == "winnu_hero" && game.strategy.is_some() => {
+                self.strategy_mode(game, state)
+            }
             Mode::Strategy if game.strategy.is_some() => self.strategy_mode(game, state),
             Mode::Strategy => self.mode(Mode::Idle),
             Mode::Score(seat, _) => self.advance_status(game, state, seat),
@@ -3011,6 +3051,7 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::WinnuCard(card) => self.form.winnu_card = Some(card),
             Op::ReadOnly => {}
             Op::StartingTechnology(alias) => {
                 if let Some((seat, _)) = game.starting_technology_choice(state) {

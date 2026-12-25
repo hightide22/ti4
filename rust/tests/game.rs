@@ -47,6 +47,65 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn winnu_hero_resolves_any_primary_and_only_invited_secondaries() {
+    use ti4_core::game::{Component, Payment};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let hero = game.turns.active();
+    let others: Vec<_> = (0..game.players.len()).filter(|&s| s != hero).collect();
+    game.players[hero].faction = "winnu".into();
+    game.players[hero]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    let used = game.turns.used(hero, 1);
+    assert!(game
+        .component(
+            &mut state,
+            &board,
+            Component::WinnuHero {
+                card: 1,
+                invited: vec![hero],
+            }
+        )
+        .is_err());
+    assert!(game.hero_unlocked(hero));
+    game.component(
+        &mut state,
+        &board,
+        Component::WinnuHero {
+            card: 1,
+            invited: vec![others[0]],
+        },
+    )
+    .unwrap();
+    assert_eq!(game.turns.used(hero, 1), used);
+    assert!(!game.hero_unlocked(hero));
+    assert_eq!(game.strategy.as_ref().unwrap().actor, hero);
+    let n = game.reinforcements(&state, hero).min(3) as u8;
+    game.resolve(
+        &mut state,
+        Choice::Leadership {
+            extra: 0,
+            payment: Payment::default(),
+            allocation: Allocation {
+                tactical: n,
+                ..Default::default()
+            },
+        },
+        &board,
+    )
+    .unwrap();
+    assert_eq!(game.strategy.as_ref().unwrap().actor, others[0]);
+    assert!(!game.strategy.as_ref().unwrap().primary);
+    game.decline().unwrap();
+    assert!(game.strategy.is_none());
+    assert_eq!(game.turns.actions_taken(), 1);
+    game.end_turn(&state).unwrap();
+}
+
+#[test]
 fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() {
     use ti4_core::tactical::Location;
     let Some((board, mut state, mut game)) = setup() else {
