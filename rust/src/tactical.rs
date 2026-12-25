@@ -163,6 +163,7 @@ pub struct Activation {
     invasion_cards_open: bool,
     ceasefire: Option<usize>,
     foresight_checked: bool,
+    irreversible: bool,
 }
 
 impl TacticalState {
@@ -248,6 +249,7 @@ impl TacticalState {
             invasion_cards_open: false,
             ceasefire: None,
             foresight_checked: false,
+            irreversible: false,
         })
     }
 
@@ -586,7 +588,8 @@ impl TacticalState {
         let mut unique = BTreeSet::new();
         for &id in passengers {
             let cargo = self.units.get(&id).ok_or("Unknown passenger")?;
-            if !unique.insert(id)
+            if id == ship
+                || !unique.insert(id)
                 || cargo.owner != activation.owner
                 || activation.moved.contains(&id)
                 || !matches!(cargo.kind, Kind::Fighter | Kind::Infantry | Kind::Mech)
@@ -636,6 +639,17 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub(crate) fn lock_cancel(&mut self) {
+        self.irreversible = true;
+    }
+
+    pub fn can_cancel(&self) -> bool {
+        !self.irreversible
+    }
+
+    pub(crate) fn forget_moved(&mut self, id: UnitId) {
+        self.moved.remove(&id);
+    }
     pub(crate) fn check_foresight(&mut self) -> bool {
         if self.foresight_checked {
             return false;

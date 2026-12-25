@@ -47,6 +47,89 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn tactical_gravity_rift_removes_ship_and_only_passengers_already_picked_up() {
+    use ti4_core::tactical::{Abilities, Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let (origin, destination, planet) = board
+        .tiles()
+        .find_map(|t| {
+            board.neighbors(t.position).find_map(|n| {
+                state
+                    .planets
+                    .get(&n.position)
+                    .and_then(|p| p.iter().next())
+                    .map(|p| (t.position, n.position, p.clone()))
+            })
+        })
+        .unwrap();
+    state.terrain.remove(&origin);
+    state.terrain.remove(&destination);
+    state.terrain.entry(origin).or_default().gravity_rift = true;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    ship.id = 99700;
+    ship.owner = seat;
+    ship.location = Location::Space(origin);
+    ship.capacity = 4;
+    ship.move_value = 2;
+    state.units.insert(ship.id, ship);
+    let mut ground = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    ground.owner = seat;
+    ground.id = 99701;
+    ground.location = Location::Space(origin);
+    state.units.insert(ground.id, ground.clone());
+    ground.id = 99702;
+    ground.location = Location::Planet {
+        system: destination,
+        planet: planet.clone(),
+    };
+    state.units.insert(ground.id, ground);
+    // Advance the deterministic generator until the next rift roll removes the ship.
+    for _ in 0..100 {
+        if game.clone().roll_d10() <= 3 {
+            break;
+        }
+        game.roll_d10();
+    }
+    let mut activation = game.activate(&mut state, &board, destination).unwrap();
+    let moved = game
+        .move_tactical_ship(
+            &mut state,
+            &board,
+            &mut activation,
+            99700,
+            &[99701, 99702],
+            &Abilities::default(),
+            false,
+        )
+        .unwrap();
+    assert!(moved.removed);
+    assert!(!activation.can_cancel());
+    assert!(!state.units.contains_key(&99700));
+    assert!(!state.units.contains_key(&99701));
+    assert_eq!(
+        state.units[&99702].location,
+        Location::Planet {
+            system: destination,
+            planet
+        }
+    );
+}
+
+#[test]
 fn relocation_heroes_validate_destinations_and_move_transport_atomically() {
     use ti4_core::{
         game::Component,

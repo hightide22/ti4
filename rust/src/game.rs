@@ -1255,9 +1255,12 @@ impl Game {
         }
         let seat = self.turns.active();
         let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
-        let activation = state.activate(board, seat, target)?;
+        let mut activation = state.activate(board, seat, target)?;
         state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
         self.queue_arborec_commander(state, seat, target);
+        if self.pending_resolution().is_some() {
+            activation.lock_cancel();
+        }
         Ok(activation)
     }
 

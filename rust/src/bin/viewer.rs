@@ -12,7 +12,7 @@ use ti4_core::{
     game::{Decks, Game},
     hex::Hex,
     production::Order,
-    tactical::{Activation, Kind, Location, TacticalState},
+    tactical::{Abilities, Activation, Kind, Location, TacticalState},
 };
 
 #[path = "viewer/indoctrination.rs"]
@@ -132,6 +132,7 @@ async fn main() {
     let sabotage_smoke = args.iter().any(|a| a == "--sabotage-smoke-test");
     let arborec_production_smoke = args.iter().any(|a| a == "--arborec-production-smoke-test");
     let relocation_hero_smoke = args.iter().any(|a| a == "--relocation-hero-smoke-test");
+    let rift_smoke = args.iter().any(|a| a == "--rift-smoke-test");
     let law_order_smoke = args.iter().any(|a| a == "--law-order-smoke-test");
     let keleres_commander_smoke = args.iter().any(|a| a == "--keleres-commander-smoke-test");
     let naalu_hero_smoke = args.iter().any(|a| a == "--naalu-hero-smoke-test");
@@ -305,6 +306,7 @@ async fn main() {
         || sabotage_smoke
         || arborec_production_smoke
         || relocation_hero_smoke
+        || rift_smoke
         || checks_smoke
         || revolution_smoke
         || ambush_smoke
@@ -881,7 +883,15 @@ async fn main() {
                 }
             }
         }
-        if is_key_pressed(KeyCode::C) && battle.is_none() && !combat_menu && !activation_locked {
+        if is_key_pressed(KeyCode::C) && activation.as_ref().is_some_and(|a| !a.can_cancel()) {
+            notice = "Movement has already resolved".into();
+        }
+        if is_key_pressed(KeyCode::C)
+            && battle.is_none()
+            && !combat_menu
+            && !activation_locked
+            && activation.as_ref().is_none_or(|a| a.can_cancel())
+        {
             if let Some(a) = activation.take() {
                 a.cancel(&mut tactical);
                 notice = "Activation cancelled".into();
@@ -992,6 +1002,11 @@ async fn main() {
                 if tactical.fleet_violation().is_some() {
                     play.show_fleet();
                     notice = "Return excess ships to reinforcements".into();
+                } else if game
+                    .as_mut()
+                    .is_some_and(|g| g.check_movement_capacity(&tactical, seat))
+                {
+                    notice = "Remove excess units before continuing".into();
                 } else if game
                     .as_mut()
                     .is_some_and(|g| g.open_foresight(&tactical, &board, a))
@@ -1326,7 +1341,20 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::M) && battle.is_none() {
             if let (Some(id), Some(a)) = (chosen_ship, activation.as_mut()) {
-                notice = match tactical.move_ship(&board, a, id, &cargo, &abilities, false) {
+                let result = if let Some(g) = game.as_mut() {
+                    g.move_tactical_ship(&mut tactical, &board, a, id, &cargo, &abilities, false)
+                        .map(|m| m.removed)
+                } else {
+                    tactical
+                        .move_ship(&board, a, id, &cargo, &abilities, false)
+                        .map(|_| false)
+                };
+                notice = match result {
+                    Ok(true) => {
+                        chosen_ship = None;
+                        cargo.clear();
+                        "Ship removed by gravity rift".into()
+                    }
                     Ok(_) => {
                         chosen_ship = None;
                         cargo.clear();
@@ -5418,6 +5446,73 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-ambush-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if rift_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Rift smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                seat = g.turns.active();
+                let (origin, target) = board
+                    .tiles()
+                    .find_map(|t| {
+                        board
+                            .neighbors(t.position)
+                            .next()
+                            .map(|n| (t.position, n.position))
+                    })
+                    .unwrap();
+                tactical.terrain.remove(&origin);
+                tactical.terrain.remove(&target);
+                tactical.terrain.entry(origin).or_default().gravity_rift = true;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.owner == seat && u.kind == Kind::Carrier)
+                    .unwrap()
+                    .clone();
+                ship.id = 99990;
+                ship.location = Location::Space(origin);
+                ship.move_value = 2;
+                tactical.units.insert(ship.id, ship);
+                for _ in 0..100 {
+                    if g.clone().roll_d10() <= 3 {
+                        break;
+                    }
+                    g.roll_d10();
+                }
+                let mut a = g.activate(&mut tactical, &board, target).unwrap();
+                let moved = g
+                    .move_tactical_ship(
+                        &mut tactical,
+                        &board,
+                        &mut a,
+                        99990,
+                        &[],
+                        &Abilities::default(),
+                        false,
+                    )
+                    .unwrap();
+                assert!(moved.removed && !a.can_cancel());
+                activation = Some(a);
+                notice = "Ship removed by gravity rift".into();
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-rift-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

@@ -6,6 +6,7 @@ use crate::{
     game::{Allocation, Choice, Component, Game, Payment, ResearchOrder, ScorePayment},
     hex::Hex,
     objectives,
+    resolution::{ResolutionChoice, ResolutionDecision},
     tactical::{Kind, Location, Seat, TacticalState},
     turns::Phase,
 };
@@ -1426,6 +1427,17 @@ impl Bot {
                 let Ok(mut activation) = next_game.activate(&mut next, board, target) else {
                     continue;
                 };
+                while let Some(ResolutionChoice::ArborecCommander { seat, .. }) =
+                    next_game.pending_resolution()
+                {
+                    let seat = *seat;
+                    next_game.resolve_choice(
+                        &mut next,
+                        board,
+                        seat,
+                        ResolutionDecision::Decline,
+                    )?;
+                }
                 // The baseline bot avoids entering systems with foreign units.
                 if (0..next_game.players.len())
                     .any(|other| other != seat && next.has_units_in(other, target))
@@ -1437,14 +1449,39 @@ impl Bot {
                     .copied()
                     .filter(|id| next.units[id].location != (Location::Cargo { carrier: ship.id }))
                     .collect();
-                if next
-                    .move_ship(board, &mut activation, ship.id, &pickup, &abilities, false)
+                if next_game
+                    .move_tactical_ship(
+                        &mut next,
+                        board,
+                        &mut activation,
+                        ship.id,
+                        &pickup,
+                        &abilities,
+                        false,
+                    )
                     .is_err()
                 {
                     continue;
                 }
                 if next.fleet_violation().is_some() {
                     continue;
+                }
+                if next_game.check_movement_capacity(&next, seat) {
+                    while let Some(ResolutionChoice::RemoveExcessCargo { seat, .. }) =
+                        next_game.pending_resolution()
+                    {
+                        let seat = *seat;
+                        let id = next
+                            .capacity_violation(seat)
+                            .and_then(|(_, ids)| ids.into_iter().next())
+                            .ok_or("No excess cargo")?;
+                        next_game.resolve_choice(
+                            &mut next,
+                            board,
+                            seat,
+                            ResolutionDecision::Unit(id),
+                        )?;
+                    }
                 }
                 if let Some(window) =
                     FireWindow::offense(&next, board, target, seat, next_game.players.len())

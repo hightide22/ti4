@@ -3,7 +3,7 @@ use crate::{
     board::Board,
     game::Game,
     hex::Hex,
-    tactical::{Kind, Location, Seat, TacticalState, UnitId},
+    tactical::{Abilities, Activation, Kind, Location, Seat, TacticalState, UnitId},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -14,6 +14,12 @@ pub struct ShipMove {
     pub destination: Hex,
     #[serde(default)]
     pub passengers: Vec<UnitId>,
+}
+
+#[derive(Debug)]
+pub struct TacticalMove {
+    pub path: Vec<Hex>,
+    pub removed: bool,
 }
 
 impl TacticalState {
@@ -68,6 +74,74 @@ impl TacticalState {
 }
 
 impl Game {
+    /// Open a capacity choice after all tactical ships have moved.
+    pub fn check_movement_capacity(&mut self, state: &TacticalState, seat: Seat) -> bool {
+        if self.pending_resolution().is_some() {
+            return true;
+        }
+        self.queue_capacity_check(state, seat);
+        self.pending_resolution().is_some()
+    }
+    /// Move a ship and resolve each gravity rift it leaves on the route.
+    pub fn move_tactical_ship(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        activation: &mut Activation,
+        ship: UnitId,
+        passengers: &[UnitId],
+        abilities: &Abilities,
+        gravity_drive: bool,
+    ) -> Result<TacticalMove, &'static str> {
+        let original: Vec<_> = passengers
+            .iter()
+            .filter_map(|id| state.units.get(id).map(|u| (*id, u.location.clone())))
+            .collect();
+        let path = state.move_ship(
+            board,
+            activation,
+            ship,
+            passengers,
+            abilities,
+            gravity_drive,
+        )?;
+        let mut removed_at = None;
+        for (index, h) in path.iter().enumerate().take(path.len().saturating_sub(1)) {
+            if state.terrain.get(h).is_some_and(|t| t.gravity_rift) {
+                activation.lock_cancel();
+                if self.roll_d10() <= 3 {
+                    removed_at = Some(index);
+                    break;
+                }
+            }
+        }
+        if let Some(index) = removed_at {
+            state.units.remove(&ship);
+            for (id, location) in original {
+                let pickup = match &location {
+                    Location::Space(h) | Location::Planet { system: h, .. } => {
+                        path.iter().position(|p| p == h)
+                    }
+                    Location::Cargo { .. } => None,
+                };
+                if pickup.is_some_and(|p| p > index) {
+                    if let Some(unit) = state.units.get_mut(&id) {
+                        unit.location = location;
+                    }
+                    activation.forget_moved(id);
+                } else {
+                    state.units.remove(&id);
+                }
+            }
+            state
+                .units
+                .retain(|_, u| u.location != (Location::Cargo { carrier: ship }));
+        }
+        Ok(TacticalMove {
+            path,
+            removed: removed_at.is_some(),
+        })
+    }
     pub fn can_relocate_to(
         &self,
         state: &TacticalState,
