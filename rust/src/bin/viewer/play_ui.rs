@@ -1273,6 +1273,9 @@ impl PlayUi {
                 if game.players[seat].faction == "sol" {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
                 }
+                if game.can_use_sol_hero(state, seat) {
+                    rows.push(row("Federation Hero", Op::Component("sol_hero".into())));
+                }
                 if game.players[seat].faction == "muaat"
                     && game.players[seat].strategic > 0
                     && game.can_use_faction_ability(seat)
@@ -1353,6 +1356,12 @@ impl PlayUi {
             Mode::Component(id) => {
                 let seat = game.turns.active();
                 match id.as_str() {
+                    "sol_hero" => {
+                        rows.push(row(
+                            "Remove your command tokens and purge Jace X",
+                            Op::Submit,
+                        ));
+                    }
                     "fabrication" => {
                         if let Some(fragments) = game.exploration.fragments.get(&seat) {
                             for (index, fragment) in fragments.iter().enumerate() {
@@ -1925,6 +1934,7 @@ impl PlayUi {
                         "orbital" => "Orbital Drop",
                         "forge" => "Star Forge",
                         "fabrication" => "Fabrication",
+                        "sol_hero" => "Federation Hero",
                         _ => id,
                     });
                 format!("Component action | {title}")
@@ -2541,6 +2551,7 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    "sol_hero" => Some(Component::SolHero),
                     "fabrication" => Some(Component::Fabrication {
                         fragments: self.form.fragments.clone(),
                         allocation: self.form.allocation,

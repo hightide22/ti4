@@ -677,6 +677,18 @@ impl Bot {
                         return Ok(true);
                     }
                 }
+                if game.turns.actions_taken() == 0
+                    && game.can_use_sol_hero(state, seat)
+                    && state
+                        .tokens
+                        .values()
+                        .filter(|tokens| tokens.contains(&seat))
+                        .count()
+                        >= 3
+                {
+                    game.component(state, board, Component::SolHero)?;
+                    return Ok(true);
+                }
                 if game.turns.actions_taken() > 0 {
                     game.end_turn(state)?;
                     return Ok(true);

@@ -281,6 +281,7 @@ pub enum Choice {
 
 #[derive(Debug, Clone)]
 pub enum Component {
+    SolHero,
     AncientBurialSites {
         card: String,
         target: Seat,
@@ -453,6 +454,8 @@ pub struct Game {
     #[serde(default)]
     pub(crate) exhausted_agents: BTreeSet<Seat>,
     #[serde(default)]
+    pub(crate) purged_heroes: BTreeSet<Seat>,
+    #[serde(default)]
     pub(crate) nekro_singularity_used: BTreeSet<Seat>,
     #[serde(default)]
     pub(crate) pending_antivirus: Option<usize>,
@@ -608,6 +611,7 @@ impl Game {
             custodians_removed: false,
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
+            purged_heroes: BTreeSet::new(),
             nekro_singularity_used: BTreeSet::new(),
             pending_antivirus: None,
             pending_foresight: None,
@@ -2299,6 +2303,16 @@ impl Game {
                 for h in systems {
                     Self::place_unit(&mut next, seat, Kind::Fighter, Location::Space(h))?;
                 }
+            }
+            Component::SolHero => {
+                if !game.can_use_sol_hero(&next, seat) {
+                    return Err("Federation Hero unavailable");
+                }
+                for tokens in next.tokens.values_mut() {
+                    tokens.remove(&seat);
+                }
+                next.tokens.retain(|_, tokens| !tokens.is_empty());
+                game.purged_heroes.insert(seat);
             }
             Component::OrbitalDrop { system, planet } => {
                 if !game.can_use_faction_ability(seat)

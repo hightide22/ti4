@@ -3690,6 +3690,41 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn sol_hero_removes_only_its_tokens_and_stays_purged_after_loading() {
+    use ti4_core::game::Component;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let other = (seat + 1) % game.players.len();
+    game.players[seat].faction = "sol".into();
+    let system = board.tiles().next().unwrap().position;
+    state
+        .tokens
+        .entry(system)
+        .or_default()
+        .extend([seat, other]);
+    assert!(!game.can_use_sol_hero(&state, seat));
+    assert!(game
+        .component(&mut state, &board, Component::SolHero)
+        .is_err());
+    game.players[seat]
+        .scored_public
+        .extend(["a".into(), "b".into(), "c".into()]);
+    assert!(game.can_use_sol_hero(&state, seat));
+    game.component(&mut state, &board, Component::SolHero)
+        .unwrap();
+    assert!(!state.tokens.values().any(|tokens| tokens.contains(&seat)));
+    assert!(state.tokens[&system].contains(&other));
+    let save = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (loaded, mut loaded_state) = ti4_core::save::decode(&board, &save).unwrap();
+    loaded_state.tokens.entry(system).or_default().insert(seat);
+    assert!(!loaded.hero_unlocked(seat));
+    assert!(!loaded.can_use_sol_hero(&loaded_state, seat));
+}
+
+#[test]
 fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
     use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
     let Some((board, mut state, mut game)) = setup() else {

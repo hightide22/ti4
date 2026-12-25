@@ -9,6 +9,22 @@ use crate::{
 };
 
 impl Game {
+    pub fn hero_unlocked(&self, seat: Seat) -> bool {
+        self.players
+            .get(seat)
+            .is_some_and(|p| p.scored_public.len() + p.scored_secrets.len() >= 3)
+            && !self.purged_heroes.contains(&seat)
+    }
+
+    pub fn can_use_sol_hero(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "sol")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && self.hero_unlocked(seat)
+            && state.tokens.values().any(|tokens| tokens.contains(&seat))
+    }
+
     /// Political Data Nexus is active after three scored objectives.
     /// Status scoring is simultaneous, so refresh it after that scoring step.
     pub(crate) fn refresh_heroes(&self, state: &mut TacticalState) {
