@@ -249,6 +249,10 @@ pub enum DirectiveChoice {
         seat: Seat,
         ship: u64,
     },
+    NaazAgent {
+        seat: Seat,
+        target: Seat,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -281,6 +285,7 @@ impl DirectiveChoice {
             | Self::RiderCommands { seat, .. }
             | Self::NekroAgent { seat }
             | Self::ArborecAgent { seat, .. }
+            | Self::NaazAgent { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
     }
@@ -1240,6 +1245,28 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         match (choice, decision) {
+            (
+                DirectiveChoice::NaazAgent { target, .. },
+                DirectiveDecision::Planet(system, planet),
+            ) => {
+                if !game
+                    .naaz_agent_planets(&next, target)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Choose a planet controlled by the target player");
+                }
+                let traits = next.planet_info[&(system, planet.clone())]
+                    .trait_name
+                    .clone()
+                    .ok_or("Planet has no trait")?;
+                game.exhausted_agents.insert(seat);
+                game.exploration
+                    .explore_planet(target, system, planet, &traits, &mut game.rng);
+                game.agenda.directives.pop_front();
+            }
+            (DirectiveChoice::NaazAgent { .. }, DirectiveDecision::Decline) => {
+                game.agenda.directives.pop_front();
+            }
             (DirectiveChoice::ArborecAgent { ship, .. }, DirectiveDecision::ReplaceShip(kind)) => {
                 if !game.arborec_replacements(&next, ship).contains(&kind) {
                     return Err("Invalid ship replacement");

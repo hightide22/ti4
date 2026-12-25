@@ -728,6 +728,16 @@ impl PlayUi {
                 if let Some(choice) = game.pending_directive() {
                     let seat = choice.seat();
                     match choice {
+                        DirectiveChoice::NaazAgent { target, .. } => {
+                            for (system, planet) in game.naaz_agent_planets(state, *target) {
+                                rows.push(row(
+                                    format!("Let seat {} explore {planet}", target + 1),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            rows.push(row("Keep agent ready", Op::DirectiveGain(None)));
+                            format!("Seat {} | Garv and Gunn", seat + 1)
+                        }
                         DirectiveChoice::ArborecAgent { ship, .. } => {
                             for kind in game.arborec_replacements(state, *ship) {
                                 rows.push(row(

@@ -182,6 +182,18 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                DirectiveChoice::NaazAgent { target, .. } => {
+                    if *target == seat {
+                        game.naaz_agent_planets(state, *target)
+                            .into_iter()
+                            .next()
+                            .map_or(DirectiveDecision::Decline, |(h, p)| {
+                                DirectiveDecision::Planet(h, p)
+                            })
+                    } else {
+                        DirectiveDecision::Decline
+                    }
+                }
                 DirectiveChoice::ArborecAgent { ship, .. } => {
                     let current = state
                         .units

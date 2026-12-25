@@ -164,7 +164,9 @@ async fn main() {
     let xxcha_agent_smoke = args.iter().any(|a| a == "--xxcha-agent-smoke-test");
     let nekro_agent_smoke = args.iter().any(|a| a == "--nekro-agent-smoke-test");
     let arborec_agent_smoke = args.iter().any(|a| a == "--arborec-agent-smoke-test");
-    let agent_smoke = xxcha_agent_smoke
+    let naaz_agent_smoke = args.iter().any(|a| a == "--naaz-agent-smoke-test");
+    let agent_smoke = naaz_agent_smoke
+        || xxcha_agent_smoke
         || nekro_agent_smoke
         || arborec_agent_smoke
         || args.iter().any(|a| a == "--agent-smoke-test");
@@ -3819,7 +3821,23 @@ async fn main() {
                 }
                 let owner = g.turns.active();
                 play = play_ui::PlayUi::default();
-                if arborec_agent_smoke {
+                if naaz_agent_smoke {
+                    let naaz = (owner + 1) % g.players.len();
+                    g.players[naaz].faction = "naaz".into();
+                    let planet = tactical
+                        .planet_info
+                        .iter()
+                        .find_map(|(key, info)| {
+                            (!info.blocked
+                                && info.trait_name.as_ref().is_some_and(|t| !t.is_empty()))
+                            .then(|| key.clone())
+                        })
+                        .unwrap();
+                    tactical.planet_owners.insert(planet, owner);
+                    let card = g.turns.cards(owner).unwrap()[0];
+                    g.turns.use_strategy(card, false).unwrap();
+                    g.end_turn(&tactical).unwrap();
+                } else if arborec_agent_smoke {
                     g.players[owner].faction = "arborec".into();
                     play.show_arborec_agent(owner);
                 } else if nekro_agent_smoke {
@@ -3847,7 +3865,9 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data().export_png(
                     &directory
-                        .join(if arborec_agent_smoke {
+                        .join(if naaz_agent_smoke {
+                            "rust-naaz-agent-smoke.png"
+                        } else if arborec_agent_smoke {
                             "rust-arborec-agent-smoke.png"
                         } else if nekro_agent_smoke {
                             "rust-nekro-agent-smoke.png"

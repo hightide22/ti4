@@ -3426,6 +3426,7 @@ impl Game {
                 .collect();
         }
         self.traded_with.clear();
+        self.queue_naaz_agent(state, seat);
         Ok(())
     }
 

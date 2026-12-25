@@ -3690,6 +3690,73 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn naaz_agent_explores_the_ending_players_planet_and_exhausts_only_when_used() {
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let naaz = (active + 1) % game.players.len();
+    game.players[naaz].faction = "naaz".into();
+    let planet = state
+        .planet_info
+        .iter()
+        .find_map(|(key, info)| {
+            (!board.is_home_system(key.0)
+                && info.trait_name.as_ref().is_some_and(|t| !t.is_empty())
+                && !info.blocked)
+                .then(|| key.clone())
+        })
+        .unwrap();
+    state.planet_owners.insert(planet.clone(), active);
+    let card = game.turns.cards(active).unwrap()[0];
+    game.turns.use_strategy(card, false).unwrap();
+    game.end_turn(&state).unwrap();
+    assert!(
+        matches!(game.pending_directive(), Some(DirectiveChoice::NaazAgent { seat, target }) if *seat == naaz && *target == active)
+    );
+    let mut declined = game.clone();
+    let mut declined_state = state.clone();
+    declined
+        .resolve_directive(
+            &mut declined_state,
+            &board,
+            naaz,
+            DirectiveDecision::Decline,
+        )
+        .unwrap();
+    let next_active = declined.turns.active();
+    declined_state
+        .planet_owners
+        .insert(planet.clone(), next_active);
+    let card = declined.turns.cards(next_active).unwrap()[0];
+    declined.turns.use_strategy(card, false).unwrap();
+    declined.end_turn(&declined_state).unwrap();
+    assert!(
+        matches!(declined.pending_directive(), Some(DirectiveChoice::NaazAgent { seat, target }) if *seat == naaz && *target == next_active)
+    );
+    assert!(game
+        .resolve_directive(
+            &mut state,
+            &board,
+            naaz,
+            DirectiveDecision::Planet(planet.0, "invalid".into())
+        )
+        .is_err());
+    let count = game.exploration.pending.len();
+    game.resolve_directive(
+        &mut state,
+        &board,
+        naaz,
+        DirectiveDecision::Planet(planet.0, planet.1),
+    )
+    .unwrap();
+    assert!(game.exploration.pending.len() > count || !game.exploration.trait_choices.is_empty());
+    assert!(game.pending_directive().is_none());
+}
+
+#[test]
 fn arborec_agent_allows_the_ship_owner_to_replace_with_an_eligible_ship() {
     use ti4_core::agenda::DirectiveDecision;
     use ti4_core::tactical::Kind;

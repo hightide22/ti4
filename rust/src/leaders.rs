@@ -375,6 +375,37 @@ impl Game {
         Ok(())
     }
 
+    pub fn naaz_agent_planets(
+        &self,
+        state: &TacticalState,
+        target: Seat,
+    ) -> Vec<(crate::hex::Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == target
+                    && state.planet_info.get(key).is_some_and(|p| {
+                        !p.blocked && p.trait_name.as_ref().is_some_and(|t| !t.is_empty())
+                    }))
+                .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub(crate) fn queue_naaz_agent(&mut self, state: &TacticalState, target: Seat) {
+        let Some(seat) = self.players.iter().position(|p| p.faction == "naaz") else {
+            return;
+        };
+        if !self.exhausted_agents.contains(&seat)
+            && !self.naaz_agent_planets(state, target).is_empty()
+        {
+            self.agenda
+                .directives
+                .push_back(crate::agenda::DirectiveChoice::NaazAgent { seat, target });
+        }
+    }
+
     /// A commander stays unlocked after its condition has been met.
     pub fn commander_unlocked(&self, state: &TacticalState, seat: Seat) -> bool {
         let Some(player) = self.players.get(seat) else {
