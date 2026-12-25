@@ -238,6 +238,102 @@ fn argent_zeal_votes_first_and_adds_votes_only_when_casting() {
     );
 }
 
+#[test]
+fn agenda_directives_wait_for_each_player_before_advancing() {
+    use std::collections::BTreeSet;
+    use ti4_core::agenda::{DirectiveChoice, DirectiveDecision, TokenPool};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![card("rearmament"), card("cladenstine")];
+    enter_agenda(&board, &mut state, &mut game);
+    let vote = |game: &mut Game, state: &mut ti4_core::tactical::TacticalState| {
+        let number = game.agenda.session.as_ref().unwrap().number;
+        let (first, planet) = loop {
+            let first = game.agenda.current(game.speaker).unwrap();
+            let planet = state.planet_owners.iter().find_map(|(k, &s)| {
+                (s == first
+                    && state.production.influence.get(k).copied().unwrap_or(0) > 0
+                    && !state.production.exhausted.contains(&(first, k.1.clone())))
+                .then(|| k.1.clone())
+            });
+            if let Some(planet) = planet {
+                break (first, planet);
+            }
+            game.cast_vote(state, &board, first, None, &BTreeSet::new())
+                .unwrap();
+        };
+        game.cast_vote(state, &board, first, Some("for"), &[planet].into())
+            .unwrap();
+        while game
+            .agenda
+            .session
+            .as_ref()
+            .is_some_and(|s| s.number == number)
+        {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+    };
+    vote(&mut game, &mut state);
+    assert!(game.agenda.session.is_none());
+    assert_eq!(game.agenda.advance_after_directives, Some(1));
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (mut game, mut state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    while let Some(choice) = game.pending_directive().cloned() {
+        let DirectiveChoice::RemoveTokens { seat, .. } = choice else {
+            panic!("Unexpected directive");
+        };
+        assert!(game
+            .resolve_directive(
+                &mut state,
+                &board,
+                (seat + 1) % game.players.len(),
+                DirectiveDecision::Token(TokenPool::Tactical)
+            )
+            .is_err());
+        let pool = if game.players[seat].strategic > 0 {
+            TokenPool::Strategic
+        } else if state.reserves.get(&seat).copied().unwrap_or(0) > 0 {
+            TokenPool::Tactical
+        } else {
+            TokenPool::Fleet
+        };
+        game.resolve_directive(&mut state, &board, seat, DirectiveDecision::Token(pool))
+            .unwrap();
+    }
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+    vote(&mut game, &mut state);
+    assert_eq!(game.agenda.advance_after_directives, Some(2));
+    while let Some(choice) = game.pending_directive().cloned() {
+        let DirectiveChoice::PlaceMech { seat } = choice else {
+            panic!("Unexpected directive");
+        };
+        let (system, planet) = game
+            .directive_mech_targets(&state, &board, seat)
+            .into_iter()
+            .next()
+            .unwrap();
+        game.resolve_directive(
+            &mut state,
+            &board,
+            seat,
+            DirectiveDecision::Planet(system, planet),
+        )
+        .unwrap();
+    }
+    assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
+}
+
 fn legacy_agenda(alias: &str) -> ti4_core::agenda::Card {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

@@ -8,7 +8,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     fs,
     path::Path,
 };
@@ -58,6 +58,8 @@ const SUPPORTED: &[&str] = &[
     "execution",
     "constitution",
     "abolishment",
+    "cladenstine",
+    "rearmament",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -104,6 +106,32 @@ pub struct Vote {
     pub votes: u32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub enum TokenPool {
+    Tactical,
+    Fleet,
+    Strategic,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum DirectiveChoice {
+    RemoveTokens { seat: Seat, remaining: u8 },
+    PlaceMech { seat: Seat },
+}
+
+impl DirectiveChoice {
+    pub fn seat(&self) -> Seat {
+        match *self {
+            Self::RemoveTokens { seat, .. } | Self::PlaceMech { seat } => seat,
+        }
+    }
+}
+
+pub enum DirectiveDecision {
+    Token(TokenPool),
+    Planet(Hex, String),
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Session {
     pub card: Card,
@@ -127,6 +155,10 @@ pub struct State {
     pub cannot_vote: BTreeSet<Seat>,
     #[serde(default)]
     pub exhaust_homes: bool,
+    #[serde(default)]
+    pub directives: VecDeque<DirectiveChoice>,
+    #[serde(default)]
+    pub advance_after_directives: Option<u8>,
 }
 
 impl State {
@@ -200,6 +232,116 @@ impl State {
 }
 
 impl Game {
+    pub fn pending_directive(&self) -> Option<&DirectiveChoice> {
+        self.agenda.directives.front()
+    }
+
+    pub fn directive_mech_targets(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Vec<(Hex, String)> {
+        if state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind == Kind::Mech)
+            .count()
+            >= 4
+        {
+            return Vec::new();
+        }
+        let Some(player) = self.players.get(seat) else {
+            return Vec::new();
+        };
+        let home = if player.faction == "ghost" {
+            board.tiles().find(|t| t.id == "51").map(|t| t.position)
+        } else {
+            board
+                .tiles()
+                .find(|t| t.faction.as_deref() == Some(player.faction.as_str()))
+                .map(|t| t.position)
+        };
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && Some(key.0) == home
+                    && !state.planet_info.get(key).is_some_and(|p| p.blocked))
+                .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub fn resolve_directive(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        decision: DirectiveDecision,
+    ) -> Result<(), &'static str> {
+        let choice = self
+            .pending_directive()
+            .ok_or("No directive pending")?
+            .clone();
+        if choice.seat() != seat {
+            return Err("It is not this player's directive");
+        }
+        let mut game = self.clone();
+        let mut next = state.clone();
+        match (choice, decision) {
+            (DirectiveChoice::RemoveTokens { remaining, .. }, DirectiveDecision::Token(pool)) => {
+                match pool {
+                    TokenPool::Tactical => {
+                        let n = next.reserves.entry(seat).or_default();
+                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Strategic => {
+                        let n = &mut game.players[seat].strategic;
+                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                    TokenPool::Fleet => {
+                        let n = next.production.fleet_supply.entry(seat).or_default();
+                        *n = n.checked_sub(1).ok_or("Token pool is empty")?;
+                    }
+                }
+                if remaining > 1 {
+                    *game.agenda.directives.front_mut().unwrap() = DirectiveChoice::RemoveTokens {
+                        seat,
+                        remaining: remaining - 1,
+                    };
+                } else {
+                    game.agenda.directives.pop_front();
+                }
+            }
+            (DirectiveChoice::PlaceMech { .. }, DirectiveDecision::Planet(system, planet)) => {
+                if !game
+                    .directive_mech_targets(&next, board, seat)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Invalid mech destination");
+                }
+                Self::place_unit(
+                    &mut next,
+                    seat,
+                    Kind::Mech,
+                    Location::Planet { system, planet },
+                )?;
+                game.agenda.directives.pop_front();
+            }
+            _ => return Err("Invalid directive choice"),
+        }
+        if game.agenda.directives.is_empty() {
+            if let Some(number) = game.agenda.advance_after_directives.take() {
+                game.finish_agenda(&mut next, board, number)?;
+            }
+        }
+        game.refresh_commanders(&next);
+        *self = game;
+        *state = next;
+        Ok(())
+    }
     /// Discard a law and remove its ongoing effects. One-time effects remain.
     pub(crate) fn repeal_law(
         &mut self,
@@ -534,6 +676,48 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "cladenstine" => {
+                for seat in 0..self.players.len() {
+                    if outcome == "for" {
+                        let available = u16::from(*state.reserves.get(&seat).unwrap_or(&0))
+                            + *state.production.fleet_supply.get(&seat).unwrap_or(&0)
+                            + u16::from(self.players[seat].strategic);
+                        if available > 0 {
+                            self.agenda
+                                .directives
+                                .push_back(DirectiveChoice::RemoveTokens {
+                                    seat,
+                                    remaining: available.min(2) as u8,
+                                });
+                        }
+                    } else {
+                        let fleet = state.production.fleet_supply.entry(seat).or_default();
+                        *fleet = fleet.saturating_sub(1);
+                    }
+                }
+            }
+            "rearmament" => {
+                for seat in 0..self.players.len() {
+                    if outcome == "for" {
+                        if !self.directive_mech_targets(state, board, seat).is_empty() {
+                            self.agenda
+                                .directives
+                                .push_back(DirectiveChoice::PlaceMech { seat });
+                        }
+                    } else {
+                        let mechs: Vec<_> = state
+                            .units
+                            .values()
+                            .filter(|u| u.owner == seat && u.kind == Kind::Mech)
+                            .map(|u| (u.id, u.location.clone()))
+                            .collect();
+                        for (id, location) in mechs {
+                            state.units.remove(&id);
+                            Self::place_unit(state, seat, Kind::Infantry, location)?;
+                        }
+                    }
+                }
+            }
             "execution" => {
                 let seat = elected.ok_or("Missing elected player")?;
                 self.discard_actions(seat);
@@ -898,7 +1082,20 @@ impl Game {
             self.winner = Some(seat);
             return Ok(());
         }
-        if session.number == 1 {
+        if !self.agenda.directives.is_empty() {
+            self.agenda.advance_after_directives = Some(session.number);
+            return Ok(());
+        }
+        self.finish_agenda(state, board, session.number)
+    }
+
+    fn finish_agenda(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        number: u8,
+    ) -> Result<(), &'static str> {
+        if number == 1 {
             self.open_agenda(board, 2)?;
         } else {
             state.production.exhausted.clear();

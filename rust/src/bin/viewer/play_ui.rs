@@ -28,6 +28,7 @@ enum Mode {
     CyberneticEnhancements,
     TurnNote,
     PeaceAccords,
+    Directive,
     Pillage,
     PoliticalSecret,
     Terraform(usize),
@@ -98,6 +99,8 @@ enum Op {
     CyberneticEnhancements(bool),
     TurnNote(bool, Option<(Hex, String)>, Option<usize>),
     PeaceAccords(Option<(Hex, String)>),
+    DirectiveToken(ti4_core::agenda::TokenPool),
+    DirectivePlanet(Hex, String),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
     PoliticalSecret(bool),
@@ -536,6 +539,61 @@ impl PlayUi {
                     format!("Seat {} | Pillage seat {}", mentak + 1, victim + 1)
                 } else {
                     "Pillage".into()
+                }
+            }
+            Mode::Directive => {
+                use ti4_core::agenda::{DirectiveChoice, TokenPool};
+                if let Some(choice) = game.pending_directive() {
+                    let seat = choice.seat();
+                    match choice {
+                        DirectiveChoice::RemoveTokens { remaining, .. } => {
+                            for (name, count, pool) in [
+                                (
+                                    "Tactical",
+                                    u16::from(state.reserves.get(&seat).copied().unwrap_or(0)),
+                                    TokenPool::Tactical,
+                                ),
+                                (
+                                    "Fleet",
+                                    state
+                                        .production
+                                        .fleet_supply
+                                        .get(&seat)
+                                        .copied()
+                                        .unwrap_or(0),
+                                    TokenPool::Fleet,
+                                ),
+                                (
+                                    "Strategic",
+                                    u16::from(game.players[seat].strategic),
+                                    TokenPool::Strategic,
+                                ),
+                            ] {
+                                if count > 0 {
+                                    rows.push(row(
+                                        format!("Remove {name} token ({count})"),
+                                        Op::DirectiveToken(pool),
+                                    ));
+                                }
+                            }
+                            format!(
+                                "Seat {} | Clandestine Operations | Remove {remaining} tokens",
+                                seat + 1
+                            )
+                        }
+                        DirectiveChoice::PlaceMech { .. } => {
+                            for (system, planet) in game.directive_mech_targets(state, board, seat)
+                            {
+                                rows.push(row(
+                                    format!("Place mech on {planet}"),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            format!("Seat {} | Rearmament Agreement", seat + 1)
+                        }
+                    }
+                } else {
+                    "Agenda directive".into()
                 }
             }
             Mode::PeaceAccords => {
@@ -2242,6 +2300,32 @@ impl PlayUi {
                     }
                 }
             }
+            Op::DirectiveToken(pool) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Token(pool),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectivePlanet(system, planet) => {
+                if let Some(seat) = game.pending_directive().map(|c| c.seat()) {
+                    match game.resolve_directive(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::agenda::DirectiveDecision::Planet(system, planet),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::PeaceAccords(target) => {
                 if let Some(seat) = game.pending_peace_accords() {
                     match game.resolve_peace_accords(state, board, seat, target) {
@@ -2502,6 +2586,9 @@ impl PlayUi {
         if game.pending_peace_accords().is_some() && !matches!(self.mode, Mode::PeaceAccords) {
             self.mode(Mode::PeaceAccords);
         }
+        if game.pending_directive().is_some() && !matches!(self.mode, Mode::Directive) {
+            self.mode(Mode::Directive);
+        }
         if game.pending_pillage().is_some() && !matches!(self.mode, Mode::Pillage) {
             self.mode(Mode::Pillage);
         }
@@ -2638,6 +2725,7 @@ impl PlayUi {
                 | Mode::CyberneticEnhancements
                 | Mode::TurnNote
                 | Mode::PeaceAccords
+                | Mode::Directive
                 | Mode::Pillage
                 | Mode::PoliticalSecret
                 | Mode::ExploreTrait => {}
@@ -2669,6 +2757,7 @@ impl PlayUi {
                         | Mode::CyberneticEnhancements
                         | Mode::TurnNote
                         | Mode::PeaceAccords
+                        | Mode::Directive
                         | Mode::Pillage
                         | Mode::PoliticalSecret
                         | Mode::ExploreTrait

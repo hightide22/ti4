@@ -129,6 +129,7 @@ async fn main() {
     let agenda_smoke = args.iter().any(|a| a == "--agenda-smoke-test");
     let commander_vote_smoke = args.iter().any(|a| a == "--commander-vote-smoke-test");
     let zeal_smoke = args.iter().any(|a| a == "--zeal-smoke-test");
+    let directive_smoke = args.iter().any(|a| a == "--directive-smoke-test");
     let agent_smoke = args.iter().any(|a| a == "--agent-smoke-test");
     let winnu_smoke = args.iter().any(|a| a == "--winnu-commander-smoke-test");
     let support_smoke = args.iter().any(|a| a == "--support-smoke-test");
@@ -218,6 +219,7 @@ async fn main() {
         || agenda_smoke
         || commander_vote_smoke
         || zeal_smoke
+        || directive_smoke
         || agent_smoke
         || winnu_smoke
         || support_smoke
@@ -3989,7 +3991,8 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if agenda_smoke || commander_vote_smoke || political_smoke || zeal_smoke {
+        if agenda_smoke || commander_vote_smoke || political_smoke || zeal_smoke || directive_smoke
+        {
             frames += 1;
             if frames == 3 {
                 let g = game
@@ -4035,7 +4038,14 @@ async fn main() {
                     .agenda
                     .deck
                     .iter()
-                    .position(|c| c.alias == "economic_equality")
+                    .position(|c| {
+                        c.alias
+                            == if directive_smoke {
+                                "cladenstine"
+                            } else {
+                                "economic_equality"
+                            }
+                    })
                     .unwrap();
                 let card = g.agenda.deck.remove(i);
                 g.agenda.deck.push(card);
@@ -4050,6 +4060,26 @@ async fn main() {
                     note.holder = 1;
                 }
                 g.next_round(&board).unwrap();
+                if directive_smoke {
+                    let first = g.agenda.current(g.speaker).unwrap();
+                    let planet = tactical
+                        .planet_owners
+                        .iter()
+                        .find_map(|(key, &owner)| {
+                            (owner == first
+                                && tactical.production.influence.get(key).copied().unwrap_or(0) > 0)
+                                .then(|| key.1.clone())
+                        })
+                        .unwrap();
+                    g.cast_vote(&mut tactical, &board, first, Some("for"), &[planet].into())
+                        .unwrap();
+                    while g.agenda.session.is_some() {
+                        let seat = g.agenda.current(g.speaker).unwrap();
+                        g.cast_vote(&mut tactical, &board, seat, None, &Default::default())
+                            .unwrap();
+                    }
+                    assert!(g.pending_directive().is_some());
+                }
                 if commander_vote_smoke {
                     let seat = g.agenda.current(g.speaker).unwrap();
                     g.players[seat].faction = "hacan".into();
@@ -4064,6 +4094,8 @@ async fn main() {
                     &directory
                         .join(if political_smoke {
                             "rust-political-secret-smoke.png"
+                        } else if directive_smoke {
+                            "rust-directive-smoke.png"
                         } else if zeal_smoke {
                             "rust-zeal-smoke.png"
                         } else if commander_vote_smoke {

@@ -153,6 +153,35 @@ impl Bot {
         if game.winner.is_some() {
             return Ok(false);
         }
+        if let Some(choice) = game.pending_directive() {
+            use crate::agenda::{DirectiveChoice, DirectiveDecision, TokenPool};
+            let seat = choice.seat();
+            if seat == human {
+                return Ok(false);
+            }
+            let decision = match choice {
+                DirectiveChoice::RemoveTokens { .. } => {
+                    let pool = if game.players[seat].strategic > 0 {
+                        TokenPool::Strategic
+                    } else if state.reserves.get(&seat).copied().unwrap_or(0) > 0 {
+                        TokenPool::Tactical
+                    } else {
+                        TokenPool::Fleet
+                    };
+                    DirectiveDecision::Token(pool)
+                }
+                DirectiveChoice::PlaceMech { .. } => {
+                    let (h, p) = game
+                        .directive_mech_targets(state, board, seat)
+                        .into_iter()
+                        .next()
+                        .ok_or("No mech destination")?;
+                    DirectiveDecision::Planet(h, p)
+                }
+            };
+            game.resolve_directive(state, board, seat, decision)?;
+            return Ok(true);
+        }
         if let Some(seat) = game.pending_peace_accords() {
             if seat == human {
                 return Ok(false);
