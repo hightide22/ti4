@@ -8900,6 +8900,84 @@ fn mentak_commander_requires_a_space_victory_and_opponent_chooses_the_note() {
 }
 
 #[test]
+fn activation_triggers_eres_siphons_and_neuroglaive_before_movement() {
+    use ti4_core::tactical::{Abilities, Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let enemy = (active + 1) % game.players.len();
+    let target = board
+        .tiles()
+        .find(|t| {
+            !state
+                .tokens
+                .get(&t.position)
+                .is_some_and(|s| s.contains(&active))
+        })
+        .unwrap()
+        .position;
+    let other = board
+        .tiles()
+        .find(|t| t.position != target)
+        .unwrap()
+        .position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| {
+        u.location != Location::Space(target)
+            && !(u.owner == active && u.kind.is_ship() && u.location == Location::Space(other))
+    });
+    for (id, owner, system) in [
+        (10000, enemy, target),
+        (10001, active, other),
+        (10002, active, other),
+        (10003, active, other),
+    ] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = Location::Space(system);
+        state.units.insert(id, ship.clone());
+    }
+    state
+        .technology
+        .owned
+        .entry(enemy)
+        .or_default()
+        .extend(["ers".into(), "ng".into()]);
+    state.production.fleet_supply.insert(active, 3);
+    let goods = state
+        .production
+        .trade_goods
+        .get(&enemy)
+        .copied()
+        .unwrap_or(0);
+    let mut activation = game.activate(&mut state, &board, target).unwrap();
+    assert!(!activation.can_cancel());
+    assert_eq!(state.production.trade_goods[&enemy], goods + 4);
+    assert_eq!(state.production.fleet_supply[&active], 2);
+    assert!(state.fleet_violation().is_some());
+    assert!(game
+        .move_tactical_ship(
+            &mut state,
+            &board,
+            &mut activation,
+            10001,
+            &[],
+            &Abilities::default(),
+            false
+        )
+        .is_err());
+    state.return_fleet_ship(active, other, 10001).unwrap();
+    assert!(state.fleet_violation().is_none());
+}
+
+#[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {

@@ -1265,6 +1265,14 @@ impl Game {
         let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
         let mut activation = state.activate(board, seat, target)?;
         state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
+        let (triggered, fleet_check) = self.activation_technologies(state, seat, target);
+        if triggered {
+            self.collect_pillage(state);
+            activation.lock_cancel();
+        }
+        if fleet_check {
+            activation.require_fleet_check();
+        }
         self.queue_arborec_commander(state, seat, target);
         if self.pending_resolution().is_some() {
             activation.lock_cancel();
@@ -1666,6 +1674,9 @@ impl Game {
         state: &mut TacticalState,
         activation: Activation,
     ) -> Result<(), &'static str> {
+        if state.fleet_violation().is_some() {
+            return Err("Return excess ships before finishing the tactical action");
+        }
         if self.pending_foresight.is_some()
             || self.pending_resolution().is_some()
             || self.pending_trade_agreement().is_some()

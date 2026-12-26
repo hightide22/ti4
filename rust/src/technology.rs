@@ -3,7 +3,7 @@
 use crate::{
     hex::Hex,
     production::Profile,
-    tactical::{Abilities, Kind, Seat, TacticalState},
+    tactical::{Abilities, Kind, Location, Seat, TacticalState},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -155,6 +155,42 @@ impl Research {
             enter_supernova: self.has(seat, "mr"),
             ..Abilities::default()
         }
+    }
+}
+
+impl crate::game::Game {
+    /// Resolve technologies triggered immediately after a system is activated.
+    pub(crate) fn activation_technologies(
+        &self,
+        state: &mut TacticalState,
+        active: Seat,
+        target: Hex,
+    ) -> (bool, bool) {
+        let owners: BTreeSet<_> = state
+            .units
+            .values()
+            .filter_map(|u| {
+                (u.owner != active && u.kind.is_ship() && u.location == Location::Space(target))
+                    .then_some(u.owner)
+            })
+            .collect();
+        let mut triggered = false;
+        let mut fleet_check = false;
+        for owner in owners {
+            if state.technology.has(owner, "ers") {
+                state.production.gain_trade_goods(owner, 4);
+                triggered = true;
+            }
+            if state.technology.has(owner, "ng") {
+                let fleet = state.production.fleet_supply.entry(active).or_default();
+                if *fleet > 0 {
+                    *fleet -= 1;
+                    triggered = true;
+                    fleet_check = true;
+                }
+            }
+        }
+        (triggered, fleet_check)
     }
 }
 

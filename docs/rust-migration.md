@@ -88,6 +88,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Yin may select a ship and an opposing target for Devotion after a space combat round. Click both ships and press **Enter**, or press **D** to decline.
 - After a unit is destroyed in combat, Yin's Brother Milor may place two fighters in space or two infantry on the battle planet. Press **Enter** to exhaust the agent or **D** to decline.
 - Mentak's S'ula Mentarion unlocks with four cruisers on the board. After a space victory, the winner may demand a promissory note and the opponent chooses which note to give.
+- E-Res Siphons grants trade goods when another player activates a system containing your ships. Neuroglaive removes a token from the activating player's fleet pool and checks fleet limits before movement.
 - At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 
 The old unrestricted tactical viewer is available with `--sandbox`.

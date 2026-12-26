@@ -93,6 +93,7 @@ impl Game {
         abilities: &Abilities,
         gravity_drive: bool,
     ) -> Result<TacticalMove, &'static str> {
+        activation.ensure_activation_fleet(state)?;
         let original: Vec<_> = passengers
             .iter()
             .filter_map(|id| state.units.get(id).map(|u| (*id, u.location.clone())))

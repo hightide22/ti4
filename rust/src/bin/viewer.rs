@@ -911,6 +911,10 @@ async fn main() {
                             }
                         }
                         activation = Some(a);
+                        if tactical.fleet_violation().is_some() {
+                            play.show_fleet();
+                            notice = "Return excess ships to reinforcements".into();
+                        }
                         defended_planets.clear();
                         bombard_done = false;
                         bombardment_active = false;
@@ -921,7 +925,7 @@ async fn main() {
                         invasion_form = false;
                         invasion_offset = 0;
                         space_ready = false;
-                        if !activation_locked {
+                        if !activation_locked && tactical.fleet_violation().is_none() {
                             notice = "Activation started".into();
                         }
                     }

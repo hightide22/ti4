@@ -166,6 +166,7 @@ pub struct Activation {
     ceasefire: Option<usize>,
     foresight_checked: bool,
     irreversible: bool,
+    fleet_check: bool,
 }
 
 impl TacticalState {
@@ -253,6 +254,7 @@ impl TacticalState {
             ceasefire: None,
             foresight_checked: false,
             irreversible: false,
+            fleet_check: false,
         })
     }
 
@@ -642,6 +644,20 @@ impl TacticalState {
 }
 
 impl Activation {
+    pub(crate) fn require_fleet_check(&mut self) {
+        self.fleet_check = true;
+    }
+
+    pub(crate) fn ensure_activation_fleet(
+        &mut self,
+        state: &TacticalState,
+    ) -> Result<(), &'static str> {
+        if self.fleet_check && state.fleet_violation().is_some() {
+            return Err("Return excess ships before continuing");
+        }
+        self.fleet_check = false;
+        Ok(())
+    }
     pub(crate) fn lock_cancel(&mut self) {
         self.irreversible = true;
     }
