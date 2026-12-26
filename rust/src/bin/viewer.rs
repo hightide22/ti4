@@ -233,6 +233,7 @@ async fn main() {
     let decoy_smoke = args.iter().any(|a| a == "--decoy-smoke-test");
     let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
     let coup_smoke = args.iter().any(|a| a == "--coup-smoke-test");
+    let reverse_smoke = args.iter().any(|a| a == "--reverse-engineer-smoke-test");
     let legal_text_smoke = args.iter().any(|a| a == "--legal-text-smoke-test");
     let invasion_reaction_smoke = args.iter().any(|a| a == "--invasion-reaction-smoke-test");
     let deadly_plot_smoke = args.iter().any(|a| a == "--deadly-plot-smoke-test");
@@ -362,6 +363,7 @@ async fn main() {
         || decoy_smoke
         || disgrace_smoke
         || coup_smoke
+        || reverse_smoke
         || reflective_smoke
         || scramble_smoke
         || legal_text_smoke
@@ -5544,6 +5546,58 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-legal-text-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if reverse_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Reverse Engineer smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                for player in &mut g.players {
+                    player.actions.clear();
+                }
+                let actor = g.turns.active();
+                let owner = (actor + 1) % g.players.len();
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: "reverse_engineer".into(),
+                    name: "Reverse Engineer".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                g.players[actor].actions.push(ti4_core::game::Card {
+                    alias: "economic_initiative".into(),
+                    name: "Economic Initiative".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "base".into(),
+                });
+                g.component(
+                    &mut tactical,
+                    &board,
+                    ti4_core::game::Component::EconomicInitiative {
+                        card: "economic_initiative".into(),
+                    },
+                )
+                .unwrap();
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-reverse-engineer-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

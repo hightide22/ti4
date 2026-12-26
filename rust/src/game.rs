@@ -170,6 +170,7 @@ const ACTION_DECK: &[&str] = &[
     "coup",
     "reflective",
     "scramble",
+    "reverse_engineer",
     "confusing",
     "confounding",
     "deadly_plot",
@@ -1092,9 +1093,62 @@ impl Game {
             .get(seat)
             .and_then(|p| p.actions.iter().position(|c| c.alias == alias))
             .ok_or("Action card unavailable")?;
-        self.action_discard
-            .push(self.players[seat].actions.remove(index));
+        let card = self.players[seat].actions.remove(index);
+        self.discard_card(seat, card);
         Ok(())
+    }
+
+    fn discard_card(&mut self, seat: Seat, card: Card) {
+        if card.is_component_action() {
+            let responders: Vec<_> = (1..self.players.len())
+                .map(|offset| (seat + offset) % self.players.len())
+                .filter(|&s| {
+                    self.can_play_actions(s)
+                        && self.players[s]
+                            .actions
+                            .iter()
+                            .any(|c| c.name == "Reverse Engineer")
+                })
+                .collect();
+            for responder in responders {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::ReverseEngineer {
+                        seat: responder,
+                        discarder: seat,
+                        alias: card.alias.clone(),
+                        name: card.name.clone(),
+                    });
+            }
+        }
+        self.action_discard.push(card);
+    }
+
+    pub(crate) fn recover_discarded_action(
+        &mut self,
+        seat: Seat,
+        alias: &str,
+    ) -> Result<(), &'static str> {
+        let index = self
+            .action_discard
+            .iter()
+            .rposition(|c| c.alias == alias)
+            .ok_or("Action card is no longer in the discard pile")?;
+        let card = self.action_discard.remove(index);
+        self.players[seat].actions.push(card);
+        self.queue_action_limit(seat);
+        Ok(())
+    }
+
+    pub fn can_reverse_action(&self, seat: Seat, alias: &str) -> bool {
+        self.can_play_actions(seat)
+            && self.players[seat]
+                .actions
+                .iter()
+                .any(|c| c.name == "Reverse Engineer")
+            && self
+                .action_discard
+                .iter()
+                .any(|c| c.alias == alias && c.is_component_action())
     }
 
     pub fn action_hand_limit(&self, seat: Seat) -> usize {
@@ -1168,9 +1222,9 @@ impl Game {
         {
             return Err("Choose an action card to discard");
         }
-        self.action_discard
-            .push(self.players[seat].actions.remove(index));
+        let card = self.players[seat].actions.remove(index);
         self.action_card_discards.remove(0);
+        self.discard_card(seat, card);
         Ok(())
     }
 
@@ -1178,8 +1232,8 @@ impl Game {
         let mut indices: Vec<_> = (0..self.players[seat].actions.len()).collect();
         Self::shuffle(&mut self.rng, &mut indices);
         if let Some(&index) = indices.first() {
-            self.action_discard
-                .push(self.players[seat].actions.remove(index));
+            let card = self.players[seat].actions.remove(index);
+            self.discard_card(seat, card);
         }
     }
 
@@ -1747,8 +1801,8 @@ impl Game {
             .iter()
             .position(|c| c.alias == alias)
             .unwrap();
-        self.action_discard
-            .push(self.players[seat].actions.remove(index));
+        let card = self.players[seat].actions.remove(index);
+        self.discard_card(seat, card);
         Ok(())
     }
 
@@ -1790,8 +1844,8 @@ impl Game {
             .iter()
             .position(|c| c.alias == alias)
             .unwrap();
-        self.action_discard
-            .push(self.players[seat].actions.remove(index));
+        let card = self.players[seat].actions.remove(index);
+        self.discard_card(seat, card);
         *state = next;
         Ok(())
     }
@@ -1883,8 +1937,8 @@ impl Game {
             .iter()
             .position(|c| c.alias == alias)
             .unwrap();
-        self.action_discard
-            .push(self.players[seat].actions.remove(index));
+        let card = self.players[seat].actions.remove(index);
+        self.discard_card(seat, card);
         Ok(())
     }
 
@@ -1933,8 +1987,8 @@ impl Game {
         self.record_production(&next, seat, activation.target(), &units, false);
         self.refresh_commanders(state);
         if let Some(index) = card_index {
-            self.action_discard
-                .push(self.players[seat].actions.remove(index));
+            let card = self.players[seat].actions.remove(index);
+            self.discard_card(seat, card);
         }
         *state = next;
         self.refresh_commanders(state);
@@ -3524,8 +3578,8 @@ impl Game {
                     .iter()
                     .position(|c| c.alias == card)
                     .ok_or("Choose an action card to discard")?;
-                game.action_discard
-                    .push(game.players[seat].actions.remove(index));
+                let card = game.players[seat].actions.remove(index);
+                game.discard_card(seat, card);
                 if let Some((system, planet)) = deploy {
                     if next.planet_owners.get(&(system, planet.clone())) != Some(&seat) {
                         return Err("Choose a controlled planet for the mech");
@@ -3588,7 +3642,7 @@ impl Game {
                 .position(|c| c.alias == alias)
                 .unwrap();
             let card = game.players[seat].actions.remove(index);
-            game.action_discard.push(card);
+            game.discard_card(seat, card);
         }
         game.turns
             .complete_action(next.technology.has(seat, "fl"))?;
@@ -3720,8 +3774,8 @@ impl Game {
             .position(|c| c.alias == alias && c.name == "Maneuvering Jets")
             .ok_or("Maneuvering Jets not in hand")?;
         window.cancel_space_cannon_hit(state, seat)?;
-        self.action_discard
-            .push(self.players[seat].actions.remove(index));
+        let card = self.players[seat].actions.remove(index);
+        self.discard_card(seat, card);
         Ok(())
     }
 
@@ -3744,7 +3798,7 @@ impl Game {
             .ok_or("Rout not in hand")?;
         let forced = battle.play_rout(state, board, side)?;
         let card = self.players[seat].actions.remove(index);
-        self.action_discard.push(card);
+        self.discard_card(seat, card);
         Ok(forced)
     }
 
@@ -3768,7 +3822,7 @@ impl Game {
             .ok_or("Skilled Retreat not in hand")?;
         battle.begin_skilled_retreat(state, board, side, destination)?;
         let card = self.players[seat].actions.remove(index);
-        self.action_discard.push(card);
+        self.discard_card(seat, card);
         Ok(())
     }
 
@@ -3792,7 +3846,7 @@ impl Game {
         let rolls: Vec<_> = selected.iter().map(|_| self.roll_d10()).collect();
         battle.reroll_fire_team(side, selected, &rolls)?;
         let card = self.players[seat].actions.remove(index);
-        self.action_discard.push(card);
+        self.discard_card(seat, card);
         Ok(())
     }
 
@@ -3976,7 +4030,7 @@ impl Game {
             battle.card_effect(side, &name)?;
         }
         let card = self.players[seat].actions.remove(index);
-        self.action_discard.push(card);
+        self.discard_card(seat, card);
         self.collect_pillage(state);
         Ok(())
     }
@@ -5176,14 +5230,18 @@ impl Game {
         self.pay_score(state, seat, cost, payment)?;
         if discard_count > 0 {
             let mut retained = Vec::new();
-            for action in self.players[seat].actions.drain(..) {
+            let mut discarded = Vec::new();
+            for action in std::mem::take(&mut self.players[seat].actions) {
                 if payment.discard.contains(&action.alias) {
-                    self.action_discard.push(action);
+                    discarded.push(action);
                 } else {
                     retained.push(action);
                 }
             }
             self.players[seat].actions = retained;
+            for action in discarded {
+                self.discard_card(seat, action);
+            }
         }
         self.players[seat].scored_public.insert(alias.into());
         self.players[seat].points = self.players[seat].points.saturating_add(points);
@@ -5309,9 +5367,10 @@ impl Game {
         player.points = player.points.saturating_add(card.points);
         player.scored_secrets.push(card);
         let mut retained = Vec::new();
-        for action in player.actions.drain(..) {
+        let mut discarded = Vec::new();
+        for action in std::mem::take(&mut player.actions) {
             if discard.contains(&action.alias) {
-                self.action_discard.push(action);
+                discarded.push(action);
             } else {
                 retained.push(action);
             }
@@ -5320,6 +5379,9 @@ impl Game {
         self.scored_secret_status.insert(seat);
         if player.points >= 10 {
             self.winner = Some(seat);
+        }
+        for action in discarded {
+            self.discard_card(seat, action);
         }
         Ok(())
     }
@@ -5516,7 +5578,9 @@ impl Game {
     }
 
     pub(crate) fn discard_actions(&mut self, seat: Seat) {
-        self.action_discard.append(&mut self.players[seat].actions);
+        for card in std::mem::take(&mut self.players[seat].actions) {
+            self.discard_card(seat, card);
+        }
     }
 
     pub(crate) fn begin_draft(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {

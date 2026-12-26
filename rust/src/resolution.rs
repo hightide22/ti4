@@ -17,6 +17,10 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    ReverseEngineer {
+        seat: Seat,
+        alias: String,
+    },
     DeadlyPlot {
         seat: Seat,
         remaining: Vec<Seat>,
@@ -81,6 +85,7 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::ReverseEngineer { .. } => "Reverse Engineer",
             Self::DeadlyPlot { .. } => "Deadly Plot",
             Self::Parley => "Parley",
             Self::GhostSquad { .. } => "Ghost Squad",
@@ -106,6 +111,12 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    ReverseEngineer {
+        seat: Seat,
+        discarder: Seat,
+        alias: String,
+        name: String,
+    },
     DeadlyPlot {
         seat: Seat,
         remaining: Vec<Seat>,
@@ -430,7 +441,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::DeadlyPlot { seat, .. }
+            Self::ReverseEngineer { seat, .. }
+            | Self::DeadlyPlot { seat, .. }
             | Self::Parley { seat }
             | Self::GhostSquad { seat, .. }
             | Self::GhostSquadPlanet { seat, .. }
@@ -689,6 +701,9 @@ impl Game {
                     self.queue_legal_text(seat, false);
                 }
                 Ok(())
+            }
+            ReactionEffect::ReverseEngineer { seat, alias } => {
+                self.recover_discarded_action(seat, &alias)
             }
             ReactionEffect::PublicDisgrace { chooser, card, .. } => {
                 if self.turns.active() != chooser {
@@ -1094,6 +1109,27 @@ impl Game {
                     .ok_or("No pending election")?;
                 pending.0 = format!("player:{elected}");
                 game.resolutions.pop_front();
+            }
+            (ResolutionChoice::ReverseEngineer { alias, .. }, ResolutionDecision::Place(play)) => {
+                if play && !game.can_reverse_action(seat, &alias) {
+                    return Err("Reverse Engineer unavailable");
+                }
+                game.resolutions.pop_front();
+                if play {
+                    let card = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Reverse Engineer")
+                        .ok_or("Reverse Engineer not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &card)?;
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::ReverseEngineer { seat, alias },
+                    )?;
+                }
             }
             (
                 ResolutionChoice::Coup {

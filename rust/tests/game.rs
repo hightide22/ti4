@@ -479,6 +479,83 @@ fn hel_titans_participate_in_ground_combat_and_block_planet_control() {
 }
 
 #[test]
+fn reverse_engineer_recovers_component_discards_and_can_be_sabotaged() {
+    use ti4_core::{
+        game::{Card, Component},
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let owner = (0..game.players.len()).find(|&s| s != actor).unwrap();
+    let saboteur = (0..game.players.len())
+        .find(|&s| s != actor && s != owner)
+        .unwrap();
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    };
+    for p in &mut game.players {
+        p.actions.clear();
+    }
+    game.players[actor]
+        .actions
+        .push(card("economic_initiative", "Economic Initiative"));
+    game.players[owner]
+        .actions
+        .push(card("reverse_engineer", "Reverse Engineer"));
+    game.component(
+        &mut state,
+        &board,
+        Component::EconomicInitiative {
+            card: "economic_initiative".into(),
+        },
+    )
+    .unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::ReverseEngineer { seat, .. }) if *seat == owner)
+    );
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled.players[saboteur]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            owner,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            saboteur,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(!canceled.players[owner]
+        .actions
+        .iter()
+        .any(|c| c.alias == "economic_initiative"));
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(game.players[owner]
+        .actions
+        .iter()
+        .any(|c| c.alias == "economic_initiative"));
+    assert!(game.pending_resolution().is_none());
+}
+
+#[test]
 fn coup_ends_the_turn_without_exhausting_the_strategy_card() {
     use ti4_core::{
         game::Card,
@@ -1265,6 +1342,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "coup"
                 | "reflective"
                 | "scramble"
+                | "reverse_engineer"
                 | "confusing"
                 | "confounding"
                 | "parley"

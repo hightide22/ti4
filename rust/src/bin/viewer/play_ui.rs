@@ -962,6 +962,18 @@ impl PlayUi {
                             }
                             format!("Seat {} | Choose the elected player", seat + 1)
                         }
+                        ResolutionChoice::ReverseEngineer {
+                            discarder,
+                            alias,
+                            name,
+                            ..
+                        } => {
+                            if game.can_reverse_action(seat, alias) {
+                                rows.push(row("Play Reverse Engineer", Op::DirectivePlace(true)));
+                            }
+                            rows.push(row("Keep Reverse Engineer", Op::DirectivePlace(false)));
+                            format!("Seat {} discarded {}", discarder + 1, name)
+                        }
                         ResolutionChoice::Coup { actor, card, .. } => {
                             rows.push(row("Play Coup d'Etat", Op::DirectivePlace(true)));
                             rows.push(row("Keep Coup d'Etat", Op::DirectivePlace(false)));

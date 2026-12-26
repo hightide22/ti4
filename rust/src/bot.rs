@@ -239,6 +239,9 @@ impl Bot {
                 ResolutionChoice::LegalTextPlayer { .. } => ResolutionDecision::Player(seat),
                 ResolutionChoice::PublicDisgrace { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Coup { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::ReverseEngineer { alias, .. } => {
+                    ResolutionDecision::Place(game.can_reverse_action(seat, alias))
+                }
                 ResolutionChoice::DecoyOperation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyPlanet { system, .. } => game
                     .decoy_planets(state, seat, *system)
