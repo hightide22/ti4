@@ -1113,7 +1113,7 @@ impl Game {
         Ok(())
     }
 
-    fn discard_card(&mut self, seat: Seat, card: Card) {
+    pub(crate) fn discard_card(&mut self, seat: Seat, card: Card) {
         if card.is_component_action() {
             let responders: Vec<_> = (1..self.players.len())
                 .map(|offset| (seat + offset) % self.players.len())
@@ -5091,6 +5091,25 @@ impl Game {
         {
             return Err("Finish the current action first");
         }
+        let seat = self.turns.active();
+        if self.turns.actions_taken() > 0
+            && self.can_play_actions(seat)
+            && self.players[seat]
+                .actions
+                .iter()
+                .any(|c| c.name == "Master Plan")
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::MasterPlan { seat });
+            return Ok(());
+        }
+        self.end_turn_after_master_plan(state)
+    }
+
+    pub(crate) fn end_turn_after_master_plan(
+        &mut self,
+        state: &mut TacticalState,
+    ) -> Result<(), &'static str> {
         let seat = self.turns.active();
         if self.turns.actions_taken() > 0
             && self.agenda.owned_by("minister_war", seat)

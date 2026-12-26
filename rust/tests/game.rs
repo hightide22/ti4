@@ -12,6 +12,58 @@ fn action_test_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn master_plan_grants_an_action_and_can_be_sabotaged() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+    }
+    let actor = game.turns.active();
+    let opponent = (actor + 1) % game.players.len();
+    let mut master = action_test_card("master_plan");
+    master.name = "Master Plan".into();
+    let mut sabotage = action_test_card("sabo1");
+    sabotage.name = "Sabotage".into();
+    game.players[actor].actions.push(master);
+    game.players[opponent].actions.push(sabotage);
+    game.turns.complete_action(false).unwrap();
+    game.end_turn(&mut state).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::MasterPlan { seat }) if *seat == actor)
+    );
+    game.resolve_choice(&mut state, &board, actor, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::MasterPlanSabotage { seat, .. }) if *seat == opponent)
+    );
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            opponent,
+            ResolutionDecision::Sabotage(Some("sabo1".into())),
+        )
+        .unwrap();
+    assert!(!canceled.turns.can_act(false));
+    game.resolve_choice(
+        &mut state,
+        &board,
+        opponent,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    assert!(game.turns.can_act(false));
+    game.turns.complete_action(false).unwrap();
+    game.end_turn(&mut state).unwrap();
+    assert_ne!(game.turns.active(), actor);
+}
+
+#[test]
 fn fire_destruction_opens_the_matching_secret_objectives() {
     use ti4_core::{
         fire::FireWindow,

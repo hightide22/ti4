@@ -926,6 +926,25 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::MasterPlan { .. } => {
+                            rows.push(row("Play Master Plan", Op::DirectivePlace(true)));
+                            rows.push(row("End turn", Op::DirectivePlace(false)));
+                            format!("Seat {} | Additional action", seat + 1)
+                        }
+                        ResolutionChoice::MasterPlanSabotage { .. } => {
+                            for card in game.players[seat]
+                                .actions
+                                .iter()
+                                .filter(|c| c.name == "Sabotage")
+                            {
+                                rows.push(row(
+                                    "Play Sabotage",
+                                    Op::Sabotage(Some(card.alias.clone())),
+                                ));
+                            }
+                            rows.push(row("Allow Master Plan", Op::Sabotage(None)));
+                            format!("Seat {} | Master Plan", seat + 1)
+                        }
                         ResolutionChoice::MinisterPeace { .. } => {
                             rows.push(row("Discard Minister of Peace", Op::DirectivePlace(true)));
                             rows.push(row("Keep Minister of Peace", Op::DirectivePlace(false)));

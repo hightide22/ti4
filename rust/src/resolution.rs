@@ -116,6 +116,14 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    MasterPlan {
+        seat: Seat,
+    },
+    MasterPlanSabotage {
+        seat: Seat,
+        actor: Seat,
+        remaining: Vec<Seat>,
+    },
     MinisterPeace {
         seat: Seat,
     },
@@ -461,7 +469,9 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::MinisterPeace { seat }
+            Self::MasterPlan { seat }
+            | Self::MasterPlanSabotage { seat, .. }
+            | Self::MinisterPeace { seat }
             | Self::CrisisComplete { seat }
             | Self::RevealPrototype { seat, .. }
             | Self::PrototypeResearch { seat, .. }
@@ -976,6 +986,79 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::MasterPlan { .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) || game.turns.active() != seat {
+                        return Err("Master Plan unavailable");
+                    }
+                    let index = game.players[seat]
+                        .actions
+                        .iter()
+                        .position(|c| c.name == "Master Plan")
+                        .ok_or("Master Plan unavailable")?;
+                    let card = game.players[seat].actions.remove(index);
+                    game.discard_card(seat, card);
+                    game.resolutions.pop_front();
+                    let responders: Vec<_> = game
+                        .turns
+                        .response_order()
+                        .into_iter()
+                        .filter(|&s| {
+                            s != seat
+                                && game.can_play_actions(s)
+                                && game.players[s].actions.iter().any(|c| c.name == "Sabotage")
+                        })
+                        .collect();
+                    if let Some((&first, rest)) = responders.split_first() {
+                        game.resolutions
+                            .push_front(ResolutionChoice::MasterPlanSabotage {
+                                seat: first,
+                                actor: seat,
+                                remaining: rest.to_vec(),
+                            });
+                    } else {
+                        game.turns.grant_additional_action()?;
+                    }
+                } else {
+                    game.resolutions.pop_front();
+                    game.end_turn_after_master_plan(&mut next)?;
+                }
+            }
+            (
+                ResolutionChoice::MasterPlanSabotage {
+                    actor,
+                    mut remaining,
+                    ..
+                },
+                ResolutionDecision::Sabotage(card),
+            ) => {
+                if let Some(alias) = card {
+                    if !game.can_play_actions(seat) {
+                        return Err("Sabotage unavailable");
+                    }
+                    let index = game.players[seat]
+                        .actions
+                        .iter()
+                        .position(|c| c.alias == alias && c.name == "Sabotage")
+                        .ok_or("Choose Sabotage")?;
+                    let card = game.players[seat].actions.remove(index);
+                    game.discard_card(seat, card);
+                    game.resolutions.pop_front();
+                } else {
+                    game.resolutions.pop_front();
+                    if remaining.is_empty() {
+                        game.turns.grant_additional_action()?;
+                    } else {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions
+                            .push_front(ResolutionChoice::MasterPlanSabotage {
+                                seat: next_seat,
+                                actor,
+                                remaining,
+                            });
+                    }
+                }
+            }
             (ResolutionChoice::MinisterPeace { .. }, ResolutionDecision::Place(play)) => {
                 if !game.agenda.owned_by("minister_peace", seat) {
                     return Err("Minister of Peace is unavailable");

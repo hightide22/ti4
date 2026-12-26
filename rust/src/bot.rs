@@ -765,9 +765,9 @@ impl Bot {
                 ResolutionChoice::MinisterPeace { .. } => {
                     ResolutionDecision::Place(seat != game.turns.active())
                 }
-                ResolutionChoice::CrisisComplete { .. } | ResolutionChoice::DeadlyPlot { .. } => {
-                    ResolutionDecision::Place(true)
-                }
+                ResolutionChoice::MasterPlan { .. }
+                | ResolutionChoice::CrisisComplete { .. }
+                | ResolutionChoice::DeadlyPlot { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Parley { .. } | ResolutionChoice::GhostSquad { .. } => {
                     ResolutionDecision::Place(true)
                 }
@@ -1026,15 +1026,15 @@ impl Bot {
                         .ok_or("No cargo to remove")?;
                     ResolutionDecision::Unit(id)
                 }
-                ResolutionChoice::Sabotage { .. } | ResolutionChoice::ReactionSabotage { .. } => {
-                    ResolutionDecision::Sabotage(
-                        game.players[seat]
-                            .actions
-                            .iter()
-                            .find(|c| c.name == "Sabotage")
-                            .map(|c| c.alias.clone()),
-                    )
-                }
+                ResolutionChoice::Sabotage { .. }
+                | ResolutionChoice::ReactionSabotage { .. }
+                | ResolutionChoice::MasterPlanSabotage { .. } => ResolutionDecision::Sabotage(
+                    game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Sabotage")
+                        .map(|c| c.alias.clone()),
+                ),
                 ResolutionChoice::KeleresLawOrder { .. } => {
                     let goods = state
                         .production

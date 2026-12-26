@@ -279,6 +279,7 @@ async fn main() {
     let minister_war_smoke = args.iter().any(|a| a == "--minister-war-smoke-test");
     let minister_peace_smoke = args.iter().any(|a| a == "--minister-peace-smoke-test");
     let secret_fragment_smoke = args.iter().any(|a| a == "--secret-fragment-smoke-test");
+    let master_plan_smoke = args.iter().any(|a| a == "--master-plan-smoke-test");
     let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -448,6 +449,7 @@ async fn main() {
         || minister_war_smoke
         || minister_peace_smoke
         || secret_fragment_smoke
+        || master_plan_smoke
         || minister_industry_smoke
         || invasion_smoke
         || component_smoke
@@ -5430,6 +5432,26 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-minister-industry-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if master_plan_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Master Plan smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::MasterPlan { seat: 0 });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-master-plan-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);
