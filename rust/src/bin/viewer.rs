@@ -236,6 +236,7 @@ async fn main() {
     let censure_smoke = args.iter().any(|a| a == "--censure-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let summit_smoke = args.iter().any(|a| a == "--summit-smoke-test");
+    let stability_smoke = args.iter().any(|a| a == "--political-stability-smoke-test");
     let insider_smoke = args.iter().any(|a| a == "--insider-smoke-test");
     let acamar_smoke = args.iter().any(|a| a == "--acamar-smoke-test");
     let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
@@ -384,6 +385,7 @@ async fn main() {
         || secret_smoke
         || card_smoke
         || summit_smoke
+        || stability_smoke
         || insider_smoke
         || acamar_smoke
         || wormhole_research_smoke
@@ -5283,6 +5285,37 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data()
                     .export_png(&directory.join("rust-insider-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if stability_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Political Stability smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "stability".into(),
+                    name: "Political Stability".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Status".into(),
+                    source: "base".into(),
+                });
+                g.resolutions.push_back(
+                    ti4_core::resolution::ResolutionChoice::PoliticalStability { seat: 0 },
+                );
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-political-stability-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

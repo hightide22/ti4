@@ -23,6 +23,8 @@ pub struct TurnOrder {
     actions: u8,
     #[serde(default)]
     additional_actions: u8,
+    #[serde(default)]
+    retained_strategy_cards: std::collections::BTreeSet<usize>,
 }
 
 impl TurnOrder {
@@ -42,6 +44,7 @@ impl TurnOrder {
             active: speaker,
             actions: 0,
             additional_actions: 0,
+            retained_strategy_cards: Default::default(),
         })
     }
 
@@ -139,6 +142,21 @@ impl TurnOrder {
         self.picks_per_seat()
     }
 
+    pub(crate) fn retain_strategy_cards(&mut self, seat: usize) -> Result<(), &'static str> {
+        if self.phase != Phase::Status || seat >= self.seats || self.cards[seat].is_empty() {
+            return Err("Strategy cards cannot be retained now");
+        }
+        self.retained_strategy_cards.insert(seat);
+        Ok(())
+    }
+
+    fn start_actions(&mut self) {
+        self.initiative
+            .sort_by_key(|&seat| self.cards[seat].iter().min().copied().unwrap_or(99));
+        self.active = self.initiative[0];
+        self.phase = Phase::Action;
+    }
+
     pub fn pick_for(&mut self, card: u8, recipient: usize) -> Result<(), &'static str> {
         let Phase::Draft { cursor } = self.phase else {
             return Err("Draft is not active");
@@ -151,13 +169,17 @@ impl TurnOrder {
         }
         self.cards[recipient].push(card);
         let next = cursor + 1;
-        if next == self.seats * self.picks_per_seat() {
-            self.initiative
-                .sort_by_key(|&seat| self.cards[seat].iter().min().copied().unwrap_or(99));
-            self.active = self.initiative[0];
-            self.phase = Phase::Action;
+        if self
+            .cards
+            .iter()
+            .all(|cards| cards.len() == self.picks_per_seat())
+        {
+            self.start_actions();
         } else {
-            self.active = (self.speaker + next) % self.seats;
+            self.active = (1..=self.seats)
+                .map(|offset| (self.active + offset) % self.seats)
+                .find(|&seat| self.cards[seat].len() < self.picks_per_seat())
+                .unwrap();
             self.phase = Phase::Draft { cursor: next };
         }
         Ok(())
@@ -243,10 +265,23 @@ impl TurnOrder {
         self.speaker = speaker;
         self.active = speaker;
         self.round += 1;
-        self.cards.iter_mut().for_each(Vec::clear);
+        for (seat, cards) in self.cards.iter_mut().enumerate() {
+            if !self.retained_strategy_cards.contains(&seat) {
+                cards.clear();
+            }
+        }
+        self.retained_strategy_cards.clear();
         self.used.iter_mut().for_each(Vec::clear);
         self.passed.fill(false);
         self.phase = Phase::Draft { cursor: 0 };
+        if let Some(first) = (0..self.seats)
+            .map(|offset| (speaker + offset) % self.seats)
+            .find(|&seat| self.cards[seat].len() < self.picks_per_seat())
+        {
+            self.active = first;
+        } else {
+            self.start_actions();
+        }
         Ok(())
     }
 }

@@ -351,13 +351,15 @@ impl Bot {
                         .ok_or("No cargo to remove")?;
                     ResolutionDecision::Unit(id)
                 }
-                ResolutionChoice::Sabotage { .. } => ResolutionDecision::Sabotage(
-                    game.players[seat]
-                        .actions
-                        .iter()
-                        .find(|c| c.name == "Sabotage")
-                        .map(|c| c.alias.clone()),
-                ),
+                ResolutionChoice::Sabotage { .. } | ResolutionChoice::ReactionSabotage { .. } => {
+                    ResolutionDecision::Sabotage(
+                        game.players[seat]
+                            .actions
+                            .iter()
+                            .find(|c| c.name == "Sabotage")
+                            .map(|c| c.alias.clone()),
+                    )
+                }
                 ResolutionChoice::KeleresLawOrder { .. } => {
                     let goods = state
                         .production
@@ -547,6 +549,7 @@ impl Bot {
                 ResolutionChoice::CommanderTradeGood { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Summit { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::PoliticalStability { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::EmpyreanAgent { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::WormholeCleanup { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::InsiderInformation { .. } => ResolutionDecision::Place(true),

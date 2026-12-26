@@ -32,7 +32,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
     for card in &mut decks.actions {
         if matches!(
             card.alias.as_str(),
-            "assassin" | "hack" | "insider" | "veto" | "summit"
+            "assassin" | "hack" | "insider" | "veto" | "summit" | "stability"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -682,6 +682,100 @@ fn draft(game: &mut Game) {
         game.pick(card).unwrap();
     }
     assert_eq!(game.turns.phase(), &Phase::Action);
+}
+
+#[test]
+fn political_stability_retains_both_cards_and_skips_the_next_draft() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&mut state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Status".into(),
+        source: "base".into(),
+    };
+    game.players[0]
+        .actions
+        .push(card("stability", "Political Stability"));
+    game.players[1]
+        .actions
+        .push(card("test_sabotage", "Sabotage"));
+    game.finish_status(&mut state).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::PoliticalStability { seat: 0 })
+    ));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            0,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            1,
+            ResolutionDecision::Sabotage(Some("test_sabotage".into())),
+        )
+        .unwrap();
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Sabotage(None))
+        .unwrap();
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (mut game, mut state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    while let Some((seat, count)) = game.pending_allocation() {
+        let allocation = Allocation {
+            tactical: count,
+            ..Default::default()
+        };
+        game.allocate_status(&mut state, seat, allocation).unwrap();
+        canceled
+            .allocate_status(&mut canceled_state, seat, allocation)
+            .unwrap();
+    }
+    canceled.next_round(&board, &mut canceled_state).unwrap();
+    assert_eq!(canceled.turns.active(), 0);
+    assert!(canceled.turns.cards(0).unwrap().is_empty());
+    game.next_round(&board, &mut state).unwrap();
+    assert_eq!(game.turns.cards(0).unwrap(), &[1, 4]);
+    for (seat, card) in [(1, 2), (2, 3), (1, 5), (2, 6)] {
+        assert_eq!(game.turns.active(), seat);
+        game.pick(card).unwrap();
+    }
+    assert_eq!(game.turns.phase(), &Phase::Action);
+    assert!(!game.turns.used(0, 1));
+    assert_eq!(game.turns.active(), 0);
 }
 
 #[test]

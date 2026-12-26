@@ -199,6 +199,7 @@ const ACTION_DECK: &[&str] = &[
     "meltdown",
     "f_researched",
     "divert_funding",
+    "stability",
     "impersonation",
     "scuttle",
     "lucky",
@@ -4843,7 +4844,8 @@ impl Game {
 
     /// Start command allocation after status scoring has finished.
     pub fn finish_status(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
-        if self.pending_mitosis().is_some()
+        if self.pending_resolution().is_some()
+            || self.pending_mitosis().is_some()
             || self.has_pending_discards()
             || !self.action_secret_windows.is_empty()
             || self.turns.phase() != &Phase::Status
@@ -4900,6 +4902,17 @@ impl Game {
             })
             .collect();
         self.status_pending = Some(pending);
+        for seat in 0..self.players.len() {
+            if self.can_play_actions(seat)
+                && self.players[seat]
+                    .actions
+                    .iter()
+                    .any(|c| c.alias == "stability")
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::PoliticalStability { seat });
+            }
+        }
         Ok(())
     }
 
@@ -4921,7 +4934,8 @@ impl Game {
         seat: Seat,
         allocation: Allocation,
     ) -> Result<(), &'static str> {
-        if state.fleet_violation().is_some()
+        if self.pending_resolution().is_some()
+            || state.fleet_violation().is_some()
             || self.has_pending_discards()
             || self.pending_cybernetic_enhancements().is_some()
         {
@@ -4943,7 +4957,8 @@ impl Game {
         board: &Board,
         state: &mut TacticalState,
     ) -> Result<(), &'static str> {
-        if self.has_pending_discards()
+        if self.pending_resolution().is_some()
+            || self.has_pending_discards()
             || self.pending_cybernetic_enhancements().is_some()
             || self.status_pending.is_none()
             || self.pending_allocation().is_some()
@@ -5051,6 +5066,9 @@ impl Game {
             self.public.push(self.public_deck.remove(0));
         }
         self.collect_pillage(state);
+        if self.turns.phase() == &Phase::Action {
+            self.finish_strategy_phase();
+        }
         Ok(())
     }
 }

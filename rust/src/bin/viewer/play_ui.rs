@@ -1716,6 +1716,36 @@ impl PlayUi {
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | Nekro commander", seat + 1)
                         }
+                        ResolutionChoice::PoliticalStability { .. } => {
+                            rows.push(row(
+                                "Play Political Stability and retain strategy cards",
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row(
+                                "Return strategy cards normally",
+                                Op::DirectivePlace(false),
+                            ));
+                            format!("Seat {} | Status phase", seat + 1)
+                        }
+                        ResolutionChoice::ReactionSabotage { actor, effect, .. } => {
+                            for card in game.players[seat]
+                                .actions
+                                .iter()
+                                .filter(|c| c.name == "Sabotage")
+                            {
+                                rows.push(row(
+                                    format!("Play Sabotage ({})", card.alias),
+                                    Op::Sabotage(Some(card.alias.clone())),
+                                ));
+                            }
+                            rows.push(row("Allow the card", Op::Sabotage(None)));
+                            format!(
+                                "Seat {} | Cancel {} played by seat {}",
+                                seat + 1,
+                                effect.name(),
+                                actor + 1
+                            )
+                        }
                         ResolutionChoice::Summit { .. } => {
                             rows.push(row("Play Summit", Op::DirectivePlace(true)));
                             rows.push(row("Keep Summit", Op::DirectivePlace(false)));
@@ -2836,7 +2866,10 @@ impl PlayUi {
                         } else if name == Some("Divert Funding") {
                             if let Some(from) = &self.form.swap_from {
                                 rows.push(row(
-                                    format!("Return: {}", state.technology.catalog.cards[from].name),
+                                    format!(
+                                        "Return: {}",
+                                        state.technology.catalog.cards[from].name
+                                    ),
                                     Op::CancelSwap,
                                 ));
                                 if let Some(tech) = &self.form.tech {
@@ -2883,7 +2916,10 @@ impl PlayUi {
                             } else {
                                 for from in state.divert_funding_returns(seat) {
                                     rows.push(row(
-                                        format!("Return: {}", state.technology.catalog.cards[&from].name),
+                                        format!(
+                                            "Return: {}",
+                                            state.technology.catalog.cards[&from].name
+                                        ),
                                         Op::SwapFrom(from),
                                     ));
                                 }

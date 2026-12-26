@@ -16,6 +16,19 @@ pub enum TokenPool {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum ReactionEffect {
+    PoliticalStability { seat: Seat },
+}
+
+impl ReactionEffect {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::PoliticalStability { .. } => "Political Stability",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
     ImperialArbiter {
         seat: Seat,
@@ -88,6 +101,15 @@ pub enum ResolutionChoice {
     },
     Summit {
         seat: Seat,
+    },
+    PoliticalStability {
+        seat: Seat,
+    },
+    ReactionSabotage {
+        seat: Seat,
+        actor: Seat,
+        remaining: Vec<Seat>,
+        effect: ReactionEffect,
     },
     InsiderInformation {
         seat: Seat,
@@ -262,6 +284,8 @@ impl ResolutionChoice {
             | Self::CommanderTradeGood { seat, .. }
             | Self::CommanderActionCard { seat }
             | Self::Summit { seat }
+            | Self::PoliticalStability { seat }
+            | Self::ReactionSabotage { seat, .. }
             | Self::InsiderInformation { seat, .. }
             | Self::FreeResearch { seat, .. }
             | Self::WormholeCleanup { seat }
@@ -369,6 +393,43 @@ impl ResolutionQueue {
 }
 
 impl Game {
+    fn apply_reaction(&mut self, effect: ReactionEffect) -> Result<(), &'static str> {
+        match effect {
+            ReactionEffect::PoliticalStability { seat } => self.turns.retain_strategy_cards(seat),
+        }
+    }
+
+    /// Open cancellation opportunities after a reaction card has been played.
+    fn resolve_reaction(
+        &mut self,
+        actor: Seat,
+        effect: ReactionEffect,
+    ) -> Result<(), &'static str> {
+        let responders: Vec<_> = (0..self.players.len())
+            .map(|offset| (self.speaker + offset) % self.players.len())
+            .filter(|&seat| {
+                seat != actor
+                    && self.can_play_actions(seat)
+                    && self.players[seat]
+                        .actions
+                        .iter()
+                        .any(|c| c.name == "Sabotage")
+            })
+            .collect();
+        if let Some((&seat, remaining)) = responders.split_first() {
+            self.resolutions
+                .push_front(ResolutionChoice::ReactionSabotage {
+                    seat,
+                    actor,
+                    remaining: remaining.to_vec(),
+                    effect,
+                });
+            Ok(())
+        } else {
+            self.apply_reaction(effect)
+        }
+    }
+
     /// Exhausted specialties and other technologies that Bio-Stims can ready.
     pub fn bio_stims_targets(
         &self,
@@ -567,6 +628,54 @@ impl Game {
             }
             (ResolutionChoice::InsiderInformation { .. }, ResolutionDecision::Place(true)) => {
                 game.resolutions.pop_front();
+            }
+            (ResolutionChoice::PoliticalStability { .. }, ResolutionDecision::Place(play)) => {
+                if play && !game.can_play_actions(seat) {
+                    return Err("Action cards are unavailable");
+                }
+                if play {
+                    game.discard_played_action(seat, "stability")?;
+                }
+                game.resolutions.pop_front();
+                if play {
+                    game.resolve_reaction(seat, ReactionEffect::PoliticalStability { seat })?;
+                }
+            }
+            (
+                ResolutionChoice::ReactionSabotage {
+                    actor,
+                    mut remaining,
+                    effect,
+                    ..
+                },
+                ResolutionDecision::Sabotage(card),
+            ) => {
+                if let Some(alias) = card {
+                    if !game.can_play_actions(seat)
+                        || !game.players[seat]
+                            .actions
+                            .iter()
+                            .any(|c| c.alias == alias && c.name == "Sabotage")
+                    {
+                        return Err("Sabotage unavailable");
+                    }
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                } else {
+                    game.resolutions.pop_front();
+                    if remaining.is_empty() {
+                        game.apply_reaction(effect)?;
+                    } else {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions
+                            .push_front(ResolutionChoice::ReactionSabotage {
+                                seat: next_seat,
+                                actor,
+                                remaining,
+                                effect,
+                            });
+                    }
+                }
             }
             (ResolutionChoice::Summit { .. }, ResolutionDecision::Place(play)) => {
                 if play {
