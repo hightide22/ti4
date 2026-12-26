@@ -1058,6 +1058,20 @@ impl PlayUi {
                             }
                             format!("Seat {} | The Oracle | Choose a promissory note", seat + 1)
                         }
+                        ResolutionChoice::MentakNote { recipient, .. } => {
+                            for (index, note) in game.notes.iter().enumerate().filter(|(_, n)| {
+                                n.holder == seat && !n.in_play && n.kind.available()
+                            }) {
+                                rows.push(row(
+                                    format!("Give {} to seat {}", note.kind.name(), recipient + 1),
+                                    Op::DirectiveNote(index),
+                                ));
+                            }
+                            format!(
+                                "Seat {} | S'ula Mentarion | Choose a promissory note",
+                                seat + 1
+                            )
+                        }
                         ResolutionChoice::YssarilShow { hero, .. } => {
                             for (index, card) in game.players[seat].actions.iter().enumerate() {
                                 rows.push(row(
@@ -1099,6 +1113,14 @@ impl PlayUi {
                             ));
                             rows.push(row("Keep agent ready", Op::DirectivePlace(false)));
                             format!("Seat {} | Suffi An", seat + 1)
+                        }
+                        ResolutionChoice::MentakCommander { opponent, .. } => {
+                            rows.push(row(
+                                format!("Force seat {} to give a promissory note", opponent + 1),
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Decline commander", Op::DirectivePlace(false)));
+                            format!("Seat {} | S'ula Mentarion", seat + 1)
                         }
                         ResolutionChoice::MuaatTarget { .. } => {
                             for target in 0..game.players.len() {

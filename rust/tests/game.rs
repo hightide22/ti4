@@ -8816,6 +8816,90 @@ fn yin_agent_places_infantry_on_the_battle_planet() {
 }
 
 #[test]
+fn mentak_commander_requires_a_space_victory_and_opponent_chooses_the_note() {
+    use ti4_core::{
+        combat::Battle,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "mentak".into();
+    state.technology.factions.insert(0, "mentak".into());
+    let system = board.tiles().next().unwrap().position;
+    let other_system = board
+        .tiles()
+        .find(|t| t.position != system)
+        .unwrap()
+        .position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| {
+        u.location != Location::Space(system) && !(u.owner == 0 && u.kind == Kind::Cruiser)
+    });
+    assert!(!game.commander_unlocked(&state, 0));
+    for (id, owner, location) in [
+        (10000, 0, Location::Space(system)),
+        (10001, 1, Location::Space(system)),
+        (10002, 0, Location::Space(other_system)),
+        (10003, 0, Location::Space(other_system)),
+        (10004, 0, Location::Space(other_system)),
+    ] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = location;
+        ship.combat_dice = 1;
+        ship.combat_hits_on = 8;
+        ship.sustain = false;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    assert!(game.commander_unlocked(&state, 0));
+    if battle.ambush_side().is_some() {
+        battle.roll_ambush(&[], &[]).unwrap();
+    }
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 10001, false).unwrap();
+    game.record_combat_end(&state, &board, &battle);
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::MentakCommander {
+            seat: 0,
+            opponent: 1
+        })
+    ));
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::MentakNote {
+            seat: 1,
+            recipient: 0
+        })
+    ));
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.holder == 1 && !n.in_play && n.kind.available())
+        .unwrap();
+    assert!(game
+        .resolve_choice(&mut state, &board, 0, ResolutionDecision::Note(index))
+        .is_err());
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Note(index))
+        .unwrap();
+    assert_eq!(game.notes[index].holder, 0);
+    assert!(game.pending_resolution().is_none());
+}
+
+#[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {

@@ -10,6 +10,32 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    /// Resolve effects triggered by the outcome before the battle is applied.
+    pub fn record_combat_end(&mut self, state: &TacticalState, board: &Board, battle: &Battle) {
+        self.record_combat_secrets(state, board, battle);
+        if !battle.is_space() {
+            return;
+        }
+        let crate::combat::Outcome::Winner(side) = battle.outcome() else {
+            return;
+        };
+        let (Some(winner), Some(opponent)) = (battle.owner(side), battle.owner(1 - side)) else {
+            return;
+        };
+        if self.can_use_commander(state, winner, "mentak")
+            && self
+                .notes
+                .iter()
+                .any(|n| n.holder == opponent && !n.in_play && n.kind.available())
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::MentakCommander {
+                    seat: winner,
+                    opponent,
+                });
+        }
+    }
+
     /// Open Brother Milor after a unit is destroyed in combat.
     pub fn collect_yin_agent(&self, state: &TacticalState, battle: &mut Battle) {
         if self.pending_resolution().is_some() || battle.yin_agent().is_some() {
@@ -958,6 +984,7 @@ impl Game {
                 .iter()
                 .any(|((_, planet), &owner)| planet == "mr" && owner == seat),
             "muaat" => false,
+            "mentak" => state.units.values().filter(|u| u.owner == seat && u.kind == Kind::Cruiser).count() >= 4,
             "keleresm" | "keleresx" | "keleresa" => false,
             "nekro" => state
                 .technology
@@ -1265,6 +1292,7 @@ impl Game {
         }
         next_battle.consume_kuuasi();
         self.purged_heroes.insert(seat);
+        self.refresh_commanders(&next);
         *state = next;
         *battle = next_battle;
         Ok(())

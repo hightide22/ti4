@@ -2016,7 +2016,7 @@ async fn main() {
             if let Some(b) = battle.take() {
                 let outcome = b.outcome();
                 if let Some(g) = game.as_mut() {
-                    g.record_combat_secrets(&tactical, &board, &b);
+                    g.record_combat_end(&tactical, &board, &b);
                 }
                 if b.apply(&mut tactical).is_ok() {
                     if let Some(planet) = ground_battle.take() {

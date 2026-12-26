@@ -274,10 +274,11 @@ impl Bot {
                 }
                 ResolutionChoice::KeleresUnlock { .. }
                 | ResolutionChoice::MentakAgent { .. }
+                | ResolutionChoice::MentakCommander { .. }
                 | ResolutionChoice::KeleresAdditionalAction { .. } => {
                     ResolutionDecision::Place(true)
                 }
-                ResolutionChoice::NaaluNote { .. } => {
+                ResolutionChoice::NaaluNote { .. } | ResolutionChoice::MentakNote { .. } => {
                     let index = game
                         .notes
                         .iter()

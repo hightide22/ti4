@@ -154,6 +154,14 @@ pub enum ResolutionChoice {
         seat: Seat,
         victim: Seat,
     },
+    MentakCommander {
+        seat: Seat,
+        opponent: Seat,
+    },
+    MentakNote {
+        seat: Seat,
+        recipient: Seat,
+    },
     MuaatTarget {
         seat: Seat,
     },
@@ -213,6 +221,8 @@ impl ResolutionChoice {
             | Self::KeleresUnlock { seat }
             | Self::KeleresAdditionalAction { seat }
             | Self::MentakAgent { seat, .. }
+            | Self::MentakCommander { seat, .. }
+            | Self::MentakNote { seat, .. }
             | Self::MuaatTarget { seat }
             | Self::MuaatSystem { seat }
             | Self::MuaatProduction { seat, .. }
@@ -403,6 +413,34 @@ impl Game {
                     game.draw_actions(seat, 1);
                     game.draw_actions(victim, 1);
                 }
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::MentakCommander { opponent, .. },
+                ResolutionDecision::Place(use_commander),
+            ) => {
+                game.resolutions.pop_front();
+                if use_commander
+                    && game
+                        .notes
+                        .iter()
+                        .any(|n| n.holder == opponent && !n.in_play && n.kind.available())
+                {
+                    game.resolutions.push_front(ResolutionChoice::MentakNote {
+                        seat: opponent,
+                        recipient: seat,
+                    });
+                }
+            }
+            (ResolutionChoice::MentakNote { recipient, .. }, ResolutionDecision::Note(index)) => {
+                if !game
+                    .notes
+                    .get(index)
+                    .is_some_and(|n| n.holder == seat && !n.in_play && n.kind.available())
+                {
+                    return Err("Choose a promissory note from your hand");
+                }
+                game.receive_note(index, recipient);
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::MuaatTarget { .. }, ResolutionDecision::Player(target)) => {
