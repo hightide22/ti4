@@ -84,6 +84,7 @@ const SUPPORTED: &[&str] = &[
     "nexus",
     "miscount",
     "covert",
+    "crisis",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -1674,6 +1675,9 @@ impl Game {
                 .enumerate()
                 .map(|(i, p)| (format!("player:{i}"), p.faction.clone()))
                 .collect(),
+            "Elect Strategy Card" => (1..=8)
+                .map(|n| (format!("strategy:{n}"), format!("Strategy {n}")))
+                .collect(),
             _ if matches!(s.card.alias.as_str(), "abolishment" | "miscount") => self
                 .agenda
                 .laws
@@ -2190,6 +2194,13 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "crisis" => {
+                let card = outcome
+                    .strip_prefix("strategy:")
+                    .and_then(|n| n.parse::<u8>().ok())
+                    .ok_or("Choose a strategy card")?;
+                self.start_crisis(card, session.number)?;
+            }
             "miscount" => {}
             "nexus" => {
                 if outcome == "for" {
@@ -2857,7 +2868,7 @@ impl Game {
             self.winner = Some(seat);
             return Ok(());
         }
-        if !self.resolutions.is_empty() {
+        if !self.resolutions.is_empty() || self.strategy.is_some() {
             self.agenda.advance_after_resolution = Some(session.number);
             return Ok(());
         }

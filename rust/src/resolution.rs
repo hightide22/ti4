@@ -116,6 +116,9 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    CrisisComplete {
+        seat: Seat,
+    },
     RevealPrototype {
         seat: Seat,
         kinds: Vec<Kind>,
@@ -455,7 +458,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::RevealPrototype { seat, .. }
+            Self::CrisisComplete { seat }
+            | Self::RevealPrototype { seat, .. }
             | Self::PrototypeResearch { seat, .. }
             | Self::ReverseEngineer { seat, .. }
             | Self::DeadlyPlot { seat, .. }
@@ -968,6 +972,9 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::CrisisComplete { .. }, ResolutionDecision::Place(true)) => {
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::DeadlyPlot { mut remaining, .. },
                 ResolutionDecision::Place(play),
@@ -2674,7 +2681,7 @@ impl Game {
             {
                 game.finish_agenda_votes(&mut next, board)?;
             }
-            if game.resolutions.is_empty() {
+            if game.resolutions.is_empty() && game.strategy.is_none() {
                 let election = game
                     .agenda
                     .session

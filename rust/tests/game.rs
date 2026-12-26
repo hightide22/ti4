@@ -10932,6 +10932,107 @@ fn constitution_and_abolishment_skip_without_laws_and_remove_active_laws() {
 }
 
 #[test]
+fn galactic_crisis_pact_offers_every_secondary_without_strategy_tokens() {
+    use ti4_core::{
+        game::Choice,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::Kind,
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![card("economic_equality"), card("crisis")];
+    enter_agenda(&board, &mut state, &mut game);
+    let first = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == first && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(
+        &mut state,
+        &board,
+        first,
+        Some("strategy:4"),
+        &[planet].into(),
+    )
+    .unwrap();
+    for _ in 1..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &Default::default())
+            .unwrap();
+    }
+    for p in &mut game.players {
+        p.strategic = 0;
+    }
+    let actor = game.strategy.as_ref().unwrap().actor;
+    assert_eq!(actor, game.speaker);
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find(|((h, p), &owner)| {
+            owner == actor
+                && state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner == actor
+                            && u.kind == Kind::Pds
+                            && u.location
+                                == (ti4_core::tactical::Location::Planet {
+                                    system: *h,
+                                    planet: p.clone(),
+                                })
+                    })
+                    .count()
+                    < 2
+        })
+        .map(|(key, _)| key.clone())
+        .unwrap();
+    game.resolve(
+        &mut state,
+        Choice::Construction {
+            placements: vec![(Kind::Pds, system, planet)],
+        },
+        &board,
+    )
+    .unwrap();
+    assert!(state
+        .tokens
+        .get(&system)
+        .is_some_and(|t| t.contains(&actor)));
+    assert_eq!(game.players[actor].strategic, 0);
+    for _ in 1..game.players.len() {
+        assert!(game.strategy.is_some());
+        game.decline().unwrap();
+    }
+    assert!(game.strategy.is_none());
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::CrisisComplete { .. })
+    ));
+    game.resolve_choice(
+        &mut state,
+        &board,
+        game.speaker,
+        ResolutionDecision::Place(true),
+    )
+    .unwrap();
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+}
+
+#[test]
 fn covert_legislation_hides_the_card_and_resolves_its_actual_effect() {
     let Some((board, mut state, mut game)) = setup() else {
         return;

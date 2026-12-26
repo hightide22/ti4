@@ -717,7 +717,9 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
-                ResolutionChoice::DeadlyPlot { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::CrisisComplete { .. } | ResolutionChoice::DeadlyPlot { .. } => {
+                    ResolutionDecision::Place(true)
+                }
                 ResolutionChoice::Parley { .. } | ResolutionChoice::GhostSquad { .. } => {
                     ResolutionDecision::Place(true)
                 }

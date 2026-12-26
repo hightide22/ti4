@@ -2106,6 +2106,10 @@ impl PlayUi {
                             rows.push(row("Keep Summit", Op::DirectivePlace(false)));
                             format!("Seat {} | Start of strategy phase", seat + 1)
                         }
+                        ResolutionChoice::CrisisComplete { .. } => {
+                            rows.push(row("Finish Galactic Crisis Pact", Op::DirectivePlace(true)));
+                            "Galactic Crisis Pact".into()
+                        }
                         ResolutionChoice::EmpyreanAgent { target, .. } => {
                             rows.push(row("Exhaust Acamar", Op::DirectivePlace(true)));
                             rows.push(row("Decline", Op::DirectivePlace(false)));

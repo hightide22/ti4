@@ -629,6 +629,8 @@ pub struct Strategy {
     pub primary: bool,
     remaining: Vec<Seat>,
     free_trade: BTreeSet<Seat>,
+    #[serde(default)]
+    pub crisis: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2506,7 +2508,57 @@ impl Game {
             primary: true,
             remaining: (1..n).map(|offset| (owner + offset) % n).collect(),
             free_trade: BTreeSet::new(),
+            crisis: None,
         });
+        Ok(())
+    }
+
+    pub(crate) fn start_crisis(&mut self, card: u8, number: u8) -> Result<(), &'static str> {
+        if !(1..=8).contains(&card) || self.strategy.is_some() {
+            return Err("Invalid crisis strategy");
+        }
+        let n = self.players.len();
+        self.strategy = Some(Strategy {
+            card,
+            owner: self.speaker,
+            actor: self.speaker,
+            primary: false,
+            remaining: (1..n).map(|offset| (self.speaker + offset) % n).collect(),
+            free_trade: BTreeSet::new(),
+            crisis: Some(number),
+        });
+        Ok(())
+    }
+
+    /// Place a token from reinforcements, taking one from a pool if necessary.
+    fn place_crisis_token(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        system: Hex,
+    ) -> Result<(), &'static str> {
+        if state.tokens.get(&system).is_some_and(|t| t.contains(&seat)) {
+            return Ok(());
+        }
+        if self.reinforcements(state, seat) == 0 {
+            if state.reserves.get(&seat).copied().unwrap_or(0) > 0 {
+                *state.reserves.get_mut(&seat).unwrap() -= 1;
+            } else if self.players[seat].strategic > 0 {
+                self.players[seat].strategic -= 1;
+            } else if state
+                .production
+                .fleet_supply
+                .get(&seat)
+                .copied()
+                .unwrap_or(0)
+                > 0
+            {
+                *state.production.fleet_supply.get_mut(&seat).unwrap() -= 1;
+            } else {
+                return Err("No command token available");
+            }
+        }
+        state.tokens.entry(system).or_default().insert(seat);
         Ok(())
     }
 
@@ -2892,6 +2944,7 @@ impl Game {
                         .filter(|s| selected.contains(s))
                         .collect(),
                     free_trade: BTreeSet::new(),
+                    crisis: None,
                 });
                 game.purged_heroes.insert(seat);
             }
@@ -4134,7 +4187,14 @@ impl Game {
             return;
         };
         if s.remaining.is_empty() {
+            let crisis = s.crisis.is_some();
             self.strategy = None;
+            if crisis {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::CrisisComplete {
+                        seat: self.speaker,
+                    });
+            }
         } else {
             s.actor = s.remaining.remove(0);
             s.primary = false;
@@ -4303,7 +4363,8 @@ impl Game {
     ) -> Result<(), &'static str> {
         let s = self.strategy.clone().ok_or("No strategy is resolving")?;
         let seat = s.actor;
-        let free = s.card == 1
+        let free = s.crisis.is_some()
+            || s.card == 1
             || (s.card == 5
                 && (self.players[seat].faction == "hacan" || s.free_trade.contains(&seat)));
         // Construction and Warfare spend their token at placement/production.
@@ -4396,7 +4457,7 @@ impl Game {
                 if placements.len() == 2 && placements[1].0 != Kind::Pds {
                     return Err("Second structure must be a PDS");
                 }
-                if !s.primary && self.players[seat].strategic == 0 {
+                if !s.primary && s.crisis.is_none() && self.players[seat].strategic == 0 {
                     return Err("No strategy token");
                 }
                 let mut placed_dock = None;
@@ -4472,8 +4533,12 @@ impl Game {
                         placed_dock = Some(h);
                     }
                     if !s.primary {
-                        self.spend_strategy_token(seat)?;
-                        state.tokens.entry(h).or_default().insert(seat);
+                        if s.crisis.is_some() {
+                            self.place_crisis_token(state, seat, h)?;
+                        } else {
+                            self.spend_strategy_token(seat)?;
+                            state.tokens.entry(h).or_default().insert(seat);
+                        }
                     }
                 }
                 if let Some(system) = placed_dock {
@@ -4520,7 +4585,7 @@ impl Game {
                 self.allocate(state, seat, allocation)?;
             }
             (6, Choice::WarfareProduction { system, order }) if !s.primary => {
-                if self.players[seat].strategic == 0 {
+                if s.crisis.is_none() && self.players[seat].strategic == 0 {
                     return Err("No strategy token");
                 }
                 if self.players[seat].faction == "arborec" {
@@ -4583,7 +4648,9 @@ impl Game {
                 self.resolve_prophecy_production(state, seat, &order)?;
                 state.active = None;
                 self.record_production(state, seat, system, &units, true);
-                self.spend_strategy_token(seat)?;
+                if s.crisis.is_none() {
+                    self.spend_strategy_token(seat)?;
+                }
             }
             (7, Choice::Technology { research }) => {
                 let max = if s.primary || self.players[seat].faction == "jolnar" {
