@@ -209,6 +209,19 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::DecoyOperation { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::DecoyPlanet { system, .. } => game
+                    .decoy_planets(state, seat, *system)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |planet| {
+                        ResolutionDecision::Planet(*system, planet)
+                    }),
+                ResolutionChoice::DecoyUnit { system, planet, .. } => game
+                    .decoy_units(state, seat, *system, planet)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, ResolutionDecision::Unit),
                 ResolutionChoice::AgendaVoteCard { kind, .. } => {
                     let amount = if *kind == crate::agenda::VoteCardKind::Bribery {
                         state
@@ -1773,13 +1786,14 @@ impl Bot {
                 else {
                     continue;
                 };
-                // This speculative activation cannot complete while another player's
-                // Counterstroke decision is pending.
-                if next_game
-                    .resolutions
-                    .iter()
-                    .any(|choice| matches!(choice, ResolutionChoice::Counterstroke { .. }))
-                {
+                // Speculative movement cannot proceed through another player's decision.
+                if next_game.resolutions.iter().any(|choice| {
+                    matches!(
+                        choice,
+                        ResolutionChoice::Counterstroke { .. }
+                            | ResolutionChoice::DecoyOperation { .. }
+                    )
+                }) {
                     continue;
                 }
                 while let Some(ResolutionChoice::ArborecCommander { seat, .. }) =

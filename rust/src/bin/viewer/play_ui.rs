@@ -910,6 +910,41 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::DecoyOperation { system, .. } => {
+                            rows.push(row("Play Decoy Operation", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Decoy Operation", Op::DirectivePlace(false)));
+                            format!(
+                                "Seat {} | Decoy Operation in {},{}",
+                                seat + 1,
+                                system.q,
+                                system.r
+                            )
+                        }
+                        ResolutionChoice::DecoyPlanet { system, .. } => {
+                            for planet in game.decoy_planets(state, seat, *system) {
+                                rows.push(row(
+                                    format!("Place on {planet}"),
+                                    Op::DirectivePlanet(*system, planet),
+                                ));
+                            }
+                            rows.push(row("Finish without moving units", Op::DirectiveDecline));
+                            format!("Seat {} | Choose a destination", seat + 1)
+                        }
+                        ResolutionChoice::DecoyUnit {
+                            system,
+                            planet,
+                            remaining,
+                            ..
+                        } => {
+                            for id in game.decoy_units(state, seat, *system, planet) {
+                                rows.push(row(
+                                    format!("Move {:?} #{id}", state.units[&id].kind),
+                                    Op::DirectiveUnit(id),
+                                ));
+                            }
+                            rows.push(row("Finish moving units", Op::DirectiveDecline));
+                            format!("Seat {} | Move to {planet} | Up to {remaining}", seat + 1)
+                        }
                         ResolutionChoice::Counterstroke { system, .. } => {
                             rows.push(row("Play Counterstroke", Op::DirectivePlace(true)));
                             rows.push(row("Keep Counterstroke", Op::DirectivePlace(false)));

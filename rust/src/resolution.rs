@@ -17,6 +17,10 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    DecoyOperation {
+        seat: Seat,
+        system: Hex,
+    },
     Counterstroke {
         seat: Seat,
         system: Hex,
@@ -52,6 +56,7 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::DecoyOperation { .. } => "Decoy Operation",
             Self::Counterstroke { .. } => "Counterstroke",
             Self::PoliticalStability { .. } => "Political Stability",
             Self::Investments { .. } => "Manipulate Investments",
@@ -65,6 +70,20 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    DecoyOperation {
+        seat: Seat,
+        system: Hex,
+    },
+    DecoyPlanet {
+        seat: Seat,
+        system: Hex,
+    },
+    DecoyUnit {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+        remaining: u8,
+    },
     Counterstroke {
         seat: Seat,
         system: Hex,
@@ -334,7 +353,10 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::Counterstroke { seat, .. }
+            Self::DecoyOperation { seat, .. }
+            | Self::DecoyPlanet { seat, .. }
+            | Self::DecoyUnit { seat, .. }
+            | Self::Counterstroke { seat, .. }
             | Self::Reparations { seat, .. }
             | Self::ReparationsExhaust { seat, .. }
             | Self::Infiltrate { seat, .. }
@@ -471,12 +493,60 @@ impl ResolutionQueue {
 }
 
 impl Game {
+    pub fn decoy_planets(&self, state: &TacticalState, seat: Seat, system: Hex) -> Vec<String> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|((h, planet), &owner)| {
+                (owner == seat && *h == system).then(|| planet.clone())
+            })
+            .collect()
+    }
+
+    pub fn decoy_units(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+        planet: &str,
+    ) -> Vec<u64> {
+        let destination = Location::Planet {
+            system,
+            planet: planet.into(),
+        };
+        let pds_count = state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind == Kind::Pds && u.location == destination)
+            .count();
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat
+                    && (matches!(u.kind, Kind::Infantry | Kind::Mech)
+                        || (u.kind == Kind::Pds
+                            && self.players[seat].faction == "titans"
+                            && pds_count < 2))
+                    && u.location != destination
+                    && matches!(u.location, Location::Planet { .. } | Location::Cargo { .. })
+            })
+            .map(|u| u.id)
+            .collect()
+    }
     fn apply_reaction(
         &mut self,
         state: &mut TacticalState,
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::DecoyOperation { seat, system } => {
+                if !self.decoy_planets(state, seat, system).is_empty() {
+                    self.resolutions
+                        .push_front(ResolutionChoice::DecoyPlanet { seat, system });
+                }
+                Ok(())
+            }
             ReactionEffect::Counterstroke { seat, system } => {
                 let tokens = state
                     .tokens
@@ -687,6 +757,79 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::DecoyOperation { system, .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Decoy Operation")
+                        .ok_or("Decoy Operation not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::DecoyOperation { seat, system },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (
+                ResolutionChoice::DecoyPlanet { system, .. },
+                ResolutionDecision::Planet(h, planet),
+            ) => {
+                if h != system || !game.decoy_planets(&next, seat, system).contains(&planet) {
+                    return Err("Choose a controlled planet in the active system");
+                }
+                game.resolutions.pop_front();
+                game.resolutions.push_front(ResolutionChoice::DecoyUnit {
+                    seat,
+                    system,
+                    planet,
+                    remaining: 2,
+                });
+            }
+            (
+                ResolutionChoice::DecoyUnit {
+                    system,
+                    planet,
+                    remaining,
+                    ..
+                },
+                ResolutionDecision::Unit(id),
+            ) => {
+                if !game.decoy_planets(&next, seat, system).contains(&planet)
+                    || !game.decoy_units(&next, seat, system, &planet).contains(&id)
+                {
+                    return Err("Choose one of your ground forces outside the destination");
+                }
+                let unit = next.units.get_mut(&id).ok_or("Unit unavailable")?;
+                unit.location = Location::Planet {
+                    system,
+                    planet: planet.clone(),
+                };
+                game.resolutions.pop_front();
+                if remaining > 1 {
+                    game.resolutions.push_front(ResolutionChoice::DecoyUnit {
+                        seat,
+                        system,
+                        planet,
+                        remaining: remaining - 1,
+                    });
+                }
+            }
+            (
+                ResolutionChoice::DecoyPlanet { .. } | ResolutionChoice::DecoyUnit { .. },
+                ResolutionDecision::Decline,
+            ) => {
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::Counterstroke { system, .. }, ResolutionDecision::Place(play)) => {
                 if play {
                     if !game.can_play_actions(seat) {

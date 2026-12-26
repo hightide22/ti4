@@ -165,6 +165,7 @@ const ACTION_DECK: &[&str] = &[
     "harness",
     "counterstroke",
     "counterstroke2",
+    "decoy",
     "fsb",
     "nav_suite",
     "assassin",
@@ -1513,6 +1514,27 @@ impl Game {
                         },
                     );
                 }
+            }
+        }
+        for owner in 0..self.players.len() {
+            if owner != seat
+                && self.can_play_actions(owner)
+                && self.players[owner]
+                    .actions
+                    .iter()
+                    .any(|c| c.name == "Decoy Operation")
+                && state.units.values().any(|u| {
+                    u.owner == owner
+                        && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
+                        && matches!(u.location, Location::Planet { system, .. } if system == target)
+                })
+                && !self.decoy_planets(state, owner, target).is_empty()
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::DecoyOperation {
+                        seat: owner,
+                        system: target,
+                    });
             }
         }
         if self.pending_resolution().is_some() {

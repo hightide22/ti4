@@ -228,6 +228,7 @@ async fn main() {
     let infiltrate_smoke = args.iter().any(|a| a == "--infiltrate-smoke-test");
     let reparations_smoke = args.iter().any(|a| a == "--reparations-smoke-test");
     let counterstroke_smoke = args.iter().any(|a| a == "--counterstroke-smoke-test");
+    let decoy_smoke = args.iter().any(|a| a == "--decoy-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -351,6 +352,7 @@ async fn main() {
         || infiltrate_smoke
         || reparations_smoke
         || counterstroke_smoke
+        || decoy_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -5367,6 +5369,36 @@ async fn main() {
                         .join("rust-investments-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if decoy_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Decoy Operation smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "decoy".into(),
+                    name: "Decoy Operation".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::DecoyOperation {
+                        seat: 0,
+                        system: board.tiles().next().unwrap().position,
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-decoy-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

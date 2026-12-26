@@ -1,6 +1,199 @@
 mod common;
 
 #[test]
+fn decoy_operation_moves_up_to_two_ground_forces_after_sabotage_window() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let (owner, system, planet) = state
+        .units
+        .values()
+        .find_map(|u| {
+            if u.owner == actor || !matches!(u.kind, Kind::Pds | Kind::SpaceDock) {
+                return None;
+            }
+            let Location::Planet { system, planet } = &u.location else {
+                return None;
+            };
+            (state.planet_owners.get(&(*system, planet.clone())) == Some(&u.owner))
+                .then(|| (u.owner, *system, planet.clone()))
+        })
+        .unwrap();
+    let source = state
+        .planet_owners
+        .iter()
+        .find_map(|((h, p), &s)| {
+            (s == owner && (*h != system || *p != planet)).then(|| (*h, p.clone()))
+        })
+        .unwrap_or_else(|| {
+            state
+                .planet_owners
+                .keys()
+                .find(|(h, p)| *h != system || *p != planet)
+                .unwrap()
+                .clone()
+        });
+    state.planet_owners.insert(source.clone(), owner);
+    let template = state
+        .units
+        .values()
+        .find(|u| u.owner == owner && u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    for id in 90001..=90003 {
+        let mut unit = template.clone();
+        unit.id = id;
+        if id == 90001 {
+            unit.kind = Kind::Mech;
+            unit.damaged = true;
+        }
+        unit.location = Location::Planet {
+            system: source.0,
+            planet: source.1.clone(),
+        };
+        state.units.insert(id, unit);
+    }
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    let saboteur = actor;
+    game.players[owner]
+        .actions
+        .push(card("decoy", "Decoy Operation"));
+    game.players[saboteur]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    let _activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::DecoyOperation { seat, .. }) if *seat == owner)
+    );
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            owner,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            saboteur,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert_ne!(
+        canceled_state.units[&90001].location,
+        (Location::Planet {
+            system,
+            planet: planet.clone()
+        })
+    );
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        saboteur,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        owner,
+        ResolutionDecision::Planet(system, planet.clone()),
+    )
+    .unwrap();
+    for id in [90001, 90002] {
+        game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Unit(id))
+            .unwrap();
+    }
+    assert!(game
+        .resolve_choice(&mut state, &board, owner, ResolutionDecision::Unit(90003))
+        .is_err());
+    assert_eq!(
+        state.units[&90001].location,
+        (Location::Planet { system, planet })
+    );
+    assert!(state.units[&90001].damaged);
+    assert_eq!(
+        state.units[&90003].location,
+        (Location::Planet {
+            system: source.0,
+            planet: source.1
+        })
+    );
+}
+
+#[test]
+fn decoy_can_relocate_a_hel_titan_within_the_pds_limit() {
+    use ti4_core::tactical::{Kind, Location};
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let seat = 0;
+    game.players[seat].faction = "titans".into();
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == seat).then(|| key.clone()))
+        .unwrap();
+    let destination = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    let mut pds = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let source = state
+        .planet_owners
+        .keys()
+        .find(|(h, p)| *h != system || *p != planet)
+        .unwrap();
+    pds.id = 90001;
+    pds.kind = Kind::Pds;
+    pds.location = Location::Planet {
+        system: source.0,
+        planet: source.1.clone(),
+    };
+    pds.damaged = true;
+    state.units.insert(pds.id, pds.clone());
+    assert!(game
+        .decoy_units(&state, seat, system, &planet)
+        .contains(&90001));
+    for id in 90002..=90003 {
+        pds.id = id;
+        pds.location = destination.clone();
+        state.units.insert(id, pds.clone());
+    }
+    assert!(!game
+        .decoy_units(&state, seat, system, &planet)
+        .contains(&90001));
+}
+
+#[test]
 fn counterstroke_returns_the_token_to_tactics_unless_sabotaged() {
     use ti4_core::{
         game::Card,
@@ -444,6 +637,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "reparations"
                 | "counterstroke"
                 | "counterstroke2"
+                | "decoy"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
