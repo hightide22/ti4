@@ -2284,7 +2284,7 @@ impl Game {
                     let destroyed: Vec<_> = state
                         .units
                         .values()
-                        .filter(|u| on_planet(u) && matches!(u.kind, Kind::Infantry | Kind::Mech))
+                        .filter(|u| on_planet(u) && state.is_ground_force(u))
                         .map(|u| u.id)
                         .collect();
                     let count = destroyed.len() as u16;

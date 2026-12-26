@@ -538,10 +538,8 @@ impl Game {
             .values()
             .filter(|u| {
                 u.owner == seat
-                    && (matches!(u.kind, Kind::Infantry | Kind::Mech)
-                        || (u.kind == Kind::Pds
-                            && self.players[seat].faction == "titans"
-                            && pds_count < 2))
+                    && state.is_ground_force(u)
+                    && (u.kind != Kind::Pds || pds_count < 2)
                     && u.location != destination
                     && matches!(u.location, Location::Planet { .. } | Location::Cargo { .. })
             })

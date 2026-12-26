@@ -175,6 +175,17 @@ pub struct Activation {
 }
 
 impl TacticalState {
+    /// Hel-Titans are ground forces as well as structures. They cannot be transported.
+    pub fn is_ground_force(&self, unit: &Unit) -> bool {
+        matches!(unit.kind, Kind::Infantry | Kind::Mech)
+            || (unit.kind == Kind::Pds
+                && self
+                    .technology
+                    .factions
+                    .get(&unit.owner)
+                    .is_some_and(|f| f == "titans"))
+    }
+
     pub fn can_sustain(&self, unit: &Unit) -> bool {
         unit.sustain && !unit.damaged && !(self.publicized_schematics && unit.kind == Kind::WarSun)
     }
@@ -358,7 +369,7 @@ impl TacticalState {
         let mut friendly = false;
         for u in self.units.values() {
             if matches!(&u.location, Location::Planet { system, planet: p } if *system == activation.target && p == planet)
-                && matches!(u.kind, Kind::Infantry | Kind::Mech)
+                && self.is_ground_force(u)
             {
                 if u.owner != activation.owner {
                     return Err("Hostile ground forces remain");

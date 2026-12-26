@@ -1,6 +1,60 @@
 mod common;
 
 #[test]
+fn hel_titans_participate_in_ground_combat_and_block_planet_control() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((_board, mut state, _game)) = setup() else {
+        return;
+    };
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == 1).then(|| key.clone()))
+        .unwrap();
+    state.technology.factions.insert(1, "titans".into());
+    let location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| u.location != location);
+    unit.id = 90001;
+    unit.owner = 0;
+    unit.location = location.clone();
+    unit.combat_hits_on = 8;
+    unit.combat_dice = 1;
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 90002;
+    unit.owner = 1;
+    unit.kind = Kind::Pds;
+    unit.combat_hits_on = 7;
+    unit.sustain = true;
+    state.units.insert(unit.id, unit);
+    let battle = Battle::ground(&state, system, &planet, 0).unwrap().unwrap();
+    assert_eq!(battle.dice_count(1), 1);
+    assert_eq!(battle.hit_threshold(1, 90002), Some(7));
+    let board = _board;
+    let activation = state.activate(&board, 0, system).unwrap();
+    assert_eq!(
+        state.claim(&activation, &planet),
+        Err("Hostile ground forces remain")
+    );
+    state.technology.factions.insert(1, "sol".into());
+    assert!(Battle::ground(&state, system, &planet, 0)
+        .unwrap()
+        .is_none());
+    state.claim(&activation, &planet).unwrap();
+}
+
+#[test]
 fn public_disgrace_interrupts_draft_and_sabotage_preserves_the_pick() {
     use ti4_core::{
         game::Card,
@@ -224,6 +278,7 @@ fn decoy_can_relocate_a_hel_titan_within_the_pds_limit() {
     };
     let seat = 0;
     game.players[seat].faction = "titans".into();
+    state.technology.factions.insert(seat, "titans".into());
     let (system, planet) = state
         .planet_owners
         .iter()

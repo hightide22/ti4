@@ -181,7 +181,7 @@ pub fn requirement(
         }
         "otf" => units
             .iter()
-            .filter(|u| matches!(u.kind, Kind::Infantry | Kind::Mech))
+            .filter(|u| state.is_ground_force(u))
             .filter_map(|u| match &u.location {
                 Location::Planet { system, planet } => Some((*system, planet.clone())),
                 _ => None,

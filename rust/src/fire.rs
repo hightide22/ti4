@@ -28,7 +28,7 @@ impl Target {
             Self::Ground { seat, .. } => *seat,
         }
     }
-    fn contains(&self, unit: &crate::tactical::Unit) -> bool {
+    fn contains(&self, state: &TacticalState, unit: &crate::tactical::Unit) -> bool {
         if Some(unit.owner) != self.seat() {
             return false;
         }
@@ -37,7 +37,7 @@ impl Target {
                 unit.kind.is_ship() && unit.location == Location::Space(*system)
             }
             Self::Ground { system, planet, .. } => {
-                matches!(unit.kind, Kind::Infantry | Kind::Mech)
+                state.is_ground_force(unit)
                     && unit.location
                         == (Location::Planet {
                             system: *system,
@@ -129,7 +129,7 @@ impl FireWindow {
         let mut candidates = state.planets.get(&system).cloned().unwrap_or_default();
         for u in state.units.values() {
             if let Location::Planet { system: h, planet } = &u.location {
-                if *h == system && matches!(u.kind, Kind::Infantry | Kind::Mech) {
+                if *h == system && state.is_ground_force(u) {
                     candidates.insert(planet.clone());
                 }
             }
@@ -194,7 +194,7 @@ impl FireWindow {
                         .values()
                         .find(|u| {
                             u.owner != active
-                                && matches!(u.kind, Kind::Infantry | Kind::Mech)
+                                && state.is_ground_force(u)
                                 && u.location
                                     == (Location::Planet {
                                         system,
@@ -436,7 +436,7 @@ impl FireWindow {
                 break;
             };
             let target_exists =
-                self.bombardment || state.units.values().any(|u| g.target.contains(u));
+                self.bombardment || state.units.values().any(|u| g.target.contains(state, u));
             let weapon_exists = g
                 .weapons
                 .iter()
@@ -486,7 +486,7 @@ impl FireWindow {
                 state
                     .units
                     .values()
-                    .filter(|u| g.target.contains(u))
+                    .filter(|u| g.target.contains(state, u))
                     .map(|u| u.id)
                     .collect()
             })
