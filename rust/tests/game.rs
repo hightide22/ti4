@@ -7185,6 +7185,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         "conventions",
         "travel_ban",
         "wormhole_recon",
+        "nexus",
         "shared_research",
         "articles_war",
         "schematics",
@@ -7210,6 +7211,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
         state.conventions_of_war = true;
         state.enforced_travel_ban = true;
         state.wormhole_reconstruction = true;
+        state.nexus_sovereignty = true;
         state.shared_research = true;
         state.regulated_conscription = true;
         state.articles_of_war = true;
@@ -7254,6 +7256,7 @@ fn repeal_law_removes_ongoing_effects_and_preserves_other_attachments() {
             "conventions" => assert!(!state.conventions_of_war),
             "travel_ban" => assert!(!state.enforced_travel_ban),
             "wormhole_recon" => assert!(!state.wormhole_reconstruction),
+            "nexus" => assert!(!state.nexus_sovereignty),
             "shared_research" => assert!(!state.shared_research),
             "conscription" => assert!(!state.regulated_conscription),
             "articles_war" => assert!(!state.articles_of_war),
@@ -10748,6 +10751,47 @@ fn constitution_and_abolishment_skip_without_laws_and_remove_active_laws() {
     enter_agenda(&board, &mut state, &mut game);
     assert_eq!(game.agenda.session.as_ref().unwrap().card.alias, "secret");
     assert_eq!(game.agenda.discard.len(), 2);
+}
+
+#[test]
+fn nexus_sovereignty_resolves_and_repeals_without_removing_gamma() {
+    use std::collections::BTreeSet;
+    for outcome in ["for", "against"] {
+        let Some((board, mut state, mut game)) = setup() else {
+            return;
+        };
+        let card = |alias: &str| {
+            game.agenda
+                .deck
+                .iter()
+                .find(|c| c.alias == alias)
+                .unwrap()
+                .clone()
+        };
+        game.agenda.deck = vec![card("economic_equality"), card("nexus")];
+        enter_agenda(&board, &mut state, &mut game);
+        for _ in 0..game.players.len() {
+            let seat = game.agenda.current(game.speaker).unwrap();
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        game.break_agenda_tie(&mut state, &board, game.speaker, outcome)
+            .unwrap();
+        let mecatol = *state
+            .planets
+            .iter()
+            .find(|(_, p)| p.contains("mr"))
+            .unwrap()
+            .0;
+        assert_eq!(state.nexus_sovereignty, outcome == "for");
+        assert_eq!(
+            state
+                .terrain
+                .get(&mecatol)
+                .is_some_and(|t| t.wormholes.contains("GAMMA")),
+            outcome == "against"
+        );
+    }
 }
 
 #[test]

@@ -135,6 +135,8 @@ pub struct TacticalState {
     #[serde(default)]
     pub wormhole_reconstruction: bool,
     #[serde(default)]
+    pub nexus_sovereignty: bool,
+    #[serde(default)]
     pub shared_research: bool,
     #[serde(default)]
     pub regulated_conscription: bool,
@@ -219,6 +221,7 @@ impl TacticalState {
             conventions_of_war: false,
             enforced_travel_ban: false,
             wormhole_reconstruction: false,
+            nexus_sovereignty: false,
             shared_research: false,
             regulated_conscription: false,
             articles_of_war: false,
@@ -454,10 +457,10 @@ impl TacticalState {
 
     fn movement_adjacent(&self, board: &Board, hex: Hex, quantum_entanglement: bool) -> Vec<Hex> {
         let mut result = self.base_movement_adjacent(board, hex);
-        let holes = self.terrain_at(hex).wormholes;
+        let holes = self.movement_wormholes(board, hex);
         if quantum_entanglement && (holes.contains("ALPHA") || holes.contains("BETA")) {
             for tile in board.tiles() {
-                let other = self.terrain_at(tile.position).wormholes;
+                let other = self.movement_wormholes(board, tile.position);
                 if tile.position != hex
                     && !result.contains(&tile.position)
                     && (other.contains("ALPHA") || other.contains("BETA"))
@@ -470,25 +473,41 @@ impl TacticalState {
     }
 
     fn base_movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
-        if !self.enforced_travel_ban || self.wormhole_reconstruction || self.effects.lost_star_chart
-        {
-            return self.adjacent(board, hex);
-        }
         let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();
-        let holes = self.terrain_at(hex).wormholes;
+        let holes = self.movement_wormholes(board, hex);
         for tile in board.tiles() {
             if tile.position == hex || result.contains(&tile.position) {
                 continue;
             }
-            let other = self.terrain_at(tile.position).wormholes;
-            if holes
-                .intersection(&other)
-                .any(|w| w != "ALPHA" && w != "BETA")
-            {
+            let other = self.movement_wormholes(board, tile.position);
+            let travel_ban = self.enforced_travel_ban
+                && !self.wormhole_reconstruction
+                && !self.effects.lost_star_chart;
+            let connected = if travel_ban {
+                holes
+                    .intersection(&other)
+                    .any(|w| w != "ALPHA" && w != "BETA")
+            } else {
+                self.wormholes_connected(&holes, &other)
+            };
+            if connected {
                 result.push(tile.position);
             }
         }
         result
+    }
+
+    fn movement_wormholes(&self, board: &Board, hex: Hex) -> BTreeSet<String> {
+        let mut holes = self.terrain_at(hex).wormholes;
+        if self.nexus_sovereignty
+            && board
+                .get(hex)
+                .is_some_and(|t| matches!(t.id.as_str(), "82" | "82a" | "82b"))
+        {
+            holes.remove("ALPHA");
+            holes.remove("BETA");
+        }
+        holes
     }
 
     /// Returns a shortest legal route, including both endpoints. Rift bonus is
@@ -528,10 +547,11 @@ impl TacticalState {
         } else {
             unit.move_value as usize
         };
+        let start_holes = self.movement_wormholes(board, origin);
         let slipstream = abilities.slipstream
             && (board.get(origin).is_some_and(|t| t.id == "51")
-                || start_terrain.wormholes.contains("ALPHA")
-                || start_terrain.wormholes.contains("BETA"));
+                || start_holes.contains("ALPHA")
+                || start_holes.contains("BETA"));
         let budget = base
             + usize::from(use_gravity_drive)
             + usize::from(slipstream)

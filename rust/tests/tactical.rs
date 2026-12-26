@@ -14,6 +14,45 @@ fn board() -> Board {
     )
     .unwrap()
 }
+
+#[test]
+fn nexus_sovereignty_only_suppresses_alpha_and_beta_during_movement() {
+    let board = Board::from_json(
+        r#"{"tiles":[{"q":0,"r":0,"id":"82"},{"q":3,"r":0,"id":"26"},{"q":6,"r":0,"id":"38"}]}"#,
+    )
+    .unwrap();
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .units
+        .insert(1, unit(1, Kind::Cruiser, Location::Space(hex(0))));
+    for (h, holes) in [
+        (hex(0), vec!["ALPHA", "BETA", "GAMMA"]),
+        (hex(3), vec!["ALPHA"]),
+        (hex(6), vec!["GAMMA"]),
+    ] {
+        state.terrain.insert(
+            h,
+            Terrain {
+                wormholes: holes.into_iter().map(String::from).collect(),
+                ..Terrain::default()
+            },
+        );
+    }
+    assert!(state
+        .route(&board, 1, hex(3), &Abilities::default(), false)
+        .is_some());
+    state.nexus_sovereignty = true;
+    assert!(state
+        .route(&board, 1, hex(3), &Abilities::default(), false)
+        .is_none());
+    assert!(state
+        .route(&board, 1, hex(6), &Abilities::default(), false)
+        .is_some());
+    state.nexus_sovereignty = false;
+    assert!(state
+        .route(&board, 1, hex(3), &Abilities::default(), false)
+        .is_some());
+}
 fn unit(id: u64, kind: Kind, location: Location) -> Unit {
     Unit {
         id,

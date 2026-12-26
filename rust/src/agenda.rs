@@ -81,6 +81,7 @@ const SUPPORTED: &[&str] = &[
     "arbiter",
     "minister_war",
     "minister_industry",
+    "nexus",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -245,6 +246,8 @@ pub struct BlankedLaws {
     conventions: bool,
     travel_ban: bool,
     wormholes: bool,
+    #[serde(default)]
+    nexus: bool,
     shared_research: bool,
     articles: bool,
     schematics: bool,
@@ -402,6 +405,7 @@ impl Game {
             conventions: state.conventions_of_war,
             travel_ban: state.enforced_travel_ban,
             wormholes: state.wormhole_reconstruction,
+            nexus: state.nexus_sovereignty,
             shared_research: state.shared_research,
             articles: state.articles_of_war,
             schematics: state.publicized_schematics,
@@ -447,6 +451,7 @@ impl Game {
         state.conventions_of_war = false;
         state.enforced_travel_ban = false;
         state.wormhole_reconstruction = false;
+        state.nexus_sovereignty = false;
         state.shared_research = false;
         state.articles_of_war = false;
         state.publicized_schematics = false;
@@ -464,6 +469,7 @@ impl Game {
         state.conventions_of_war = snapshot.conventions && present("conventions");
         state.enforced_travel_ban = snapshot.travel_ban && present("travel_ban");
         state.wormhole_reconstruction = snapshot.wormholes && present("wormhole_recon");
+        state.nexus_sovereignty = snapshot.nexus && present("nexus");
         state.shared_research = snapshot.shared_research && present("shared_research");
         state.articles_of_war = snapshot.articles && present("articles_war");
         state.publicized_schematics = snapshot.schematics && present("schematics");
@@ -1540,6 +1546,7 @@ impl Game {
             "conventions" => state.conventions_of_war = false,
             "travel_ban" => state.enforced_travel_ban = false,
             "wormhole_recon" => state.wormhole_reconstruction = false,
+            "nexus" => state.nexus_sovereignty = false,
             "shared_research" => state.shared_research = false,
             "articles_war" => state.articles_of_war = false,
             "schematics" => state.publicized_schematics = false,
@@ -2130,6 +2137,23 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "nexus" => {
+                if outcome == "for" {
+                    state.nexus_sovereignty = true;
+                } else {
+                    let mecatol = state
+                        .planets
+                        .iter()
+                        .find_map(|(&h, planets)| planets.contains("mr").then_some(h))
+                        .ok_or("Mecatol Rex unavailable")?;
+                    state
+                        .terrain
+                        .entry(mecatol)
+                        .or_default()
+                        .wormholes
+                        .insert("GAMMA".into());
+                }
+            }
             "wormhole_research" => {
                 if outcome == "for" {
                     let order = if session.reveal_order.is_empty() {
