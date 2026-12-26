@@ -172,6 +172,7 @@ async fn main() {
     let magen_smoke = args.iter().any(|a| a == "--magen-smoke-test");
     let assault_smoke = args.iter().any(|a| a == "--assault-smoke-test");
     let scanlink_smoke = args.iter().any(|a| a == "--scanlink-smoke-test");
+    let psycho_smoke = args.iter().any(|a| a == "--psycho-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -332,6 +333,7 @@ async fn main() {
         || magen_smoke
         || assault_smoke
         || scanlink_smoke
+        || psycho_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -5644,6 +5646,48 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if psycho_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Psychoarchaeology smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                let key = tactical
+                    .planet_owners
+                    .iter()
+                    .find_map(|(key, &owner)| (owner == seat).then(|| key.clone()))
+                    .unwrap();
+                tactical
+                    .technology
+                    .specialties
+                    .insert(key, vec!["B".into()]);
+                tactical
+                    .technology
+                    .owned
+                    .entry(seat)
+                    .or_default()
+                    .insert("pa".into());
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+                play.show_psychoarchaeology();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-psycho-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

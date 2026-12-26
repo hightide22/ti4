@@ -1241,6 +1241,61 @@ impl Game {
         Ok(())
     }
 
+    /// Psychoarchaeology can be used between effects during the action phase.
+    pub fn psychoarchaeology_planets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> Vec<(Hex, String)> {
+        if self.turns.phase() != &Phase::Action
+            || !state.technology.has(seat, "pa")
+            || state.active.is_some()
+            || self.pending_resolution().is_some()
+            || self.strategy.is_some()
+            || self.pending_pillage().is_some()
+            || self.pending_trade_agreement().is_some()
+            || self.pending_research_agreement().is_some()
+            || self.pending_turn_note().is_some()
+            || self.pending_foresight.is_some()
+            || self.has_pending_discards()
+            || !self.exploration.pending.is_empty()
+            || !self.exploration.trait_choices.is_empty()
+            || !self.action_secret_windows.is_empty()
+            || self.custodians.is_some()
+            || self.pending_peace_accords.is_some()
+        {
+            return Vec::new();
+        }
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && state.technology.specialties.contains_key(key)
+                    && !state.production.exhausted.contains(&(seat, key.1.clone())))
+                .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub fn use_psychoarchaeology(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        planet: (Hex, String),
+    ) -> Result<(), &'static str> {
+        if !self
+            .psychoarchaeology_planets(state, seat)
+            .contains(&planet)
+        {
+            return Err("Choose a ready specialty planet you control");
+        }
+        state.production.exhausted.insert((seat, planet.1));
+        state.production.gain_trade_goods(seat, 1);
+        self.collect_pillage(state);
+        Ok(())
+    }
+
     pub fn can_play_actions(&self, seat: Seat) -> bool {
         seat < self.players.len()
             && !self.agenda.owned_by("censure", seat)
@@ -3285,7 +3340,8 @@ impl Game {
         if payment.xander > 0 && self.xander_owner(seat, payment.xander).is_none() {
             return Err("Xander cannot authorize these commodities");
         }
-        let mut value = u32::from(payment.goods) + u32::from(payment.xander);
+        let mut value =
+            u32::from(payment.goods) * state.trade_good_value(seat) + u32::from(payment.xander);
         for planet in &payment.planets {
             if state.production.exhausted.contains(&(seat, planet.clone())) {
                 return Err("Planet exhausted");
@@ -3909,6 +3965,15 @@ impl Game {
         }
         let seat = self.turns.active();
         self.turns.end_turn()?;
+        if state.technology.has(seat, "bs")
+            && !state.technology.exhausted.contains(&(seat, "bs".into()))
+        {
+            let (planets, technologies) = self.bio_stims_targets(state, seat);
+            if !planets.is_empty() || !technologies.is_empty() {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::BioStims { seat });
+            }
+        }
         self.restore_laws(state);
         if self.turns.phase() == &Phase::Action {
             self.queue_start_turn_notes();

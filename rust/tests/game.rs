@@ -2705,6 +2705,104 @@ fn computer_players_complete_multiple_rounds() {
 }
 
 #[test]
+fn psychoarchaeology_exhausts_specialties_without_consuming_an_action() {
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let key = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == seat).then(|| key.clone()))
+        .unwrap();
+    state
+        .technology
+        .specialties
+        .insert(key.clone(), vec!["B".into()]);
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .insert("pa".into());
+    let goods = state
+        .production
+        .trade_goods
+        .get(&seat)
+        .copied()
+        .unwrap_or(0);
+    game.use_psychoarchaeology(&mut state, seat, key.clone())
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&seat], goods + 1);
+    assert_eq!(game.turns.actions_taken(), 0);
+    assert!(game.use_psychoarchaeology(&mut state, seat, key).is_err());
+}
+
+#[test]
+fn bio_stims_readies_another_technology_or_a_specialty_planet() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let key = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == seat).then(|| key.clone()))
+        .unwrap();
+    state
+        .technology
+        .specialties
+        .insert(key.clone(), vec!["B".into()]);
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .extend(["bs".into(), "aida".into()]);
+    state.technology.exhausted.insert((seat, "aida".into()));
+    state.production.exhausted.insert((seat, key.1.clone()));
+    game.turns.complete_action(false).unwrap();
+    game.end_turn(&mut state).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::BioStims { .. })
+    ));
+    let (mut other_game, mut other_state) = (game.clone(), state.clone());
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            seat,
+            ResolutionDecision::Grant("bs".into())
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        seat,
+        ResolutionDecision::Planet(key.0, key.1.clone()),
+    )
+    .unwrap();
+    assert!(!state.production.exhausted.contains(&(seat, key.1)));
+    assert!(state.technology.exhausted.contains(&(seat, "bs".into())));
+    other_game
+        .resolve_choice(
+            &mut other_state,
+            &board,
+            seat,
+            ResolutionDecision::Grant("aida".into()),
+        )
+        .unwrap();
+    assert!(!other_state
+        .technology
+        .exhausted
+        .contains(&(seat, "aida".into())));
+}
+
+#[test]
 fn scanlink_uses_units_present_before_movement() {
     use ti4_core::{
         resolution::{ResolutionChoice, ResolutionDecision},

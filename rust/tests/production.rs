@@ -60,6 +60,30 @@ fn setup() -> (Board, TacticalState, Hex) {
 }
 
 #[test]
+fn mirror_computing_doubles_trade_goods_for_production() {
+    let (board, mut state, h) = setup();
+    let _activation = state.activate(&board, 0, h).unwrap();
+    state.production.trade_goods.insert(0, 1);
+    let order = Order {
+        units: [(Kind::Infantry, 4)].into(),
+        planet: Some("jord".into()),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    assert!(state.quote_production(0, h, &order).is_err());
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("mc".into());
+    let quote = state.quote_production(0, h, &order).unwrap();
+    assert_eq!((quote.cost, quote.payment), (2, 2));
+    state.produce(0, h, &order).unwrap();
+    assert_eq!(state.production.trade_goods[&0], 0);
+}
+
+#[test]
 fn production_pays_once_and_cancel_restores_cards_and_units() {
     let (board, mut state, h) = setup();
     let activation = state.activate(&board, 0, h).unwrap();

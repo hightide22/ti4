@@ -218,6 +218,14 @@ fn defense_only_targets_invading_ground_forces_on_that_planet() {
             false,
         ),
     );
+    let mut disruptors = state.clone();
+    disruptors
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("l4".into());
+    assert!(FireWindow::defense(&disruptors, h, "a", 0).is_none());
     let mut fire = FireWindow::defense(&state, h, "a", 0).unwrap();
     assert_eq!(fire.targets(&state), vec![1]);
     fire.roll(&mut state, &[10]).unwrap();

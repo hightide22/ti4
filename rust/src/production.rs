@@ -145,6 +145,15 @@ pub(crate) fn limit(kind: Kind) -> Option<usize> {
 }
 
 impl TacticalState {
+    /// Resource or influence value of each trade good when spending it.
+    pub fn trade_good_value(&self, owner: Seat) -> u32 {
+        if self.technology.has(owner, "mc") {
+            2
+        } else {
+            1
+        }
+    }
+
     /// Number of hits canceled by a use of SUSTAIN DAMAGE.
     pub fn sustain_hits(&self, owner: Seat) -> u32 {
         if self.technology.has(owner, "nes") {
@@ -616,7 +625,7 @@ impl TacticalState {
         {
             return Err("Not enough trade goods");
         }
-        let mut payment = u32::from(order.trade_goods);
+        let mut payment = u32::from(order.trade_goods) * self.trade_good_value(owner);
         for planet in &order.pay_planets {
             if self.production.exhausted.contains(&(owner, planet.clone())) {
                 return Err("Planet already exhausted");

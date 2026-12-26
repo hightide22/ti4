@@ -327,6 +327,9 @@ impl FireWindow {
 
     /// Defense targets only the invading ground forces on this planet.
     pub fn defense(state: &TacticalState, system: Hex, planet: &str, active: Seat) -> Option<Self> {
+        if state.technology.has(active, "l4") {
+            return None;
+        }
         let mut groups: BTreeMap<Seat, Vec<(WeaponSource, Ability)>> = BTreeMap::new();
         for unit in state.units.values().filter(|u| {
             u.owner != active

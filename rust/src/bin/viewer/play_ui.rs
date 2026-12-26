@@ -48,6 +48,7 @@ enum Mode {
     Terraform(usize),
     Freelancers,
     Fragments,
+    Psychoarchaeology,
     Components,
     Component(String),
     TradePartners,
@@ -126,6 +127,7 @@ enum Op {
     Unit(Kind),
     Influence,
     Fragment(usize),
+    Psychoarchaeology(Hex, String),
     Component(String),
     TradePartner(Seat),
     TradeAmount(u8, i8),
@@ -278,6 +280,10 @@ impl PlayUi {
 
     pub fn show_components(&mut self) {
         self.mode(Mode::Components);
+    }
+
+    pub fn show_psychoarchaeology(&mut self) {
+        self.mode(Mode::Psychoarchaeology);
     }
 
     pub fn show_component(&mut self, alias: String) {
@@ -1140,6 +1146,26 @@ impl PlayUi {
                             rows.push(row("Decline exploration", Op::DirectiveGain(None)));
                             format!("Seat {} | Scanlink Drone Network", seat + 1)
                         }
+                        ResolutionChoice::BioStims { .. } => {
+                            let (planets, technologies) = game.bio_stims_targets(state, seat);
+                            for (system, planet) in planets {
+                                rows.push(row(
+                                    format!("Ready {planet}"),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            for alias in technologies {
+                                let name = state
+                                    .technology
+                                    .catalog
+                                    .cards
+                                    .get(&alias)
+                                    .map_or(alias.as_str(), |c| c.name.as_str());
+                                rows.push(row(format!("Ready {name}"), Op::DirectiveGrant(alias)));
+                            }
+                            rows.push(row("Decline Bio-Stims", Op::DirectiveGain(None)));
+                            format!("Seat {} | Bio-Stims", seat + 1)
+                        }
                         ResolutionChoice::MuaatTarget { .. } => {
                             for target in 0..game.players.len() {
                                 if !game.muaat_agent_systems(state, target).is_empty() {
@@ -1611,6 +1637,16 @@ impl PlayUi {
                     );
                 }
                 "Freelancers | Produce one unit".into()
+            }
+            Mode::Psychoarchaeology => {
+                let seat = game.turns.active();
+                for (system, planet) in game.psychoarchaeology_planets(state, seat) {
+                    rows.push(row(
+                        format!("Exhaust {planet} for 1 trade good"),
+                        Op::Psychoarchaeology(system, planet),
+                    ));
+                }
+                format!("Seat {} | Psychoarchaeology", seat + 1)
             }
             Mode::Fragments => {
                 let seat = game.turns.active();
@@ -4148,6 +4184,12 @@ impl PlayUi {
                 self.form.payment = Payment::default();
             }
             Op::Fragment(index) => toggle(&mut self.form.fragments, index),
+            Op::Psychoarchaeology(system, planet) => {
+                match game.use_psychoarchaeology(state, game.turns.active(), (system, planet)) {
+                    Ok(()) => self.mode(Mode::Idle),
+                    Err(e) => self.error = e.into(),
+                }
+            }
             Op::Component(id) => {
                 let fabrication = id == "fabrication";
                 self.mode(Mode::Component(id));
@@ -4535,6 +4577,12 @@ impl PlayUi {
                     }
                 } else if is_key_pressed(KeyCode::R) && game.can_act(state) {
                     self.mode(Mode::Fragments);
+                } else if is_key_pressed(KeyCode::J)
+                    && !game
+                        .psychoarchaeology_planets(state, game.turns.active())
+                        .is_empty()
+                {
+                    self.show_psychoarchaeology();
                 } else if is_key_pressed(KeyCode::X) && game.can_act(state) {
                     self.mode(Mode::Components);
                 } else if is_key_pressed(KeyCode::T) {
@@ -4612,6 +4660,7 @@ impl PlayUi {
                 Mode::SecretScore(seat, _) => self.mode(Mode::Status(seat)),
                 Mode::Freelancers => self.mode(Mode::Explore),
                 Mode::Fragments => self.mode(Mode::Idle),
+                Mode::Psychoarchaeology => self.mode(Mode::Idle),
                 Mode::HacanAgent(_) => self.mode(Mode::Idle),
                 Mode::ArborecAgent(_) => self.mode(Mode::Idle),
                 Mode::NekroAgent(_) => self.mode(Mode::Idle),

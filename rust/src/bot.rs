@@ -286,6 +286,16 @@ impl Bot {
                     .map_or(ResolutionDecision::Decline, |planet| {
                         ResolutionDecision::Planet(*system, planet)
                     }),
+                ResolutionChoice::BioStims { .. } => {
+                    let (planets, technologies) = game.bio_stims_targets(state, seat);
+                    if let Some((system, planet)) = planets.into_iter().next() {
+                        ResolutionDecision::Planet(system, planet)
+                    } else if let Some(alias) = technologies.into_iter().next() {
+                        ResolutionDecision::Grant(alias)
+                    } else {
+                        ResolutionDecision::Decline
+                    }
+                }
                 ResolutionChoice::NaaluNote { .. } | ResolutionChoice::MentakNote { .. } => {
                     let index = game
                         .notes
@@ -780,6 +790,14 @@ impl Bot {
                 let seat = game.turns.active();
                 if seat == human {
                     return Ok(false);
+                }
+                if let Some(planet) = game
+                    .psychoarchaeology_planets(state, seat)
+                    .into_iter()
+                    .next()
+                {
+                    game.use_psychoarchaeology(state, seat, planet)?;
+                    return Ok(true);
                 }
                 if game.can_use_hacan_agent(state, seat)
                     && game.players[seat].commodities < game.players[seat].commodity_limit

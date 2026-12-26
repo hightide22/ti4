@@ -171,6 +171,9 @@ pub enum ResolutionChoice {
         seat: Seat,
         system: Hex,
     },
+    BioStims {
+        seat: Seat,
+    },
     MuaatTarget {
         seat: Seat,
     },
@@ -234,6 +237,7 @@ impl ResolutionChoice {
             | Self::MentakNote { seat, .. }
             | Self::Dacxive { seat, .. }
             | Self::Scanlink { seat, .. }
+            | Self::BioStims { seat }
             | Self::MuaatTarget { seat }
             | Self::MuaatSystem { seat }
             | Self::MuaatProduction { seat, .. }
@@ -303,6 +307,34 @@ impl ResolutionQueue {
 }
 
 impl Game {
+    /// Exhausted specialties and other technologies that Bio-Stims can ready.
+    pub fn bio_stims_targets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> (Vec<(Hex, String)>, Vec<String>) {
+        let planets = state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && state.technology.specialties.contains_key(key)
+                    && state.production.exhausted.contains(&(seat, key.1.clone())))
+                .then(|| key.clone())
+            })
+            .collect();
+        let techs = state
+            .technology
+            .exhausted
+            .iter()
+            .filter_map(|(owner, alias)| {
+                (*owner == seat && alias != "bs" && state.technology.has(seat, alias))
+                    .then(|| alias.clone())
+            })
+            .collect();
+        (planets, techs)
+    }
+
     /// Planets with your units before movement in the activated system.
     pub fn scanlink_planets(&self, state: &TacticalState, seat: Seat, system: Hex) -> Vec<String> {
         let mut planets = std::collections::BTreeSet::new();
@@ -500,6 +532,29 @@ impl Game {
                     .explore_planet(seat, system, planet, &traits, &mut game.rng);
             }
             (ResolutionChoice::Scanlink { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::BioStims { .. }, decision) => {
+                if !next.technology.has(seat, "bs")
+                    || next.technology.exhausted.contains(&(seat, "bs".into()))
+                {
+                    return Err("Bio-Stims is unavailable");
+                }
+                let (planets, techs) = game.bio_stims_targets(&next, seat);
+                match decision {
+                    ResolutionDecision::Planet(h, planet)
+                        if planets.contains(&(h, planet.clone())) =>
+                    {
+                        next.production.exhausted.remove(&(seat, planet));
+                        next.technology.exhausted.insert((seat, "bs".into()));
+                    }
+                    ResolutionDecision::Grant(alias) if techs.contains(&alias) => {
+                        next.technology.exhausted.remove(&(seat, alias));
+                        next.technology.exhausted.insert((seat, "bs".into()));
+                    }
+                    ResolutionDecision::Decline => (),
+                    _ => return Err("Choose an exhausted specialty or another technology"),
+                }
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::MuaatTarget { .. }, ResolutionDecision::Player(target)) => {
