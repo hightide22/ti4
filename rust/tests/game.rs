@@ -1,6 +1,199 @@
 mod common;
 
 #[test]
+fn invasion_cards_resolve_before_landing_and_parley_can_be_sabotaged() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let defender = (0..game.players.len()).find(|&s| s != actor).unwrap();
+    let saboteur = (0..game.players.len())
+        .find(|&s| s != actor && s != defender)
+        .unwrap();
+    let (system, planets) = state
+        .planets
+        .iter()
+        .find(|(h, p)| {
+            p.len() >= 2
+                && !state.tokens.get(h).is_some_and(|t| t.contains(&actor))
+                && !p.iter().any(|p| p == "mr")
+        })
+        .map(|(&h, p)| (h, p.clone()))
+        .unwrap();
+    let planet = planets.iter().next().unwrap().clone();
+    let source = planets.iter().nth(1).unwrap().clone();
+    state
+        .planet_owners
+        .insert((system, planet.clone()), defender);
+    state
+        .planet_owners
+        .insert((system, source.clone()), defender);
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    ship.id = 90001;
+    ship.owner = actor;
+    ship.location = Location::Space(system);
+    state.units.insert(ship.id, ship);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 90002;
+    infantry.owner = actor;
+    infantry.location = Location::Cargo { carrier: 90001 };
+    state.units.insert(infantry.id, infantry.clone());
+    infantry.id = 90003;
+    infantry.owner = defender;
+    infantry.damaged = true;
+    infantry.location = Location::Planet {
+        system,
+        planet: source.clone(),
+    };
+    state.units.insert(infantry.id, infantry);
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "base".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| {
+            !matches!(
+                c.name.as_str(),
+                "Sabotage" | "Counterstroke" | "Decoy Operation"
+            )
+        });
+    }
+    game.players[defender]
+        .actions
+        .push(card("parley", "Parley"));
+    game.players[defender]
+        .actions
+        .push(card("ghost_squad", "Ghost Squad"));
+    game.players[saboteur]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(!game
+        .land(&mut state, &activation, &planet, &[90002])
+        .unwrap());
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::Parley { seat }) if *seat == defender)
+    );
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            defender,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            saboteur,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            defender,
+            ResolutionDecision::Place(false),
+        )
+        .unwrap();
+    assert!(canceled
+        .resume_invasion_landing(&mut canceled_state)
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        canceled_state.units[&90002].location,
+        (Location::Planet {
+            system,
+            planet: planet.clone()
+        })
+    );
+    game.resolve_choice(
+        &mut state,
+        &board,
+        defender,
+        ResolutionDecision::Place(true),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        saboteur,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        defender,
+        ResolutionDecision::Place(true),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        saboteur,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        defender,
+        ResolutionDecision::Planet(system, planet.clone()),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        defender,
+        ResolutionDecision::Unit(90003),
+    )
+    .unwrap();
+    game.resolve_choice(&mut state, &board, defender, ResolutionDecision::Decline)
+        .unwrap();
+    assert!(game.resume_invasion_landing(&mut state).unwrap().is_none());
+    assert_eq!(
+        state.units[&90002].location,
+        (Location::Cargo { carrier: 90001 })
+    );
+    assert_eq!(
+        state.units[&90003].location,
+        (Location::Planet {
+            system,
+            planet: planet.clone()
+        })
+    );
+    assert!(state.units[&90003].damaged);
+    assert!(game
+        .land(&mut state, &activation, &planet, &[90002])
+        .is_err());
+}
+
+#[test]
 fn legal_text_changes_the_elected_player_before_the_agenda_resolves() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {
@@ -876,6 +1069,8 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "disgrace"
                 | "confusing"
                 | "confounding"
+                | "parley"
+                | "ghost_squad"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();

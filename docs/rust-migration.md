@@ -35,6 +35,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - During agenda voting, Distinguished Councilor offers five additional votes after its owner's vote. After the speaker's voting window, Bribery lets voters spend trade goods for additional votes. Resolve any Sabotage opportunities before the agenda is tallied.
 - When a captured planet contained enemy structures, Infiltrate offers matching structures from your reinforcements. Resolve Sabotage before placing them.
 - Newly controlled planets enter play exhausted. After losing a planet, its former controller can play Reparations to exhaust an opposing planet and ready one of their own.
+- After ground forces are committed to a planet, resolve Parley and Ghost Squad before landing. Parley prevents another landing on that planet during the tactical action.
 - At the start of a space combat round, Skilled Retreat lets you choose an adjacent system with **Up/Down** and confirm with **Enter**. The combat ends in a draw.
 - After ground combat rolls, press **K** to play Fire Team. Select dice with **Up/Down** and **Space**, then press **Enter** to reroll them before assigning hits.
 - After winning a space combat, press **K** to play Salvage. The opponent's commodities become trade goods for the winner.
@@ -207,6 +208,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --decoy-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --disgrace-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --legal-text-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --invasion-reaction-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

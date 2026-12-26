@@ -17,6 +17,11 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    Parley,
+    GhostSquad {
+        seat: Seat,
+        system: Hex,
+    },
     LegalText {
         seat: Seat,
         elected: Seat,
@@ -67,6 +72,8 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::Parley => "Parley",
+            Self::GhostSquad { .. } => "Ghost Squad",
             Self::LegalText {
                 confusing: true, ..
             } => "Confusing Legal Text",
@@ -88,6 +95,22 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    Parley {
+        seat: Seat,
+    },
+    GhostSquad {
+        seat: Seat,
+        system: Hex,
+    },
+    GhostSquadPlanet {
+        seat: Seat,
+        system: Hex,
+    },
+    GhostSquadUnit {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    },
     LegalText {
         seat: Seat,
         elected: Seat,
@@ -386,7 +409,11 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::LegalText { seat, .. }
+            Self::Parley { seat }
+            | Self::GhostSquad { seat, .. }
+            | Self::GhostSquadPlanet { seat, .. }
+            | Self::GhostSquadUnit { seat, .. }
+            | Self::LegalText { seat, .. }
             | Self::LegalTextPlayer { seat }
             | Self::PublicDisgrace { seat, .. }
             | Self::DecoyOperation { seat, .. }
@@ -529,6 +556,26 @@ impl ResolutionQueue {
 }
 
 impl Game {
+    pub fn ghost_squad_units(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+        destination: Option<&str>,
+    ) -> Vec<u64> {
+        state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner == seat
+                    && matches!(u.kind, Kind::Infantry | Kind::Mech)
+                    && matches!(&u.location, Location::Planet { system: h, planet }
+                    if *h == system && destination != Some(planet.as_str())
+                    && state.planet_owners.get(&(*h, planet.clone())) == Some(&seat))
+            })
+            .map(|u| u.id)
+            .collect()
+    }
     pub fn decoy_planets(&self, state: &TacticalState, seat: Seat, system: Hex) -> Vec<String> {
         state
             .planet_owners
@@ -574,6 +621,21 @@ impl Game {
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::Parley => {
+                let landing = self
+                    .invasion_landing
+                    .as_mut()
+                    .ok_or("No committed ground forces")?;
+                landing.canceled = true;
+                self.parley_blocked
+                    .insert((landing.system, landing.planet.clone()));
+                Ok(())
+            }
+            ReactionEffect::GhostSquad { seat, system } => {
+                self.resolutions
+                    .push_front(ResolutionChoice::GhostSquadPlanet { seat, system });
+                Ok(())
+            }
             ReactionEffect::LegalText {
                 seat, confusing, ..
             } => {
@@ -816,6 +878,85 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::Parley { .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Parley")
+                        .ok_or("Parley not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(&mut next, seat, ReactionEffect::Parley)?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (ResolutionChoice::GhostSquad { system, .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Ghost Squad")
+                        .ok_or("Ghost Squad not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::GhostSquad { seat, system },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (
+                ResolutionChoice::GhostSquadPlanet { system, .. },
+                ResolutionDecision::Planet(h, planet),
+            ) => {
+                if h != system || !game.decoy_planets(&next, seat, system).contains(&planet) {
+                    return Err("Choose a controlled planet in the active system");
+                }
+                game.resolutions.pop_front();
+                game.resolutions
+                    .push_front(ResolutionChoice::GhostSquadUnit {
+                        seat,
+                        system,
+                        planet,
+                    });
+            }
+            (
+                ResolutionChoice::GhostSquadUnit { system, planet, .. },
+                ResolutionDecision::Unit(id),
+            ) => {
+                if !game.decoy_planets(&next, seat, system).contains(&planet)
+                    || !game
+                        .ghost_squad_units(&next, seat, system, Some(&planet))
+                        .contains(&id)
+                {
+                    return Err("Choose a ground force on another controlled planet");
+                }
+                next.units.get_mut(&id).ok_or("Unit unavailable")?.location = Location::Planet {
+                    system,
+                    planet: planet.clone(),
+                };
+            }
+            (
+                ResolutionChoice::GhostSquadPlanet { .. } | ResolutionChoice::GhostSquadUnit { .. },
+                ResolutionDecision::Decline,
+            ) => {
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::LegalText {
                     elected,

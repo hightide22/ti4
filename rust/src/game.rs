@@ -169,6 +169,8 @@ const ACTION_DECK: &[&str] = &[
     "disgrace",
     "confusing",
     "confounding",
+    "parley",
+    "ghost_squad",
     "fsb",
     "nav_suite",
     "assassin",
@@ -279,6 +281,16 @@ pub struct KeleresLanding {
     pub planet: String,
     pub units: Vec<UnitId>,
     pub cost: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InvasionLanding {
+    pub seat: Seat,
+    pub system: Hex,
+    pub planet: String,
+    pub units: Vec<UnitId>,
+    #[serde(default)]
+    pub canceled: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -627,6 +639,10 @@ pub struct Game {
     #[serde(default)]
     pub keleres_landing: Option<KeleresLanding>,
     #[serde(default)]
+    pub invasion_landing: Option<InvasionLanding>,
+    #[serde(default)]
+    pub(crate) parley_blocked: BTreeSet<(Hex, String)>,
+    #[serde(default)]
     pub(crate) agency_supply_used: BTreeSet<Seat>,
     #[serde(default)]
     pub(crate) unlocked_commanders: BTreeSet<Seat>,
@@ -803,6 +819,8 @@ impl Game {
             custodians: None,
             custodians_removed: false,
             keleres_landing: None,
+            invasion_landing: None,
+            parley_blocked: BTreeSet::new(),
             agency_supply_used: BTreeSet::new(),
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
@@ -1314,6 +1332,7 @@ impl Game {
             && self.exploration.trait_choices.is_empty()
             && self.custodians.is_none()
             && self.keleres_landing.is_none()
+            && self.invasion_landing.is_none()
             && self.status_pending.is_none()
             && self
                 .turns
@@ -1524,6 +1543,7 @@ impl Game {
         let seat = self.turns.active();
         let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
         let mut activation = state.activate(board, seat, target)?;
+        self.parley_blocked.clear();
         state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
         let (triggered, fleet_check) = match self.activation_technologies(state, seat, target) {
             Ok(result) => result,
@@ -2110,6 +2130,12 @@ impl Game {
         units: &[UnitId],
     ) -> Result<bool, &'static str> {
         let seat = self.turns.active();
+        if self
+            .parley_blocked
+            .contains(&(activation.target(), planet.into()))
+        {
+            return Err("Parley returned the committed forces from this planet");
+        }
         let cost = if state.articles_of_war {
             0
         } else {
@@ -2153,14 +2179,96 @@ impl Game {
             self.custodians_units = units.to_vec();
             return Ok(false);
         }
-        state.land_at(
+        self.commit_landing_or_queue(
+            state,
             seat,
             activation.target(),
             planet,
             units,
             self.custodians_removed,
-        )?;
+        )
+    }
+
+    fn commit_landing_or_queue(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        system: Hex,
+        planet: &str,
+        units: &[UnitId],
+        custodians_removed: bool,
+    ) -> Result<bool, &'static str> {
+        if units.is_empty() || self.invasion_landing.is_some() {
+            return Err("Choose ground forces for landing");
+        }
+        let mut trial = state.clone();
+        trial.land_at(seat, system, planet, units, custodians_removed)?;
+        let defender = state
+            .planet_owners
+            .get(&(system, planet.into()))
+            .copied()
+            .filter(|&owner| owner != seat && self.can_play_actions(owner));
+        if let Some(owner) = defender {
+            let parley = self.players[owner]
+                .actions
+                .iter()
+                .any(|c| c.name == "Parley");
+            let ghost = self.players[owner]
+                .actions
+                .iter()
+                .any(|c| c.name == "Ghost Squad")
+                && !self
+                    .ghost_squad_units(state, owner, system, None)
+                    .is_empty()
+                && self.decoy_planets(state, owner, system).len() > 1;
+            if parley || ghost {
+                self.invasion_landing = Some(InvasionLanding {
+                    seat,
+                    system,
+                    planet: planet.into(),
+                    units: units.to_vec(),
+                    canceled: false,
+                });
+                if parley {
+                    self.resolutions
+                        .push_back(crate::resolution::ResolutionChoice::Parley { seat: owner });
+                }
+                if ghost {
+                    self.resolutions
+                        .push_back(crate::resolution::ResolutionChoice::GhostSquad {
+                            seat: owner,
+                            system,
+                        });
+                }
+                return Ok(false);
+            }
+        }
+        *state = trial;
         Ok(true)
+    }
+
+    /// Complete a landing after all cards triggered by commitment have resolved.
+    pub fn resume_invasion_landing(
+        &mut self,
+        state: &mut TacticalState,
+    ) -> Result<Option<(Seat, Hex, String)>, &'static str> {
+        if self.pending_resolution().is_some() {
+            return Ok(None);
+        }
+        let Some(landing) = self.invasion_landing.clone() else {
+            return Ok(None);
+        };
+        if !landing.canceled {
+            state.land_at(
+                landing.seat,
+                landing.system,
+                &landing.planet,
+                &landing.units,
+                self.custodians_removed,
+            )?;
+        }
+        self.invasion_landing = None;
+        Ok((!landing.canceled).then_some((landing.seat, landing.system, landing.planet)))
     }
 
     /// The viewer resolves space cannon and ground combat after a paid landing.
@@ -2207,14 +2315,17 @@ impl Game {
             game.custodians = Some((landing.seat, landing.system, landing.planet));
             game.custodians_units = landing.units;
         } else {
-            next.land_at(
+            let landed = game.commit_landing_or_queue(
+                &mut next,
                 landing.seat,
                 landing.system,
                 &landing.planet,
                 &landing.units,
                 game.custodians_removed,
             )?;
-            game.custodians_landing = Some((landing.seat, landing.system, landing.planet));
+            if landed {
+                game.custodians_landing = Some((landing.seat, landing.system, landing.planet));
+            }
         }
         game.keleres_landing = None;
         *self = game;
@@ -2232,6 +2343,7 @@ impl Game {
         }
         if self.pending_foresight.is_some()
             || self.keleres_landing.is_some()
+            || self.invasion_landing.is_some()
             || self.pending_resolution().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
@@ -4582,8 +4694,10 @@ impl Game {
                     next.production.gain_trade_goods(seat, 1);
                 }
             } else {
-                next.land_at(seat, system, &planet, &self.custodians_units, true)?;
-                self.custodians_landing = Some((seat, system, planet));
+                let units = self.custodians_units.clone();
+                if self.commit_landing_or_queue(&mut next, seat, system, &planet, &units, true)? {
+                    self.custodians_landing = Some((seat, system, planet));
+                }
             }
             self.refresh_commanders(state);
             *state = next;

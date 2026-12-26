@@ -231,6 +231,7 @@ async fn main() {
     let decoy_smoke = args.iter().any(|a| a == "--decoy-smoke-test");
     let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
     let legal_text_smoke = args.iter().any(|a| a == "--legal-text-smoke-test");
+    let invasion_reaction_smoke = args.iter().any(|a| a == "--invasion-reaction-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -357,6 +358,7 @@ async fn main() {
         || decoy_smoke
         || disgrace_smoke
         || legal_text_smoke
+        || invasion_reaction_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -784,8 +786,22 @@ async fn main() {
                 seat = g.turns.active();
             }
         }
-        if let Some((owner, system, planet)) = game.as_mut().and_then(Game::take_custodians_landing)
-        {
+        let completed_landing = if let Some(g) = game.as_mut() {
+            if let Some(landing) = g.take_custodians_landing() {
+                Some(landing)
+            } else {
+                match g.resume_invasion_landing(&mut tactical) {
+                    Ok(landing) => landing,
+                    Err(e) => {
+                        notice = e.into();
+                        None
+                    }
+                }
+            }
+        } else {
+            None
+        };
+        if let Some((owner, system, planet)) = completed_landing {
             if let Some(a) = activation.as_ref().filter(|a| a.target() == system) {
                 defended_planets.insert(planet.clone());
                 match resolve_landing(&mut tactical, a, &planet, owner, game.as_mut(), &board) {
@@ -1413,7 +1429,7 @@ async fn main() {
                         landing_planet = None;
                     }
                     Ok(false) => {
-                        notice = "Resolve the landing payment first".into();
+                        notice = "Resolve the landing prompt first".into();
                         landing = false;
                         landing_units.clear();
                         landing_planet = None;
@@ -5371,6 +5387,28 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-investments-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if invasion_reaction_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Invasion reaction smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::Parley { seat: 0 });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-invasion-reaction-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

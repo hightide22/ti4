@@ -209,6 +209,26 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::Parley { .. } | ResolutionChoice::GhostSquad { .. } => {
+                    ResolutionDecision::Place(true)
+                }
+                ResolutionChoice::GhostSquadPlanet { system, .. } => game
+                    .decoy_planets(state, seat, *system)
+                    .into_iter()
+                    .min_by_key(|p| {
+                        !game
+                            .invasion_landing
+                            .as_ref()
+                            .is_some_and(|l| l.planet == *p)
+                    })
+                    .map_or(ResolutionDecision::Decline, |p| {
+                        ResolutionDecision::Planet(*system, p)
+                    }),
+                ResolutionChoice::GhostSquadUnit { system, planet, .. } => game
+                    .ghost_squad_units(state, seat, *system, Some(planet))
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, ResolutionDecision::Unit),
                 ResolutionChoice::LegalText { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::LegalTextPlayer { .. } => ResolutionDecision::Player(seat),
                 ResolutionChoice::PublicDisgrace { .. } => ResolutionDecision::Place(true),
@@ -1743,7 +1763,7 @@ impl Bot {
             })
             .map(|(&h, _)| h)
             .collect();
-        for target in targets {
+        'targets: for target in targets {
             for ship in state
                 .units
                 .values()
@@ -1895,6 +1915,9 @@ impl Bot {
                                     next_game.resolve_keleres_landing(&mut next, None)?;
                                     continue;
                                 }
+                                if next_game.invasion_landing.is_some() {
+                                    continue 'targets;
+                                }
                                 if next_game.custodians.is_none() {
                                     next_game.take_custodians_landing();
                                     if let Some(window) =
@@ -1929,6 +1952,9 @@ impl Bot {
                         }
                         Err(_) => false,
                     };
+                    if next_game.invasion_landing.is_some() {
+                        continue 'targets;
+                    }
                     if landed {
                         if let Some(window) = FireWindow::defense(&next, target, planet, seat) {
                             resolve_cannon(&mut next_game, &mut next, window)?;

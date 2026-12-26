@@ -908,6 +908,36 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::Parley { .. } => {
+                            rows.push(row("Play Parley", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Parley", Op::DirectivePlace(false)));
+                            format!("Seat {} | Ground forces committed", seat + 1)
+                        }
+                        ResolutionChoice::GhostSquad { .. } => {
+                            rows.push(row("Play Ghost Squad", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Ghost Squad", Op::DirectivePlace(false)));
+                            format!("Seat {} | Ground forces committed", seat + 1)
+                        }
+                        ResolutionChoice::GhostSquadPlanet { system, .. } => {
+                            for planet in game.decoy_planets(state, seat, *system) {
+                                rows.push(row(
+                                    format!("Move to {planet}"),
+                                    Op::DirectivePlanet(*system, planet),
+                                ));
+                            }
+                            rows.push(row("Finish", Op::DirectiveDecline));
+                            format!("Seat {} | Ghost Squad destination", seat + 1)
+                        }
+                        ResolutionChoice::GhostSquadUnit { system, planet, .. } => {
+                            for id in game.ghost_squad_units(state, seat, *system, Some(planet)) {
+                                rows.push(row(
+                                    format!("Move {:?} #{id}", state.units[&id].kind),
+                                    Op::DirectiveUnit(id),
+                                ));
+                            }
+                            rows.push(row("Finish moving units", Op::DirectiveDecline));
+                            format!("Seat {} | Move to {planet}", seat + 1)
+                        }
                         ResolutionChoice::LegalText { elected, .. } => {
                             let name = if seat == *elected {
                                 "Confusing Legal Text"
