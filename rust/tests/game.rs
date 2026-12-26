@@ -98,7 +98,7 @@ fn titans_hero_attaches_to_elysium_and_its_cannon_follows_control() {
     ship.location = Location::Space(system);
     state.units.insert(ship.id, ship);
     let window = FireWindow::offense(&state, &board, system, enemy, game.players.len()).unwrap();
-    assert_eq!(window.participants(), Some((seat, enemy)));
+    assert_eq!(window.participants(), Some((seat, Some(enemy))));
     assert_eq!(window.dice_count(&state), 3);
     state.planet_owners.insert(key.clone(), enemy);
     let mut infantry = state
@@ -115,7 +115,7 @@ fn titans_hero_attaches_to_elysium_and_its_cannon_follows_control() {
     };
     state.units.insert(infantry.id, infantry);
     let window = FireWindow::defense(&state, system, &key.1, seat).unwrap();
-    assert_eq!(window.participants(), Some((enemy, seat)));
+    assert_eq!(window.participants(), Some((enemy, Some(seat))));
     assert_eq!(window.dice_count(&state), 3);
 }
 
@@ -8838,7 +8838,7 @@ fn l1z1x_commander_ignores_planetary_shields_after_unlocking() {
         .planetary_shield = true;
     state.production.fleet_supply.insert(seat, 10);
     assert!(game.commander_unlocked(&state, seat));
-    assert!(FireWindow::bombard_targets(&state, system, seat).is_empty());
+    assert!(!FireWindow::bombard_targets(&state, system, seat).contains(&planet));
     let activation = game.activate(&mut state, &board, system).unwrap();
     assert!(FireWindow::bombard_targets(&state, system, seat).contains(&planet));
     game.finish_tactical(&mut state, activation).unwrap();

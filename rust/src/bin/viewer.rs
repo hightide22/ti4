@@ -2708,9 +2708,11 @@ async fn main() {
             if let Some((shooter, target)) = window.participants() {
                 draw_text(
                     &format!(
-                        "Player {} fires at player {} | {} dice | {} hits to assign",
+                        "Player {} fires at {} | {} dice | {} hits to assign",
                         shooter + 1,
-                        target + 1,
+                        target
+                            .map(|s| format!("player {}", s + 1))
+                            .unwrap_or_else(|| "an uncontrolled planet".into()),
                         window.dice_count(&tactical),
                         window.pending()
                     ),
@@ -5106,8 +5108,13 @@ async fn main() {
                     !(u.kind == Kind::Pds
                         && matches!(u.location, Location::Planet { system: h, .. } if h == system))
                 });
-                tactical.units.get_mut(&enemy).unwrap().location =
-                    Location::Planet { system, planet };
+                tactical.units.get_mut(&enemy).unwrap().location = Location::Planet {
+                    system,
+                    planet: planet.clone(),
+                };
+                tactical
+                    .planet_owners
+                    .insert((system, planet), tactical.units[&enemy].owner);
                 seat = owner;
                 activation = Some(tactical.activate(&board, owner, system).unwrap());
                 space_ready = true;

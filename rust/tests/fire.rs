@@ -87,6 +87,49 @@ fn x89_omega_omega_doubles_bombardment_and_exhausts_the_planet_even_on_a_miss() 
 }
 
 #[test]
+fn bombardment_can_target_an_empty_enemy_or_uncontrolled_planet() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .planets
+        .insert(h, ["a", "b", "c"].map(String::from).into_iter().collect());
+    state.planet_owners.insert((h, "a".into()), 1);
+    state.planet_owners.insert((h, "c".into()), 0);
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("x89c4".into());
+    state
+        .units
+        .insert(1, unit(1, 0, Kind::Dreadnought, Location::Space(h)));
+    state.production.profiles.insert(
+        (0, Kind::Dreadnought),
+        Profile {
+            bombardment: Some(Ability {
+                hits_on: 5,
+                dice: 1,
+            }),
+            ..Profile::default()
+        },
+    );
+    assert_eq!(FireWindow::bombard_targets(&state, h, 0), vec!["a", "b"]);
+    let mut fire = FireWindow::bombardment(&state, h, 0, &BTreeMap::from([(1, "a".into())]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(fire.roll(&mut state, &[1]).unwrap(), 0);
+    assert!(fire.finished());
+    assert!(state.production.exhausted.contains(&(1, "a".into())));
+    let mut fire = FireWindow::bombardment(&state, h, 0, &BTreeMap::from([(1, "b".into())]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(fire.roll(&mut state, &[10]).unwrap(), 2);
+    assert_eq!(fire.pending(), 0);
+    assert!(fire.finished());
+}
+
+#[test]
 fn barrage_is_simultaneous_and_validates_dice() {
     let h = Hex { q: 0, r: 0 };
     let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
@@ -167,7 +210,7 @@ fn deep_cannon_uses_tech_and_assigns_sustain() {
     state.technology.owned.insert(0, ["amd".into()].into());
     state.technology.owned.insert(1, ["ps".into()].into());
     let mut fire = FireWindow::offense(&state, &board, h, 0, 2).unwrap();
-    assert_eq!(fire.participants(), Some((1, 0)));
+    assert_eq!(fire.participants(), Some((1, Some(0))));
     assert_eq!(fire.dice_count(&state), 2);
     assert!(fire.roll(&mut state, &[6, 0]).is_err());
     assert_eq!(fire.roll(&mut state, &[6, 7]).unwrap(), 1);

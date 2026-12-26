@@ -327,6 +327,9 @@ fn invasion_cards_modify_bombardment_and_defense_only_for_this_action() {
     state.units.insert(3, ground);
     state.tokens.clear();
     state.terrain.clear();
+    state
+        .planets
+        .insert(h, ["a".to_owned()].into_iter().collect());
     state.planet_owners.clear();
     state.planet_owners.insert((h, "a".into()), 1);
     state

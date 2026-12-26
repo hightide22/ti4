@@ -17,18 +17,19 @@ enum Target {
     Ground {
         system: Hex,
         planet: String,
-        seat: Seat,
+        seat: Option<Seat>,
     },
 }
 
 impl Target {
-    fn seat(&self) -> Seat {
+    fn seat(&self) -> Option<Seat> {
         match self {
-            Self::Ships { seat, .. } | Self::Ground { seat, .. } => *seat,
+            Self::Ships { seat, .. } => Some(*seat),
+            Self::Ground { seat, .. } => *seat,
         }
     }
     fn contains(&self, unit: &crate::tactical::Unit) -> bool {
-        if unit.owner != self.seat() {
+        if Some(unit.owner) != self.seat() {
             return false;
         }
         match self {
@@ -124,43 +125,44 @@ impl FireWindow {
                         .get(&(u.owner, u.kind))
                         .is_some_and(|p| p.disables_planetary_shield)
             });
-        let mut planets = BTreeSet::new();
-        for u in state
-            .units
-            .values()
-            .filter(|u| u.owner != active && matches!(u.kind, Kind::Infantry | Kind::Mech))
-        {
+        let mut candidates = state.planets.get(&system).cloned().unwrap_or_default();
+        for u in state.units.values() {
             if let Location::Planet { system: h, planet } = &u.location {
-                if *h != system {
-                    continue;
+                if *h == system && matches!(u.kind, Kind::Infantry | Kind::Mech) {
+                    candidates.insert(planet.clone());
                 }
-                if state.conventions_of_war
-                    && state
-                        .planet_info
-                        .get(&(*h, planet.clone()))
-                        .and_then(|p| p.trait_name.as_deref())
-                        .is_some_and(|t| t.split(',').any(|v| v.trim() == "CULTURAL"))
-                {
-                    continue;
-                }
-                let shielded = !disables_shields
-                    && state.units.values().any(|v| {
-                        v.location
-                            == (Location::Planet {
-                                system,
-                                planet: planet.clone(),
-                            })
-                            && !(v.kind == Kind::Pds
-                                && state.effects.disabled_pds.contains(&v.owner))
-                            && state
-                                .production
-                                .profiles
-                                .get(&(v.owner, v.kind))
-                                .is_some_and(|p| p.planetary_shield)
-                    });
-                if !shielded {
-                    planets.insert(planet.clone());
-                }
+            }
+        }
+        let mut planets = BTreeSet::new();
+        for planet in candidates {
+            if state.planet_owners.get(&(system, planet.clone())) == Some(&active) {
+                continue;
+            }
+            if state.conventions_of_war
+                && state
+                    .planet_info
+                    .get(&(system, planet.clone()))
+                    .and_then(|p| p.trait_name.as_deref())
+                    .is_some_and(|t| t.split(',').any(|v| v.trim() == "CULTURAL"))
+            {
+                continue;
+            }
+            let shielded = !disables_shields
+                && state.units.values().any(|v| {
+                    v.location
+                        == (Location::Planet {
+                            system,
+                            planet: planet.clone(),
+                        })
+                        && !(v.kind == Kind::Pds && state.effects.disabled_pds.contains(&v.owner))
+                        && state
+                            .production
+                            .profiles
+                            .get(&(v.owner, v.kind))
+                            .is_some_and(|p| p.planetary_shield)
+                });
+            if !shielded {
+                planets.insert(planet.clone());
             }
         }
         planets.into_iter().collect()
@@ -175,25 +177,31 @@ impl FireWindow {
     ) -> Result<Option<Self>, &'static str> {
         let ships = Self::bombard_ships(state, system, active);
         let planets = Self::bombard_targets(state, system, active);
-        let mut groups: BTreeMap<(String, Seat), Vec<(WeaponSource, Ability)>> = BTreeMap::new();
+        let mut groups: BTreeMap<(String, Option<Seat>), Vec<(WeaponSource, Ability)>> =
+            BTreeMap::new();
         for (&id, planet) in assignments {
             if !ships.contains(&id) || !planets.contains(planet) {
                 return Err("Invalid bombardment target");
             }
             let defender = state
-                .units
-                .values()
-                .find(|u| {
-                    u.owner != active
-                        && matches!(u.kind, Kind::Infantry | Kind::Mech)
-                        && u.location
-                            == (Location::Planet {
-                                system,
-                                planet: planet.clone(),
-                            })
-                })
-                .ok_or("No defending ground forces")?
-                .owner;
+                .planet_owners
+                .get(&(system, planet.clone()))
+                .copied()
+                .or_else(|| {
+                    state
+                        .units
+                        .values()
+                        .find(|u| {
+                            u.owner != active
+                                && matches!(u.kind, Kind::Infantry | Kind::Mech)
+                                && u.location
+                                    == (Location::Planet {
+                                        system,
+                                        planet: planet.clone(),
+                                    })
+                        })
+                        .map(|u| u.owner)
+                });
             let unit = &state.units[&id];
             let ability = state.production.profiles[&(active, unit.kind)]
                 .bombardment
@@ -221,11 +229,13 @@ impl FireWindow {
                 weapons,
             })
             .collect();
-        let mut window = Self::from_groups(groups, state);
-        if let Some(w) = window.as_mut() {
-            w.bombardment = true;
-        }
-        Ok(window)
+        let mut window = Self {
+            groups,
+            bombardment: true,
+            ..Self::default()
+        };
+        window.advance(state);
+        Ok((!window.finished()).then_some(window))
     }
 
     /// Collect local and deep-space cannon abilities in player order.
@@ -372,7 +382,7 @@ impl FireWindow {
                 target: Target::Ground {
                     system,
                     planet: planet.into(),
-                    seat: active,
+                    seat: Some(active),
                 },
                 weapons,
             })
@@ -394,7 +404,8 @@ impl FireWindow {
             let Some(g) = self.groups.front() else {
                 break;
             };
-            let target_exists = state.units.values().any(|u| g.target.contains(u));
+            let target_exists =
+                self.bombardment || state.units.values().any(|u| g.target.contains(u));
             let weapon_exists = g
                 .weapons
                 .iter()
@@ -412,7 +423,7 @@ impl FireWindow {
     pub fn finished(&self) -> bool {
         self.groups.is_empty()
     }
-    pub fn participants(&self) -> Option<(Seat, Seat)> {
+    pub fn participants(&self) -> Option<(Seat, Option<Seat>)> {
         self.groups.front().map(|g| (g.shooter, g.target.seat()))
     }
     pub fn pending(&self) -> u32 {
@@ -422,7 +433,7 @@ impl FireWindow {
         if self.pending == 0 || self.bombardment || self.jets_used {
             return None;
         }
-        self.groups.front().map(|g| g.target.seat())
+        self.groups.front().and_then(|g| g.target.seat())
     }
     pub fn cancel_space_cannon_hit(
         &mut self,
@@ -486,12 +497,18 @@ impl FireWindow {
         if dice.len() != self.dice_count(state) || dice.iter().any(|d| !(1..=10).contains(d)) {
             return Err("Invalid cannon dice");
         }
-        let penalty = if self.bombardment && state.effects.bunker.contains(&g.target.seat()) {
+        let penalty = if self.bombardment
+            && g.target
+                .seat()
+                .is_some_and(|s| state.effects.bunker.contains(&s))
+        {
             4
         } else {
             u8::from(
                 matches!(g.target, Target::Ships { .. })
-                    && state.technology.has(g.target.seat(), "amd"),
+                    && g.target
+                        .seat()
+                        .is_some_and(|s| state.technology.has(s, "amd")),
             )
         };
         let mut rolls = dice.iter();
