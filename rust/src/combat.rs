@@ -490,11 +490,15 @@ impl Battle {
             .courageous_offers
             .pop_front()
             .ok_or("No Courageous offer")?;
+        self.start_courageous_targets(side, hits);
+        Ok(())
+    }
+
+    pub(crate) fn start_courageous_targets(&mut self, side: usize, hits: u8) {
         let count = hits.min(self.sides[1 - side].len() as u8);
         if count > 0 {
             self.courageous_targets = Some((1 - side, count));
         }
-        Ok(())
     }
 
     pub fn courageous_target_side(&self) -> Option<usize> {

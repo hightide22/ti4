@@ -926,6 +926,16 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::ExperimentalBattlestation { docks, .. } => {
+                            for id in docks {
+                                rows.push(row(
+                                    format!("Use space dock #{id}"),
+                                    Op::DirectiveUnit(*id),
+                                ));
+                            }
+                            rows.push(row("Decline", Op::DirectiveDecline));
+                            format!("Seat {} | Experimental Battlestation", seat + 1)
+                        }
                         ResolutionChoice::MasterPlan { .. } => {
                             rows.push(row("Play Master Plan", Op::DirectivePlace(true)));
                             rows.push(row("End turn", Op::DirectivePlace(false)));

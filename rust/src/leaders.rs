@@ -11,6 +11,70 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    pub fn open_experimental_battlestation(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        activation: &mut Activation,
+    ) -> bool {
+        if !activation.check_experimental() {
+            return false;
+        }
+        let system = activation.target();
+        let mut adjacent = state.adjacent(board, system);
+        adjacent.push(system);
+        let mut opened = false;
+        for seat in self.turns.response_order() {
+            if seat == activation.owner()
+                || !self.can_play_actions(seat)
+                || !self.players[seat]
+                    .actions
+                    .iter()
+                    .any(|c| c.name == "Experimental Battlestation")
+            {
+                continue;
+            }
+            let docks: Vec<_> = state.units.values().filter(|u| {
+                u.owner == seat && u.kind == Kind::SpaceDock
+                    && matches!(&u.location, Location::Planet { system: h, .. } if adjacent.contains(h))
+            }).map(|u| u.id).collect();
+            if !docks.is_empty() {
+                self.resolutions.push_back(
+                    crate::resolution::ResolutionChoice::ExperimentalBattlestation {
+                        seat,
+                        system,
+                        docks,
+                    },
+                );
+                opened = true;
+            }
+        }
+        opened
+    }
+
+    pub fn space_cannon_offense(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        system: Hex,
+        active: Seat,
+    ) -> Option<crate::fire::FireWindow> {
+        let stations: Vec<_> = self
+            .experimental_battlestations
+            .drain(..)
+            .filter(|(h, _, _)| *h == system)
+            .map(|(_, seat, id)| (seat, id))
+            .collect();
+        crate::fire::FireWindow::offense_with_stations(
+            state,
+            board,
+            system,
+            active,
+            self.players.len(),
+            &stations,
+        )
+    }
+
     /// Offer Acamar after ships move into a system without planets.
     pub fn open_empyrean_agent(
         &mut self,
@@ -93,6 +157,9 @@ impl Game {
         if self.pending_resolution().is_some() || battle.yin_agent().is_some() {
             return;
         }
+        for (side, hits) in self.courageous_results.drain(..) {
+            battle.start_courageous_targets(side, hits);
+        }
         while let Some((side, _)) = battle.courageous_offer() {
             if battle
                 .owner(side)
@@ -165,6 +232,7 @@ impl Game {
 
     pub fn resolve_courageous(
         &mut self,
+        state: &mut TacticalState,
         battle: &mut Battle,
         play: bool,
     ) -> Result<(), &'static str> {
@@ -183,9 +251,13 @@ impl Game {
             .unwrap()
             .alias
             .clone();
-        let hits = (0..2).filter(|_| self.roll_d10() >= threshold).count() as u8;
         self.discard_played_action(seat, &alias)?;
-        battle.close_courageous(hits)
+        battle.close_courageous(0)?;
+        self.resolve_reaction(
+            state,
+            seat,
+            crate::resolution::ReactionEffect::Courageous { side, threshold },
+        )
     }
 
     pub fn resolve_yin_agent(

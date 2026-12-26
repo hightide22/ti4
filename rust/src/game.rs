@@ -690,6 +690,10 @@ pub struct Game {
     pub resolutions: crate::resolution::ResolutionQueue,
     #[serde(default)]
     pub(crate) minister_peace_decision: Option<bool>,
+    #[serde(default)]
+    pub(crate) experimental_battlestations: Vec<(Hex, Seat, UnitId)>,
+    #[serde(default)]
+    pub(crate) courageous_results: Vec<(usize, u8)>,
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
@@ -857,6 +861,8 @@ impl Game {
             agenda: agenda::State::new(decks.agendas),
             resolutions: Default::default(),
             minister_peace_decision: None,
+            experimental_battlestations: Vec::new(),
+            courageous_results: Vec::new(),
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
             tactical_notes_at_start: BTreeSet::new(),

@@ -281,6 +281,7 @@ async fn main() {
     let secret_fragment_smoke = args.iter().any(|a| a == "--secret-fragment-smoke-test");
     let master_plan_smoke = args.iter().any(|a| a == "--master-plan-smoke-test");
     let courageous_smoke = args.iter().any(|a| a == "--courageous-smoke-test");
+    let experimental_smoke = args.iter().any(|a| a == "--experimental-smoke-test");
     let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -452,6 +453,7 @@ async fn main() {
         || secret_fragment_smoke
         || master_plan_smoke
         || courageous_smoke
+        || experimental_smoke
         || minister_industry_smoke
         || invasion_smoke
         || component_smoke
@@ -1268,16 +1270,21 @@ async fn main() {
                 {
                     activation_locked = true;
                     notice = "Resolve Foresight before space cannon".into();
+                } else if game
+                    .as_mut()
+                    .is_some_and(|g| g.open_experimental_battlestation(&tactical, &board, a))
+                {
+                    activation_locked = true;
+                    notice = "Resolve Experimental Battlestation before space cannon".into();
                 } else {
                     activation_locked = true;
                     a.begin_resolution();
-                    if let Some(window) = FireWindow::offense(
-                        &tactical,
-                        &board,
-                        a.target(),
-                        seat,
-                        game.as_ref().map(|g| g.players.len()).unwrap_or(6),
-                    ) {
+                    let window = if let Some(g) = game.as_mut() {
+                        g.space_cannon_offense(&tactical, &board, a.target(), seat)
+                    } else {
+                        FireWindow::offense(&tactical, &board, a.target(), seat, 6)
+                    };
+                    if let Some(window) = window {
                         cannon = Some(window);
                         cannon_ground = None;
                     } else {
@@ -1698,7 +1705,7 @@ async fn main() {
         if let Some((side, _)) = courageous_offer {
             if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::D) {
                 if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
-                    match g.resolve_courageous(b, !is_key_pressed(KeyCode::D)) {
+                    match g.resolve_courageous(&mut tactical, b, !is_key_pressed(KeyCode::D)) {
                         Ok(()) => {
                             notice = format!(
                                 "Courageous to the End resolved for player {}",
@@ -5534,6 +5541,31 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-minister-industry-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if experimental_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Experimental smoke test needs a game");
+                g.resolutions.push_back(
+                    ti4_core::resolution::ResolutionChoice::ExperimentalBattlestation {
+                        seat: 0,
+                        system: ti4_core::hex::Hex { q: 0, r: 0 },
+                        docks: vec![100, 101],
+                    },
+                );
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-experimental-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

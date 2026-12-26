@@ -249,6 +249,17 @@ impl FireWindow {
         active: Seat,
         seats: usize,
     ) -> Option<Self> {
+        Self::offense_with_stations(state, board, system, active, seats, &[])
+    }
+
+    pub(crate) fn offense_with_stations(
+        state: &TacticalState,
+        board: &Board,
+        system: Hex,
+        active: Seat,
+        seats: usize,
+        stations: &[(Seat, UnitId)],
+    ) -> Option<Self> {
         let enemy = state
             .units
             .values()
@@ -261,6 +272,23 @@ impl FireWindow {
         });
         let adjacent = state.adjacent(board, system);
         let mut weapons: BTreeMap<Seat, Vec<(WeaponSource, Ability)>> = BTreeMap::new();
+        for &(seat, dock) in stations {
+            if seat != active
+                && has_active
+                && state
+                    .units
+                    .get(&dock)
+                    .is_some_and(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+            {
+                weapons.entry(seat).or_default().push((
+                    WeaponSource::Unit(dock),
+                    Ability {
+                        hits_on: 5,
+                        dice: 3,
+                    },
+                ));
+            }
+        }
         for unit in state.units.values() {
             if state.effects.solar_flare && unit.owner != active {
                 continue;

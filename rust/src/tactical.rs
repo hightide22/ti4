@@ -174,6 +174,7 @@ pub struct Activation {
     ceasefire: Option<usize>,
     foresight_checked: bool,
     movement_agent_checked: bool,
+    experimental_checked: bool,
     irreversible: bool,
     fleet_check: bool,
 }
@@ -276,6 +277,7 @@ impl TacticalState {
             ceasefire: None,
             foresight_checked: false,
             movement_agent_checked: false,
+            experimental_checked: false,
             irreversible: false,
             fleet_check: false,
         })
@@ -751,6 +753,19 @@ impl Activation {
             return false;
         }
         self.movement_agent_checked = true;
+        self.moved.iter().any(|id| {
+            self.before.units.get(id).is_some_and(|u| {
+                u.owner == self.owner
+                    && u.kind.is_ship()
+                    && matches!(u.location, Location::Space(h) if h != self.target)
+            })
+        })
+    }
+    pub(crate) fn check_experimental(&mut self) -> bool {
+        if self.experimental_checked {
+            return false;
+        }
+        self.experimental_checked = true;
         self.moved.iter().any(|id| {
             self.before.units.get(id).is_some_and(|u| {
                 u.owner == self.owner

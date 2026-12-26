@@ -65,6 +65,7 @@ fn master_plan_grants_an_action_and_can_be_sabotaged() {
 
 #[test]
 fn courageous_triggers_on_a_destroyed_ship_and_assigns_enemy_losses() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     use ti4_core::{
         combat::Battle,
         tactical::{Kind, Location},
@@ -102,12 +103,134 @@ fn courageous_triggers_on_a_destroyed_ship_and_assigns_enemy_losses() {
     game.collect_yin_agent(&mut state, &mut battle);
     assert_eq!(battle.courageous_offer(), Some((0, 1)));
     assert!(battle.assign_hit(0, 101, false).is_err());
-    game.resolve_courageous(&mut battle, true).unwrap();
+    let mut sabotage = action_test_card("sabo1");
+    sabotage.name = "Sabotage".into();
+    game.players[1].actions.push(sabotage);
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    let mut canceled_battle = battle.clone();
+    canceled
+        .resolve_courageous(&mut canceled_state, &mut canceled_battle, true)
+        .unwrap();
+    assert!(matches!(
+        canceled.pending_resolution(),
+        Some(ResolutionChoice::ReactionSabotage { .. })
+    ));
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            1,
+            ResolutionDecision::Sabotage(Some("sabo1".into())),
+        )
+        .unwrap();
+    canceled.collect_yin_agent(&mut canceled_state, &mut canceled_battle);
+    assert!(canceled_battle.courageous_target_side().is_none());
+    game.players[1].actions.clear();
+    game.resolve_courageous(&mut state, &mut battle, true)
+        .unwrap();
+    game.collect_yin_agent(&mut state, &mut battle);
     assert_eq!(battle.courageous_target_side(), Some(1));
     battle.resolve_courageous_target(102).unwrap();
     battle.resolve_courageous_target(103).unwrap();
     assert!(battle.side(1).unwrap().is_empty());
     assert!(game.players[0].actions.is_empty());
+}
+
+#[test]
+fn experimental_battlestation_uses_an_adjacent_dock_and_can_be_sabotaged() {
+    use ti4_core::{
+        board::Board,
+        hex::Hex,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((_, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+    }
+    let active = game.turns.active();
+    let enemy = (active + 1) % game.players.len();
+    if let Some(techs) = state.technology.owned.get_mut(&enemy) {
+        techs.remove("ps");
+    }
+    let mut card = action_test_card("experimental");
+    card.name = "Experimental Battlestation".into();
+    game.players[enemy].actions.push(card);
+    let mut sabotage = action_test_card("sabo1");
+    sabotage.name = "Sabotage".into();
+    game.players[active].actions.push(sabotage);
+    let board =
+        Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"}]}"#).unwrap();
+    let origin = Hex { q: 0, r: 0 };
+    let target = Hex { q: 1, r: 0 };
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.clear();
+    state.tokens.clear();
+    state.terrain.clear();
+    unit.id = 90000;
+    unit.owner = active;
+    unit.location = Location::Space(origin);
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 90001;
+    unit.owner = enemy;
+    unit.kind = Kind::SpaceDock;
+    unit.location = Location::Planet {
+        system: origin,
+        planet: "test".into(),
+    };
+    state.units.insert(unit.id, unit);
+    let mut activation = game.activate(&mut state, &board, target).unwrap();
+    let abilities = state.technology.movement(active);
+    state
+        .move_ship(&board, &mut activation, 90000, &[], &abilities, false)
+        .unwrap();
+    assert!(game.open_experimental_battlestation(&state, &board, &mut activation));
+    assert!(!game.open_experimental_battlestation(&state, &board, &mut activation));
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::ExperimentalBattlestation { seat, docks, .. })
+        if *seat == enemy && docks == &[90001])
+    );
+    game.resolve_choice(&mut state, &board, enemy, ResolutionDecision::Unit(90001))
+        .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::ReactionSabotage { .. })
+    ));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            active,
+            ResolutionDecision::Sabotage(Some("sabo1".into())),
+        )
+        .unwrap();
+    assert!(canceled
+        .space_cannon_offense(&canceled_state, &board, target, active)
+        .is_none());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        active,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    let mut fire = game
+        .space_cannon_offense(&state, &board, target, active)
+        .unwrap();
+    assert_eq!(fire.participants(), Some((enemy, Some(active))));
+    assert_eq!(fire.dice_count(&state), 3);
+    assert_eq!(fire.roll(&mut state, &[6, 6, 6]).unwrap(), 3);
 }
 
 #[test]

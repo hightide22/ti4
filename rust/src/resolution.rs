@@ -17,6 +17,15 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    Courageous {
+        side: usize,
+        threshold: u8,
+    },
+    ExperimentalBattlestation {
+        seat: Seat,
+        system: Hex,
+        dock: u64,
+    },
     RevealPrototype {
         seat: Seat,
         kinds: Vec<Kind>,
@@ -89,6 +98,8 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::Courageous { .. } => "Courageous to the End",
+            Self::ExperimentalBattlestation { .. } => "Experimental Battlestation",
             Self::RevealPrototype { .. } => "Reveal Prototype",
             Self::ReverseEngineer { .. } => "Reverse Engineer",
             Self::DeadlyPlot { .. } => "Deadly Plot",
@@ -116,6 +127,11 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    ExperimentalBattlestation {
+        seat: Seat,
+        system: Hex,
+        docks: Vec<u64>,
+    },
     MasterPlan {
         seat: Seat,
     },
@@ -469,7 +485,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::MasterPlan { seat }
+            Self::ExperimentalBattlestation { seat, .. }
+            | Self::MasterPlan { seat }
             | Self::MasterPlanSabotage { seat, .. }
             | Self::MinisterPeace { seat }
             | Self::CrisisComplete { seat }
@@ -696,6 +713,15 @@ impl Game {
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::Courageous { side, threshold } => {
+                let hits = (0..2).filter(|_| self.roll_d10() >= threshold).count() as u8;
+                self.courageous_results.push((side, hits));
+                Ok(())
+            }
+            ReactionEffect::ExperimentalBattlestation { seat, system, dock } => {
+                self.experimental_battlestations.push((system, seat, dock));
+                Ok(())
+            }
             ReactionEffect::DeadlyPlot { seat, .. } => {
                 for ((_, planet), &owner) in &state.planet_owners {
                     if owner == seat {
@@ -986,6 +1012,37 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::ExperimentalBattlestation { system, docks, .. },
+                ResolutionDecision::Unit(dock),
+            ) => {
+                if !game.can_play_actions(seat)
+                    || !docks.contains(&dock)
+                    || !next
+                        .units
+                        .get(&dock)
+                        .is_some_and(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+                {
+                    return Err("Choose an eligible space dock");
+                }
+                let alias = game.players[seat]
+                    .actions
+                    .iter()
+                    .find(|c| c.name == "Experimental Battlestation")
+                    .ok_or("Experimental Battlestation unavailable")?
+                    .alias
+                    .clone();
+                game.discard_played_action(seat, &alias)?;
+                game.resolutions.pop_front();
+                game.resolve_reaction(
+                    &mut next,
+                    seat,
+                    ReactionEffect::ExperimentalBattlestation { seat, system, dock },
+                )?;
+            }
+            (ResolutionChoice::ExperimentalBattlestation { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::MasterPlan { .. }, ResolutionDecision::Place(play)) => {
                 if play {
                     if !game.can_play_actions(seat) || game.turns.active() != seat {

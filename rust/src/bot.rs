@@ -246,7 +246,7 @@ impl Bot {
         }
         if let Some((side, _)) = battle.courageous_offer() {
             if computer(side) {
-                game.resolve_courageous(battle, true)?;
+                game.resolve_courageous(state, battle, true)?;
                 return Ok(true);
             }
             return Ok(false);
@@ -439,15 +439,14 @@ impl Bot {
         if !attack.space_started {
             if game.open_empyrean_agent(state, &mut attack.activation)
                 || game.open_foresight(state, board, &mut attack.activation)
+                || game.open_experimental_battlestation(state, board, &mut attack.activation)
             {
                 self.attack = Some(attack);
                 return Ok(true);
             }
             attack.activation.begin_resolution();
             let target = attack.activation.target();
-            if let Some(window) =
-                FireWindow::offense(state, board, target, seat, game.players.len())
-            {
+            if let Some(window) = game.space_cannon_offense(state, board, target, seat) {
                 resolve_cannon(game, state, window)?;
             }
             if let Some(mut battle) = Battle::space(state, target, seat)? {
@@ -778,6 +777,10 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::ExperimentalBattlestation { docks, .. } => docks
+                    .first()
+                    .copied()
+                    .map_or(ResolutionDecision::Decline, ResolutionDecision::Unit),
                 ResolutionChoice::MinisterPeace { .. } => {
                     ResolutionDecision::Place(seat != game.turns.active())
                 }
