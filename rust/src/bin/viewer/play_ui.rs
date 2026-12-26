@@ -1077,6 +1077,14 @@ impl PlayUi {
                             rows.push(row("Keep agent ready", Op::DirectivePlace(false)));
                             format!("Seat {} | Sardakk agent", seat + 1)
                         }
+                        ResolutionChoice::MentakAgent { victim, .. } => {
+                            rows.push(row(
+                                format!("Exhaust Suffi An: both draw with seat {}", victim + 1),
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Keep agent ready", Op::DirectivePlace(false)));
+                            format!("Seat {} | Suffi An", seat + 1)
+                        }
                         ResolutionChoice::SardakkInfantry { system, .. } => {
                             for (h, p) in game.sardakk_agent_planets(state, seat, *system) {
                                 rows.push(row(

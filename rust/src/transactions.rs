@@ -132,6 +132,12 @@ impl Game {
     }
 
     pub fn pending_pillage(&self) -> Option<(Seat, Seat)> {
+        if matches!(
+            self.pending_resolution(),
+            Some(crate::resolution::ResolutionChoice::MentakAgent { .. })
+        ) {
+            return None;
+        }
         self.pending_pillage.first().copied()
     }
 
@@ -171,6 +177,13 @@ impl Game {
         self.pending_pillage.remove(0);
         self.pending_pillage
             .retain(|&(_, v)| state.production.trade_goods.get(&v).copied().unwrap_or(0) >= 3);
+        if choice.is_some() && !self.exhausted_agents.contains(&mentak) {
+            self.resolutions
+                .push_front(crate::resolution::ResolutionChoice::MentakAgent {
+                    seat: mentak,
+                    victim,
+                });
+        }
         Ok(())
     }
 

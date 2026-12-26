@@ -195,6 +195,7 @@ async fn main() {
     let turn_note_smoke = args.iter().any(|a| a == "--turn-note-smoke-test");
     let peace_accords_smoke = args.iter().any(|a| a == "--peace-accords-smoke-test");
     let pillage_smoke = args.iter().any(|a| a == "--pillage-smoke-test");
+    let mentak_agent_smoke = args.iter().any(|a| a == "--mentak-agent-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -346,6 +347,7 @@ async fn main() {
         || turn_note_smoke
         || peace_accords_smoke
         || pillage_smoke
+        || mentak_agent_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -3557,7 +3559,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if pillage_smoke {
+        if pillage_smoke || mentak_agent_smoke {
             frames += 1;
             if frames == 1 {
                 use ti4_core::{game::TradeOffer, tactical::Location};
@@ -3601,13 +3603,24 @@ async fn main() {
                     },
                 )
                 .unwrap();
+                if mentak_agent_smoke {
+                    g.resolve_pillage(&mut tactical, mentak, victim, Some(true))
+                        .unwrap();
+                }
                 play = play_ui::PlayUi::default();
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                get_screen_data()
-                    .export_png(&directory.join("rust-pillage-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if mentak_agent_smoke {
+                            "rust-mentak-agent-smoke.png"
+                        } else {
+                            "rust-pillage-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

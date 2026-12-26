@@ -216,6 +216,7 @@ impl Bot {
                     })
                 }
                 ResolutionChoice::KeleresUnlock { .. }
+                | ResolutionChoice::MentakAgent { .. }
                 | ResolutionChoice::KeleresAdditionalAction { .. } => {
                     ResolutionDecision::Place(true)
                 }

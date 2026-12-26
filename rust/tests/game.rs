@@ -3266,6 +3266,22 @@ fn pillage_reacts_to_transactions_and_respects_promise_of_protection() {
     assert_eq!(game.players[victim].commodities, 0);
     assert_eq!(state.production.trade_goods[&mentak], before + 1);
     assert_eq!(state.production.trade_goods[&victim], 3);
+    assert!(
+        matches!(game.pending_resolution(), Some(ti4_core::resolution::ResolutionChoice::MentakAgent { seat, victim: v }) if *seat == mentak && *v == victim)
+    );
+    let cards = (
+        game.players[mentak].actions.len(),
+        game.players[victim].actions.len(),
+    );
+    game.resolve_choice(
+        &mut state,
+        &board,
+        mentak,
+        ti4_core::resolution::ResolutionDecision::Place(true),
+    )
+    .unwrap();
+    assert_eq!(game.players[mentak].actions.len(), cards.0 + 1);
+    assert_eq!(game.players[victim].actions.len(), cards.1 + 1);
 }
 
 #[test]

@@ -150,6 +150,10 @@ pub enum ResolutionChoice {
     KeleresAdditionalAction {
         seat: Seat,
     },
+    MentakAgent {
+        seat: Seat,
+        victim: Seat,
+    },
     NaaluNote {
         seat: Seat,
         hero: Seat,
@@ -198,6 +202,7 @@ impl ResolutionChoice {
             | Self::KeleresLawOrder { seat }
             | Self::KeleresUnlock { seat }
             | Self::KeleresAdditionalAction { seat }
+            | Self::MentakAgent { seat, .. }
             | Self::NaaluNote { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
@@ -368,6 +373,22 @@ impl Game {
                         game.spend_xander(seat, 1)?;
                     }
                     game.unlocked_commanders.insert(seat);
+                }
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::MentakAgent { victim, .. },
+                ResolutionDecision::Place(use_agent),
+            ) => {
+                if use_agent {
+                    if game.players[seat].faction != "mentak"
+                        || game.exhausted_agents.contains(&seat)
+                    {
+                        return Err("Suffi An unavailable");
+                    }
+                    game.exhausted_agents.insert(seat);
+                    game.draw_actions(seat, 1);
+                    game.draw_actions(victim, 1);
                 }
                 game.resolutions.pop_front();
             }
