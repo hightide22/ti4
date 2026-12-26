@@ -11,6 +11,7 @@ pub mod hex;
 pub mod leaders;
 pub mod objectives;
 pub mod production;
+pub mod production_effects;
 pub mod promissory;
 pub mod relocation;
 pub mod resolution;

@@ -96,6 +96,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Valkyrie Particle Weave adds a ground combat hit when the opponent produces a hit. Pre-Fab Arcologies readies a planet after exploration. Scanlink Drone Network offers exploration of a planet containing your units when you activate its system, before movement.
 - Bio-Stims can ready a specialty planet or another exhausted technology at the end of your turn. Press **J** between effects to exhaust a specialty planet with Psychoarchaeology for a trade good.
 - Mirror Computing doubles the resource and influence value of trade goods. L4 Disruptors prevents enemy Space Cannon Defense during an invasion.
+- Self-Assembly Routines can place a mech after using PRODUCTION and rewards mech destruction in combat and unit-ability fire. Yin Spinner Ω places up to two infantry after production.
 - At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 
 The old unrestricted tactical viewer is available with `--sandbox`.

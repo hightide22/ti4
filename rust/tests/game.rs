@@ -2705,6 +2705,132 @@ fn computer_players_complete_multiple_rounds() {
 }
 
 #[test]
+fn production_technologies_place_units_and_exhaust_only_when_used() {
+    use ti4_core::{
+        production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let system = state
+        .units
+        .values()
+        .find_map(|u| match u.location {
+            Location::Planet { system, .. } if u.owner == seat && u.kind == Kind::SpaceDock => {
+                Some(system)
+            }
+            _ => None,
+        })
+        .unwrap();
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .extend(["sar".into(), "yso".into()]);
+    state.production.trade_goods.insert(seat, 5);
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    let order = Order {
+        units: [(Kind::Fighter, 2)].into(),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    game.produce_tactical(&mut state, &activation, &order, None)
+        .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::SelfAssembly { .. })
+    ));
+    let (planet, source) = game
+        .self_assembly_targets(&state, seat, system)
+        .into_iter()
+        .next()
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        seat,
+        ResolutionDecision::SelfAssembly(system, planet, source),
+    )
+    .unwrap();
+    assert!(state.technology.exhausted.contains(&(seat, "sar".into())));
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::YinSpinner { remaining: 2, .. })
+    ));
+    let (h, p) = state
+        .planet_owners
+        .iter()
+        .find_map(|((h, p), &s)| (s == seat).then(|| (*h, p.clone())))
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        seat,
+        ResolutionDecision::Planet(h, p.clone()),
+    )
+    .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::YinSpinner { remaining: 1, .. })
+    ));
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Planet(h, p))
+        .unwrap();
+    game.finish_tactical(&mut state, activation).unwrap();
+}
+
+#[test]
+fn self_assembly_rewards_destroyed_mechs_once() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let h = state.planet_owners.keys().next().unwrap().0;
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let mut mech = infantry.clone();
+    mech.kind = Kind::Mech;
+    mech.id = 99000;
+    mech.owner = 0;
+    mech.location = Location::Planet {
+        system: h,
+        planet: "test".into(),
+    };
+    infantry.id = 99001;
+    infantry.owner = 1;
+    infantry.location = mech.location.clone();
+    state.units.insert(mech.id, mech);
+    state.units.insert(infantry.id, infantry);
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("sar".into());
+    for p in &mut game.players {
+        p.faction = "sol".into();
+    }
+    let mut battle = Battle::ground(&state, h, "test", 1).unwrap().unwrap();
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 99000, false).unwrap();
+    let before = state.production.trade_goods.get(&0).copied().unwrap_or(0);
+    game.collect_yin_agent(&mut state, &mut battle);
+    game.collect_yin_agent(&mut state, &mut battle);
+    assert_eq!(state.production.trade_goods[&0], before + 1);
+}
+
+#[test]
 fn psychoarchaeology_exhausts_specialties_without_consuming_an_action() {
     let Some((_board, mut state, mut game)) = setup() else {
         return;
@@ -8944,7 +9070,7 @@ fn yin_agent_can_replace_the_last_ship_during_combat() {
     battle.decline_retreat(0).unwrap();
     battle.roll([&[1], &[10]], [0, 0]).unwrap();
     battle.assign_hit(0, 10000, false).unwrap();
-    game.collect_yin_agent(&state, &mut battle);
+    game.collect_yin_agent(&mut state, &mut battle);
     assert_eq!(
         battle.yin_agent().map(|o| (o.0, o.1, o.2)),
         Some((2, 0, Kind::Fighter))
@@ -8990,7 +9116,7 @@ fn yin_agent_places_infantry_on_the_battle_planet() {
     game.prepare_battle(&state, &board, &mut battle);
     battle.roll([&[1], &[10]], [0, 0]).unwrap();
     battle.assign_hit(0, 10000, false).unwrap();
-    game.collect_yin_agent(&state, &mut battle);
+    game.collect_yin_agent(&mut state, &mut battle);
     assert_eq!(battle.yin_agent().map(|o| o.2), Some(Kind::Infantry));
     game.resolve_yin_agent(&mut state, &mut battle, 2).unwrap();
     assert_eq!(battle.side(0).unwrap().len(), 2);

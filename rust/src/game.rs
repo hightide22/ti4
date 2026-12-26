@@ -1659,7 +1659,7 @@ impl Game {
         next.effects.war_machine = card_index.is_some();
         let units = self.produce_order(&mut next, seat, activation.target(), order)?;
         self.resolve_prophecy_production(&mut next, seat, order)?;
-        self.record_production(&next, seat, &units);
+        self.record_production(&next, seat, activation.target(), &units);
         self.refresh_commanders(state);
         if let Some(index) = card_index {
             self.action_discard
@@ -3678,7 +3678,7 @@ impl Game {
                 let units = self.produce_order(state, seat, system, &order)?;
                 self.resolve_prophecy_production(state, seat, &order)?;
                 state.active = None;
-                self.record_production(state, seat, &units);
+                self.record_production(state, seat, system, &units);
                 self.spend_strategy_token(seat)?;
             }
             (7, Choice::Technology { research }) => {
@@ -4119,6 +4119,7 @@ impl Game {
             return Err("Invalid freelancers production");
         }
         let seat = offer.seat;
+        let system = offer.system;
         if kind == Kind::WarSun && !next.production.war_sun.contains(&seat) {
             return Err("War Sun technology required");
         }
@@ -4209,6 +4210,7 @@ impl Game {
         );
         game.exploration.pending.pop_front();
         game.finish_exploration(&mut next, offer);
+        game.queue_production_technologies(&next, seat, system, false);
         game.refresh_commanders(&next);
         *self = game;
         *state = next;

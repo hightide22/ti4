@@ -140,6 +140,7 @@ enum Op {
     PeaceAccords(Option<(Hex, String)>),
     DirectiveToken(ti4_core::resolution::TokenPool),
     DirectivePlanet(Hex, String),
+    DirectiveSelfAssembly(Hex, String, Option<u64>),
     DirectiveUnit(u64),
     DirectiveGain(Option<ti4_core::resolution::TechnologyGain>),
     DirectiveGrant(String),
@@ -1165,6 +1166,43 @@ impl PlayUi {
                             }
                             rows.push(row("Decline Bio-Stims", Op::DirectiveGain(None)));
                             format!("Seat {} | Bio-Stims", seat + 1)
+                        }
+                        ResolutionChoice::SelfAssembly { system, .. } => {
+                            for (planet, source) in game.self_assembly_targets(state, seat, *system)
+                            {
+                                let suffix = source
+                                    .map_or_else(String::new, |id| format!(" | return mech #{id}"));
+                                rows.push(row(
+                                    format!("Place mech on {planet}{suffix}"),
+                                    Op::DirectiveSelfAssembly(*system, planet, source),
+                                ));
+                            }
+                            rows.push(row(
+                                "Decline Self-Assembly Routines",
+                                Op::DirectiveGain(None),
+                            ));
+                            format!("Seat {} | Self-Assembly Routines", seat + 1)
+                        }
+                        ResolutionChoice::YinSpinner { remaining, .. } => {
+                            for location in game.yin_spinner_targets(state, seat) {
+                                match location {
+                                    ti4_core::tactical::Location::Planet { system, planet } => {
+                                        rows.push(row(
+                                            format!("Place infantry on {planet}"),
+                                            Op::DirectivePlanet(system, planet),
+                                        ));
+                                    }
+                                    ti4_core::tactical::Location::Space(system) => {
+                                        rows.push(row(
+                                            format!("Place infantry in {},{}", system.q, system.r),
+                                            Op::DirectiveSystem(system),
+                                        ));
+                                    }
+                                    _ => (),
+                                }
+                            }
+                            rows.push(row("Finish placing infantry", Op::DirectiveGain(None)));
+                            format!("Seat {} | Yin Spinner | {remaining} remaining", seat + 1)
                         }
                         ResolutionChoice::MuaatTarget { .. } => {
                             for target in 0..game.players.len() {
@@ -3920,6 +3958,21 @@ impl PlayUi {
                         board,
                         seat,
                         ti4_core::resolution::ResolutionDecision::Grant(alias),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveSelfAssembly(system, planet, source) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::SelfAssembly(
+                            system, planet, source,
+                        ),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),

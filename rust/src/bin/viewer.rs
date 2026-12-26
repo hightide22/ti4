@@ -173,6 +173,7 @@ async fn main() {
     let assault_smoke = args.iter().any(|a| a == "--assault-smoke-test");
     let scanlink_smoke = args.iter().any(|a| a == "--scanlink-smoke-test");
     let psycho_smoke = args.iter().any(|a| a == "--psycho-smoke-test");
+    let production_tech_smoke = args.iter().any(|a| a == "--production-tech-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -334,6 +335,7 @@ async fn main() {
         || assault_smoke
         || scanlink_smoke
         || psycho_smoke
+        || production_tech_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -740,7 +742,7 @@ async fn main() {
         }
         if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
             g.collect_technological_singularity(&tactical, b);
-            g.collect_yin_agent(&tactical, b);
+            g.collect_yin_agent(&mut tactical, b);
             if let Some((owner, _, _, _)) = b.yin_agent().cloned() {
                 if human.is_some_and(|h| h != owner) {
                     let count = g.yin_agent_capacity(&tactical, b);
@@ -2238,11 +2240,13 @@ async fn main() {
                     || macroquad::prelude::is_key_pressed(KeyCode::D))
             {
                 if let Some(id) = cannon_choice {
-                    if let Err(e) = window.assign(
-                        &mut tactical,
-                        id,
-                        macroquad::prelude::is_key_pressed(KeyCode::S),
-                    ) {
+                    let sustain = macroquad::prelude::is_key_pressed(KeyCode::S);
+                    let result = if let Some(g) = game.as_mut() {
+                        g.assign_fire_hit(&mut tactical, window, id, sustain)
+                    } else {
+                        window.assign(&mut tactical, id, sustain)
+                    };
+                    if let Err(e) = result {
                         notice = e.into();
                     }
                     cannon_choice = None;
@@ -5649,6 +5653,56 @@ async fn main() {
                 std::process::exit(0);
             }
         }
+        if production_tech_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Production technology smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                let system = tactical
+                    .planet_owners
+                    .iter()
+                    .find_map(|((h, _), &s)| (s == seat).then_some(*h))
+                    .unwrap();
+                tactical
+                    .technology
+                    .owned
+                    .entry(seat)
+                    .or_default()
+                    .extend(["sar".into(), "yso".into()]);
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::SelfAssembly {
+                        seat,
+                        system,
+                    });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::YinSpinner {
+                        seat,
+                        remaining: 2,
+                    });
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-production-tech-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
         if psycho_smoke {
             frames += 1;
             if frames == 3 {
@@ -5957,7 +6011,7 @@ async fn main() {
                 b.decline_retreat(0).unwrap();
                 b.roll([&[1], &[10]], [0, 0]).unwrap();
                 b.assign_hit(0, 10000, false).unwrap();
-                g.collect_yin_agent(&tactical, &mut b);
+                g.collect_yin_agent(&mut tactical, &mut b);
                 assert!(b.yin_agent().is_some());
                 battle = Some(b);
                 human = Some(0);

@@ -48,7 +48,7 @@ fn resolve_cannon(
                 .ok_or("No cannon target")?;
             let u = &state.units[&target];
             let sustain = state.can_sustain(u);
-            window.assign(state, target, sustain)?;
+            game.assign_fire_hit(state, &mut window, target, sustain)?;
         }
     }
     Ok(())
@@ -296,6 +296,24 @@ impl Bot {
                         ResolutionDecision::Decline
                     }
                 }
+                ResolutionChoice::SelfAssembly { system, .. } => game
+                    .self_assembly_targets(state, seat, *system)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |(planet, source)| {
+                        ResolutionDecision::SelfAssembly(*system, planet, source)
+                    }),
+                ResolutionChoice::YinSpinner { .. } => game
+                    .yin_spinner_targets(state, seat)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |location| match location {
+                        Location::Planet { system, planet } => {
+                            ResolutionDecision::Planet(system, planet)
+                        }
+                        Location::Space(system) => ResolutionDecision::System(system),
+                        _ => ResolutionDecision::Decline,
+                    }),
                 ResolutionChoice::NaaluNote { .. } | ResolutionChoice::MentakNote { .. } => {
                     let index = game
                         .notes

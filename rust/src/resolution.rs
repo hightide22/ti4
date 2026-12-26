@@ -174,6 +174,14 @@ pub enum ResolutionChoice {
     BioStims {
         seat: Seat,
     },
+    SelfAssembly {
+        seat: Seat,
+        system: Hex,
+    },
+    YinSpinner {
+        seat: Seat,
+        remaining: u8,
+    },
     MuaatTarget {
         seat: Seat,
     },
@@ -238,6 +246,8 @@ impl ResolutionChoice {
             | Self::Dacxive { seat, .. }
             | Self::Scanlink { seat, .. }
             | Self::BioStims { seat }
+            | Self::SelfAssembly { seat, .. }
+            | Self::YinSpinner { seat, .. }
             | Self::MuaatTarget { seat }
             | Self::MuaatSystem { seat }
             | Self::MuaatProduction { seat, .. }
@@ -260,6 +270,7 @@ pub enum ResolutionDecision {
     Unit(u64),
     Technology(TechnologyGain),
     Grant(String),
+    SelfAssembly(Hex, String, Option<u64>),
     Decline,
     Place(bool),
     Player(Seat),
@@ -556,6 +567,54 @@ impl Game {
                     _ => return Err("Choose an exhausted specialty or another technology"),
                 }
                 game.resolutions.pop_front();
+            }
+            (ResolutionChoice::SelfAssembly { system, .. }, decision) => {
+                match decision {
+                    ResolutionDecision::SelfAssembly(h, planet, source)
+                        if h == system
+                            && game
+                                .self_assembly_targets(&next, seat, system)
+                                .contains(&(planet.clone(), source)) =>
+                    {
+                        if let Some(id) = source {
+                            next.units.remove(&id).ok_or("Missing mech")?;
+                        }
+                        Self::place_unit(
+                            &mut next,
+                            seat,
+                            Kind::Mech,
+                            Location::Planet { system, planet },
+                        )?;
+                        next.technology.exhausted.insert((seat, "sar".into()));
+                    }
+                    ResolutionDecision::Decline => (),
+                    _ => return Err("Choose a legal Self-Assembly destination"),
+                }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::YinSpinner { remaining, .. }, decision) => {
+                let place = !matches!(&decision, ResolutionDecision::Decline);
+                let location = match decision {
+                    ResolutionDecision::Planet(system, planet) => {
+                        Some(Location::Planet { system, planet })
+                    }
+                    ResolutionDecision::System(system) => Some(Location::Space(system)),
+                    ResolutionDecision::Decline => None,
+                    _ => return Err("Choose a Yin Spinner destination"),
+                };
+                if let Some(location) = location {
+                    if !game.yin_spinner_targets(&next, seat).contains(&location) {
+                        return Err("Invalid Yin Spinner destination");
+                    }
+                    Self::place_unit(&mut next, seat, Kind::Infantry, location)?;
+                }
+                game.resolutions.pop_front();
+                if remaining > 1 && place && !game.yin_spinner_targets(&next, seat).is_empty() {
+                    game.resolutions.push_front(ResolutionChoice::YinSpinner {
+                        seat,
+                        remaining: remaining - 1,
+                    });
+                }
             }
             (ResolutionChoice::MuaatTarget { .. }, ResolutionDecision::Player(target)) => {
                 if target >= game.players.len()

@@ -3,6 +3,7 @@ use crate::{
     board::Board,
     combat::Battle,
     game::Game,
+    hex::Hex,
     promissory::Kind as NoteKind,
     tactical::{Activation, Kind, Location, Seat, TacticalState},
     turns::Phase,
@@ -57,16 +58,17 @@ impl Game {
     }
 
     /// Open Brother Milor after a unit is destroyed in combat.
-    pub fn collect_yin_agent(&self, state: &TacticalState, battle: &mut Battle) {
+    pub fn collect_yin_agent(&mut self, state: &mut TacticalState, battle: &mut Battle) {
         if self.pending_resolution().is_some() || battle.yin_agent().is_some() {
             return;
         }
         let owner = self.players.iter().position(|p| p.faction == "yin");
         while let Some((side, id)) = battle.next_destroyed_unit() {
-            let Some(owner) = owner.filter(|s| !self.exhausted_agents.contains(s)) else {
+            let Some(unit) = state.units.get(&id).cloned() else {
                 continue;
             };
-            let Some(unit) = state.units.get(&id) else {
+            self.record_destroyed_unit(state, &unit);
+            let Some(owner) = owner.filter(|s| !self.exhausted_agents.contains(s)) else {
                 continue;
             };
             let (kind, location) = match &unit.location {
@@ -271,6 +273,9 @@ impl Game {
         state.effects.special_production = false;
         let units = result?;
         self.resolve_prophecy_production(state, seat, order)?;
+        if !units.is_empty() {
+            self.queue_production_technologies(state, seat, system, false);
+        }
         if self.players[seat].faction == "muaat"
             && units
                 .iter()
@@ -1111,7 +1116,13 @@ impl Game {
         Ok(())
     }
 
-    pub(crate) fn record_production(&mut self, state: &TacticalState, seat: Seat, units: &[u64]) {
+    pub(crate) fn record_production(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+        units: &[u64],
+    ) {
         if self.players[seat].faction == "muaat"
             && units.iter().any(|id| {
                 state
@@ -1125,6 +1136,7 @@ impl Game {
         self.refresh_commanders(state);
         if !units.is_empty() {
             self.queue_commander_trade_good(seat, "titans");
+            self.queue_production_technologies(state, seat, system, true);
         }
     }
 
