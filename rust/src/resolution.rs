@@ -20,6 +20,9 @@ pub enum ResolutionChoice {
     ImperialArbiter {
         seat: Seat,
     },
+    MinisterWar {
+        seat: Seat,
+    },
     RemoveTokens {
         seat: Seat,
         remaining: u8,
@@ -226,6 +229,7 @@ impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
             Self::ImperialArbiter { seat }
+            | Self::MinisterWar { seat }
             | Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
@@ -429,6 +433,25 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::MinisterWar { .. }, ResolutionDecision::System(system)) => {
+                if !game.agenda.owned_by("minister_war", seat)
+                    || game.turns.active() != seat
+                    || !next
+                        .tokens
+                        .get(&system)
+                        .is_some_and(|tokens| tokens.contains(&seat))
+                {
+                    return Err("Choose one of your command tokens");
+                }
+                next.tokens.get_mut(&system).unwrap().remove(&seat);
+                game.repeal_law(&mut next, "minister_war")?;
+                game.turns.grant_additional_action()?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::MinisterWar { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+                game.finish_end_turn(&mut next)?;
+            }
             (
                 ResolutionChoice::ImperialArbiter { .. },
                 ResolutionDecision::StrategySwap { own, other, theirs },

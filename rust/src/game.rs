@@ -3991,6 +3991,22 @@ impl Game {
             return Err("Finish the current action first");
         }
         let seat = self.turns.active();
+        if self.turns.actions_taken() > 0
+            && self.agenda.owned_by("minister_war", seat)
+            && state.tokens.values().any(|tokens| tokens.contains(&seat))
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::MinisterWar { seat });
+            return Ok(());
+        }
+        self.finish_end_turn(state)
+    }
+
+    pub(crate) fn finish_end_turn(
+        &mut self,
+        state: &mut TacticalState,
+    ) -> Result<(), &'static str> {
+        let seat = self.turns.active();
         self.turns.end_turn()?;
         if state.technology.has(seat, "bs")
             && !state.technology.exhausted.contains(&(seat, "bs".into()))

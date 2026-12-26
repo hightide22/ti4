@@ -185,6 +185,13 @@ impl Bot {
             }
             let decision = match choice {
                 ResolutionChoice::ImperialArbiter { .. } => ResolutionDecision::Decline,
+                ResolutionChoice::MinisterWar { .. } => state
+                    .tokens
+                    .iter()
+                    .find(|(_, tokens)| tokens.contains(&seat))
+                    .map_or(ResolutionDecision::Decline, |(&system, _)| {
+                        ResolutionDecision::System(system)
+                    }),
                 ResolutionChoice::ArborecCommander { .. }
                 | ResolutionChoice::ArborecHero { .. } => ResolutionDecision::Decline,
                 ResolutionChoice::MuaatProduction { system, .. } => {

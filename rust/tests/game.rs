@@ -107,6 +107,57 @@ fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
     assert!(game.agenda.discard.iter().any(|c| c.alias == "arbiter"));
 }
 
+#[test]
+fn minister_of_war_can_remove_a_token_for_an_extra_action_or_end_the_turn() {
+    use ti4_core::{
+        agenda::Law,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "minister_war")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card,
+        target: format!("player:{seat}"),
+    });
+    let system = ti4_core::hex::Hex { q: 20, r: 0 };
+    state.tokens.entry(system).or_default().insert(seat);
+    game.turns.complete_action(false).unwrap();
+    game.end_turn(&mut state).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::MinisterWar { seat: s }) if *s == seat)
+    );
+    let mut kept = game.clone();
+    let mut kept_state = state.clone();
+    kept.resolve_choice(&mut kept_state, &board, seat, ResolutionDecision::Decline)
+        .unwrap();
+    assert!(kept.agenda.owned_by("minister_war", seat));
+    assert_ne!(kept.turns.active(), seat);
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            seat,
+            ResolutionDecision::System(ti4_core::hex::Hex { q: 21, r: 0 })
+        )
+        .is_err());
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::System(system))
+        .unwrap();
+    assert!(!state.tokens[&system].contains(&seat));
+    assert!(!game.agenda.has_law("minister_war"));
+    assert_eq!(game.turns.active(), seat);
+    assert!(game.turns.can_act(false));
+}
+
 fn draft(game: &mut Game) {
     common::finish_starting_secrets(game);
     for card in [1, 2, 3, 4, 5, 6] {

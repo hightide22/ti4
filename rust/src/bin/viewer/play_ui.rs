@@ -1619,6 +1619,26 @@ impl PlayUi {
                             rows.push(row("Keep Imperial Arbiter", Op::DirectiveDecline));
                             format!("Seat {} | Imperial Arbiter", seat + 1)
                         }
+                        ResolutionChoice::MinisterWar { .. } => {
+                            for (&system, _) in state
+                                .tokens
+                                .iter()
+                                .filter(|(_, tokens)| tokens.contains(&seat))
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "Discard Minister of War and remove token at {}, {}",
+                                        system.q, system.r
+                                    ),
+                                    Op::DirectiveSystem(system),
+                                ));
+                            }
+                            rows.push(row(
+                                "Keep Minister of War and end turn",
+                                Op::DirectiveDecline,
+                            ));
+                            format!("Seat {} | Minister of War", seat + 1)
+                        }
                         ResolutionChoice::InsiderInformation { cards, .. } => {
                             for card in cards {
                                 rows.push(row(card.name.clone(), Op::ReadOnly));

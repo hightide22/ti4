@@ -236,6 +236,7 @@ async fn main() {
     let acamar_smoke = args.iter().any(|a| a == "--acamar-smoke-test");
     let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
     let arbiter_smoke = args.iter().any(|a| a == "--arbiter-smoke-test");
+    let minister_war_smoke = args.iter().any(|a| a == "--minister-war-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -382,6 +383,7 @@ async fn main() {
         || acamar_smoke
         || wormhole_research_smoke
         || arbiter_smoke
+        || minister_war_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -4983,6 +4985,33 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if minister_war_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Minister of War smoke test needs a game");
+                tactical
+                    .tokens
+                    .entry(ti4_core::hex::Hex { q: 0, r: 0 })
+                    .or_default()
+                    .insert(0);
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::MinisterWar { seat: 0 });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-minister-war-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }
