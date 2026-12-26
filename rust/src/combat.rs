@@ -109,6 +109,8 @@ pub struct Battle {
     devotion_side: Option<usize>,
     devotion_target: Option<(usize, UnitId)>,
     sol_reinforcement: Option<(usize, Hex, String)>,
+    kuuasi_side: Option<usize>,
+    kuuasi_decided_round: Option<u32>,
 }
 
 impl Battle {
@@ -325,6 +327,8 @@ impl Battle {
             devotion_side: None,
             devotion_target: None,
             sol_reinforcement: None,
+            kuuasi_side: None,
+            kuuasi_decided_round: None,
         })
     }
 
@@ -813,7 +817,8 @@ impl Battle {
     }
 
     pub fn retreat_stage(&self) -> Option<usize> {
-        if self.barrage_pending()
+        if self.kuuasi_pending().is_some()
+            || self.barrage_pending()
             || self.ambush_side.is_some()
             || self.pending != [0; 2]
             || self.last_sustain.is_some()
@@ -823,6 +828,95 @@ impl Battle {
         } else {
             self.retreat_stage
         }
+    }
+
+    pub(crate) fn enable_kuuasi(&mut self, side: usize) {
+        self.kuuasi_side = Some(side);
+    }
+
+    /// Overwing Zeta can be offered at the beginning of each space combat round.
+    pub fn kuuasi_pending(&self) -> Option<usize> {
+        if self.space
+            && self.retreat_stage == Some(1)
+            && !self.barrage_pending
+            && self.ambush_side.is_none()
+            && self.pending == [0, 0]
+            && self.last_sustain.is_none()
+            && self.outcome() == Outcome::Ongoing
+            && self.kuuasi_decided_round != Some(self.round)
+        {
+            self.kuuasi_side
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn close_kuuasi(&mut self) -> Result<(), &'static str> {
+        if self.kuuasi_pending().is_none() {
+            return Err("Overwing Zeta unavailable");
+        }
+        self.kuuasi_decided_round = Some(self.round);
+        Ok(())
+    }
+
+    pub(crate) fn consume_kuuasi(&mut self) {
+        self.kuuasi_side = None;
+    }
+
+    pub(crate) fn destroyed_participant(&self, id: UnitId) -> bool {
+        self.participants.contains(&id) && !self.sides.iter().any(|s| s.contains_key(&id))
+    }
+
+    /// Make the tactical snapshot reflect casualties before placing reinforcements.
+    pub(crate) fn materialize_casualties(&mut self, state: &mut TacticalState) {
+        let destroyed: BTreeSet<_> = self
+            .participants
+            .iter()
+            .copied()
+            .filter(|id| self.destroyed_participant(*id))
+            .collect();
+        state.units.retain(|id, u| !destroyed.contains(id)
+            && !matches!(u.location, Location::Cargo { carrier } if destroyed.contains(&carrier)));
+        self.participants.retain(|id| !destroyed.contains(id));
+        for (id, unit) in self.sides.iter().flat_map(|s| s.iter()) {
+            if let Some(source) = state.units.get_mut(id) {
+                source.damaged = unit.damaged;
+            }
+        }
+    }
+
+    pub(crate) fn sync_space_reinforcements(
+        &mut self,
+        state: &TacticalState,
+        side: usize,
+        added: &[UnitId],
+    ) -> Result<(), &'static str> {
+        for s in 0..2 {
+            self.sides[s].retain(|id, _| state.units.contains_key(id));
+        }
+        self.participants.retain(|id| state.units.contains_key(id));
+        for id in added {
+            let unit = state.units.get(id).ok_or("Missing reinforcement")?;
+            self.sides[side].insert(
+                *id,
+                Combatant::from_unit(unit).ok_or("Missing combat profile")?,
+            );
+            self.participants.push(*id);
+        }
+        if let Some(system) = self.system {
+            self.fighters = state
+                .units
+                .values()
+                .filter(|u| {
+                    u.kind == crate::tactical::Kind::Fighter
+                        && u.location == Location::Space(system)
+                })
+                .map(|u| u.id)
+                .collect();
+            self.set_unit_modifiers(state, system);
+            self.remember_profiles(state);
+        }
+        Ok(())
     }
 
     pub fn announced_retreat(&self) -> Option<(usize, Hex)> {

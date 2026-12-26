@@ -8454,6 +8454,127 @@ fn sol_commander_places_infantry_at_the_start_of_a_controlled_ground_combat() {
 }
 
 #[test]
+fn kuuasi_reinforces_combat_and_returns_excess_fleet() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "keleresa".into();
+    game.players[0].scored_public = ["a".into(), "b".into(), "c".into()].into();
+    state.technology.factions.insert(0, "keleresa".into());
+    let system = board.tiles().next().unwrap().position;
+    let mut cruiser = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state
+        .units
+        .retain(|_, u| u.location != Location::Space(system));
+    for (id, owner) in [(10000, 0), (10001, 1)] {
+        cruiser.id = id;
+        cruiser.owner = owner;
+        cruiser.location = Location::Space(system);
+        state.units.insert(id, cruiser.clone());
+    }
+    state.production.fleet_supply.insert(0, 2);
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    assert_eq!(battle.kuuasi_pending(), Some(0));
+    assert!(battle.decline_retreat(1).is_err());
+    let options = game.kuuasi_options(&state, &battle);
+    let picks: Vec<_> = options
+        .iter()
+        .enumerate()
+        .filter_map(|(i, (k, s))| (*k == Kind::Cruiser && s.is_none()).then_some(i))
+        .take(2)
+        .collect();
+    assert_eq!(picks.len(), 2);
+    let (ships, excess) = game.kuuasi_fleet_choices(&state, &battle, &picks).unwrap();
+    assert_eq!(excess, 1);
+    assert!(game
+        .resolve_kuuasi(&mut state, &mut battle, &picks, &[])
+        .is_err());
+    game.resolve_kuuasi(&mut state, &mut battle, &picks, &ships[..excess])
+        .unwrap();
+    assert_eq!(battle.side(0).unwrap().len(), 2);
+    assert!(!game.hero_unlocked(0));
+    assert!(battle.kuuasi_pending().is_none());
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+}
+
+#[test]
+fn kuuasi_can_replace_a_flagship_destroyed_in_an_earlier_round() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "keleresa".into();
+    game.players[0].scored_public = ["a".into(), "b".into(), "c".into()].into();
+    state.technology.factions.insert(0, "keleresa".into());
+    let system = board.tiles().next().unwrap().position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| {
+        u.location != Location::Space(system) && !(u.owner == 0 && u.kind == Kind::Flagship)
+    });
+    for (id, owner, kind) in [
+        (10000, 0, Kind::Cruiser),
+        (10001, 1, Kind::Cruiser),
+        (10002, 0, Kind::Flagship),
+    ] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.kind = kind;
+        ship.location = Location::Space(system);
+        ship.combat_dice = 1;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    game.resolve_kuuasi(&mut state, &mut battle, &[], &[])
+        .unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1, 1], &[10]], [0, 0]).unwrap();
+    battle.assign_hit(0, 10002, false).unwrap();
+    battle.finish_space_round(&mut state, &board).unwrap();
+    assert_eq!(battle.kuuasi_pending(), Some(0));
+    let pick = game
+        .kuuasi_options(&state, &battle)
+        .iter()
+        .position(|(k, s)| *k == Kind::Flagship && s.is_none())
+        .unwrap();
+    game.resolve_kuuasi(&mut state, &mut battle, &[pick], &[])
+        .unwrap();
+    assert!(battle
+        .side(0)
+        .unwrap()
+        .keys()
+        .any(|id| state.units[id].kind == Kind::Flagship));
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == 0 && u.kind == Kind::Flagship)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {

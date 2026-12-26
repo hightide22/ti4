@@ -166,6 +166,7 @@ async fn main() {
     let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
     let sol_commander_smoke = args.iter().any(|a| a == "--sol-commander-smoke-test");
+    let kuuasi_smoke = args.iter().any(|a| a == "--kuuasi-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -318,6 +319,7 @@ async fn main() {
         || foresight_smoke
         || devotion_smoke
         || sol_commander_smoke
+        || kuuasi_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -419,6 +421,10 @@ async fn main() {
     let mut battle: Option<Battle> = None;
     let mut battle_choice: Option<(usize, u64)> = None;
     let mut ambush_selection = BTreeSet::new();
+    let mut kuuasi_selection = BTreeSet::new();
+    let mut kuuasi_returns = BTreeSet::new();
+    let mut kuuasi_cursor = 0usize;
+    let mut kuuasi_fleet = false;
     let mut harrow_picker = false;
     let mut harrow_selection = BTreeSet::new();
     let mut devotion_sacrifice: Option<u64> = None;
@@ -716,6 +722,31 @@ async fn main() {
         if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
             g.collect_technological_singularity(&tactical, b);
             b.refresh_unit_profiles(&tactical);
+            if let Some(side) = b.kuuasi_pending() {
+                if human.is_some_and(|h| b.owner(side) != Some(h)) {
+                    let options = g.kuuasi_options(&tactical, b);
+                    let mut picks = Vec::new();
+                    let mut escorts = 0;
+                    let mut flagship = false;
+                    for (i, (kind, _)) in options.iter().enumerate() {
+                        if *kind == Kind::Flagship && !flagship {
+                            picks.push(i);
+                            flagship = true;
+                        } else if *kind != Kind::Flagship && escorts < 2 {
+                            picks.push(i);
+                            escorts += 1;
+                        }
+                    }
+                    let result =
+                        g.kuuasi_fleet_choices(&tactical, b, &picks)
+                            .and_then(|(ships, count)| {
+                                g.resolve_kuuasi(&mut tactical, b, &picks, &ships[..count])
+                            });
+                    if result.is_err() {
+                        let _ = g.resolve_kuuasi(&mut tactical, b, &[], &[]);
+                    }
+                }
+            }
         }
         let bot_acted = if let (Some(g), Some(h)) = (game.as_mut(), human) {
             match bot.step(g, &mut tactical, &board, h) {
@@ -1428,6 +1459,80 @@ async fn main() {
         let munitions_side = battle
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
+        let kuuasi_input = battle
+            .as_ref()
+            .is_some_and(|b| b.kuuasi_pending().is_some());
+        if kuuasi_input {
+            if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                let picks: Vec<_> = kuuasi_selection.iter().copied().collect();
+                let (length, required) = if kuuasi_fleet {
+                    g.kuuasi_fleet_choices(&tactical, b, &picks)
+                        .map_or((0, 0), |(ids, n)| (ids.len(), n))
+                } else {
+                    (g.kuuasi_options(&tactical, b).len(), 0)
+                };
+                if length > 0 {
+                    kuuasi_cursor %= length;
+                    if is_key_pressed(KeyCode::Down) {
+                        kuuasi_cursor = (kuuasi_cursor + 1) % length;
+                    }
+                    if is_key_pressed(KeyCode::Up) {
+                        kuuasi_cursor = (kuuasi_cursor + length - 1) % length;
+                    }
+                    if is_key_pressed(KeyCode::Space) {
+                        if kuuasi_fleet {
+                            if let Ok((ids, _)) = g.kuuasi_fleet_choices(&tactical, b, &picks) {
+                                let id = ids[kuuasi_cursor];
+                                if !kuuasi_returns.remove(&id) && kuuasi_returns.len() < required {
+                                    kuuasi_returns.insert(id);
+                                }
+                            }
+                        } else if !kuuasi_selection.remove(&kuuasi_cursor) {
+                            kuuasi_selection.insert(kuuasi_cursor);
+                        }
+                    }
+                }
+                if is_key_pressed(KeyCode::Escape) && kuuasi_fleet {
+                    kuuasi_fleet = false;
+                    kuuasi_returns.clear();
+                    kuuasi_cursor = 0;
+                } else if is_key_pressed(KeyCode::D) && !kuuasi_fleet {
+                    let _ = g.resolve_kuuasi(&mut tactical, b, &[], &[]);
+                    kuuasi_selection.clear();
+                    kuuasi_cursor = 0;
+                } else if is_key_pressed(KeyCode::Enter) {
+                    if !kuuasi_fleet {
+                        match g.kuuasi_fleet_choices(&tactical, b, &picks) {
+                            Ok((_, n)) if n > 0 => {
+                                kuuasi_fleet = true;
+                                kuuasi_cursor = 0;
+                            }
+                            Ok(_) => match g.resolve_kuuasi(&mut tactical, b, &picks, &[]) {
+                                Ok(()) => {
+                                    kuuasi_selection.clear();
+                                    kuuasi_cursor = 0;
+                                    notice = "Overwing Zeta resolved".into();
+                                }
+                                Err(e) => notice = e.into(),
+                            },
+                            Err(e) => notice = e.into(),
+                        }
+                    } else {
+                        let returned: Vec<_> = kuuasi_returns.iter().copied().collect();
+                        match g.resolve_kuuasi(&mut tactical, b, &picks, &returned) {
+                            Ok(()) => {
+                                kuuasi_selection.clear();
+                                kuuasi_returns.clear();
+                                kuuasi_fleet = false;
+                                kuuasi_cursor = 0;
+                                notice = "Overwing Zeta resolved".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
+        }
         let sol_pending = battle
             .as_ref()
             .is_some_and(|b| b.sol_reinforcement().is_some());
@@ -1465,6 +1570,7 @@ async fn main() {
             || skilled_retreat.is_some()
             || munitions_side.is_some()
             || sol_input
+            || kuuasi_input
             || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
@@ -2664,7 +2770,75 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
-            if sol_input && b.sol_reinforcement().is_some() {
+            if kuuasi_input && b.kuuasi_pending().is_some() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text(
+                    if kuuasi_fleet {
+                        "OVERWING ZETA | FLEET LIMIT"
+                    } else {
+                        "KUUASI AUN JALATAI | OVERWING ZETA"
+                    },
+                    32.0,
+                    42.0,
+                    28.0,
+                    SKYBLUE,
+                );
+                if let Some(g) = game.as_ref() {
+                    let picks: Vec<_> = kuuasi_selection.iter().copied().collect();
+                    let labels: Vec<(String, bool)> = if kuuasi_fleet {
+                        g.kuuasi_fleet_choices(&tactical, b, &picks)
+                            .unwrap_or_default()
+                            .0
+                            .iter()
+                            .map(|id| {
+                                let kind = tactical
+                                    .units
+                                    .get(id)
+                                    .map(|u| format!("{:?}", u.kind))
+                                    .unwrap_or_default();
+                                (format!("Return {kind} #{id}"), kuuasi_returns.contains(id))
+                            })
+                            .collect()
+                    } else {
+                        g.kuuasi_options(&tactical, b)
+                            .iter()
+                            .enumerate()
+                            .map(|(i, (kind, source))| {
+                                (
+                                    match source {
+                                        Some(id) => {
+                                            format!("{kind:?} | return ship #{id} from board")
+                                        }
+                                        None => format!("{kind:?} | reinforcements"),
+                                    },
+                                    kuuasi_selection.contains(&i),
+                                )
+                            })
+                            .collect()
+                    };
+                    let start = kuuasi_cursor.saturating_sub(15);
+                    for (i, (label, selected)) in labels.iter().enumerate().skip(start).take(19) {
+                        draw_text(
+                            &format!(
+                                "{} [{}] {label}",
+                                if i == kuuasi_cursor { ">" } else { " " },
+                                if *selected { "x" } else { " " }
+                            ),
+                            32.0,
+                            100.0 + (i - start) as f32 * 27.0,
+                            20.0,
+                            if i == kuuasi_cursor { GOLD } else { WHITE },
+                        );
+                    }
+                }
+                draw_text(
+                    "Up/Down: select | Space: toggle | Enter: confirm | D: decline | Esc: back",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if sol_input && b.sol_reinforcement().is_some() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("SOL COMMANDER | CLAIRE GIBSON", 32.0, 42.0, 28.0, SKYBLUE);
                 if let Some((_, _, planet)) = b.sol_reinforcement() {
@@ -5147,6 +5321,51 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if kuuasi_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Kuuasi smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "keleresa".into();
+                g.players[0].scored_public = ["a".into(), "b".into(), "c".into()].into();
+                tactical.technology.factions.insert(0, "keleresa".into());
+                let system = board.tiles().next().unwrap().position;
+                let mut cruiser = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                for (id, owner) in [(10000, 0), (10001, 1)] {
+                    cruiser.id = id;
+                    cruiser.owner = owner;
+                    cruiser.location = Location::Space(system);
+                    tactical.units.insert(id, cruiser.clone());
+                }
+                let b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                battle = Some(prepare_combat(b, Some(g), &tactical, &board));
+                assert_eq!(battle.as_ref().unwrap().kuuasi_pending(), Some(0));
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-kuuasi-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

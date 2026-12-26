@@ -4,9 +4,10 @@ use crate::{
     combat::Battle,
     game::Game,
     promissory::Kind as NoteKind,
-    tactical::{Activation, Location, Seat, TacticalState},
+    tactical::{Activation, Kind, Location, Seat, TacticalState},
     turns::Phase,
 };
+use std::collections::BTreeSet;
 
 impl Game {
     pub fn can_use_titans_hero(&self, state: &TacticalState, seat: Seat) -> bool {
@@ -962,6 +963,162 @@ impl Game {
         Ok(())
     }
 
+    /// Available ships for Overwing Zeta, with an optional ship to return from the board.
+    pub fn kuuasi_options(
+        &self,
+        state: &TacticalState,
+        battle: &Battle,
+    ) -> Vec<(Kind, Option<u64>)> {
+        let Some(side) = battle.kuuasi_pending() else {
+            return Vec::new();
+        };
+        let Some(seat) = battle.owner(side) else {
+            return Vec::new();
+        };
+        let mut choices = Vec::new();
+        for (kind, max) in [
+            (Kind::Flagship, 1),
+            (Kind::Cruiser, 2),
+            (Kind::Destroyer, 2),
+        ] {
+            if !state.production.profiles.contains_key(&(seat, kind)) {
+                continue;
+            }
+            let used = state
+                .units
+                .values()
+                .filter(|u| {
+                    u.owner == seat && u.kind == kind && !battle.destroyed_participant(u.id)
+                })
+                .count();
+            let stock = crate::production::limit(kind)
+                .unwrap_or(0)
+                .saturating_sub(used);
+            choices.extend((0..stock.min(max)).map(|_| (kind, None)));
+            choices.extend(state.units.values().filter_map(|u| {
+                let Location::Space(h) = u.location else {
+                    return None;
+                };
+                (u.owner == seat
+                    && u.kind == kind
+                    && !battle.destroyed_participant(u.id)
+                    && Some(h) != battle.system()
+                    && !state.tokens.get(&h).is_some_and(|t| t.contains(&seat)))
+                .then_some((kind, Some(u.id)))
+            }));
+        }
+        choices
+    }
+
+    fn stage_kuuasi(
+        &self,
+        state: &TacticalState,
+        battle: &Battle,
+        choices: &[usize],
+    ) -> Result<(TacticalState, Battle, Seat, Vec<u64>, usize), &'static str> {
+        let side = battle.kuuasi_pending().ok_or("Overwing Zeta unavailable")?;
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        let system = battle.system().ok_or("No combat system")?;
+        let options = self.kuuasi_options(state, battle);
+        let unique: BTreeSet<_> = choices.iter().copied().collect();
+        if unique.len() != choices.len() || choices.is_empty() {
+            return Err("Choose distinct ships");
+        }
+        let mut next = state.clone();
+        let mut next_battle = battle.clone();
+        next_battle.materialize_casualties(&mut next);
+        let mut added = Vec::new();
+        let mut flagship = 0;
+        let mut escorts = 0;
+        for index in unique {
+            let (kind, source) = *options.get(index).ok_or("Invalid ship choice")?;
+            if kind == Kind::Flagship {
+                flagship += 1;
+            } else {
+                escorts += 1;
+            }
+            if flagship > 1 || escorts > 2 {
+                return Err("Choose at most a flagship and two escorts");
+            }
+            let used = next
+                .units
+                .values()
+                .filter(|u| u.owner == seat && u.kind == kind)
+                .count();
+            let stock = crate::production::limit(kind)
+                .unwrap_or(0)
+                .saturating_sub(used);
+            if let Some(id) = source {
+                if stock > 0 {
+                    return Err("Use ships from reinforcements first");
+                }
+                next.return_ships(seat, &[id])?;
+            } else if stock == 0 {
+                return Err("Ship unavailable");
+            }
+            Self::place_unit(&mut next, seat, kind, Location::Space(system))?;
+            added.push(*next.units.keys().next_back().ok_or("Missing ship")?);
+        }
+        next_battle.sync_space_reinforcements(&next, side, &added)?;
+        let candidates: Vec<_> = next_battle
+            .side(side)
+            .unwrap()
+            .keys()
+            .copied()
+            .filter(|id| next.units.get(id).is_some_and(|u| u.kind != Kind::Fighter))
+            .collect();
+        let excess = candidates
+            .len()
+            .saturating_sub(usize::from(next.fleet_limit(seat)));
+        Ok((next, next_battle, seat, candidates, excess))
+    }
+
+    /// Preview the ships that may need to be returned for the fleet limit.
+    pub fn kuuasi_fleet_choices(
+        &self,
+        state: &TacticalState,
+        battle: &Battle,
+        choices: &[usize],
+    ) -> Result<(Vec<u64>, usize), &'static str> {
+        let (_, _, _, ships, excess) = self.stage_kuuasi(state, battle, choices)?;
+        Ok((ships, excess))
+    }
+
+    pub fn resolve_kuuasi(
+        &mut self,
+        state: &mut TacticalState,
+        battle: &mut Battle,
+        choices: &[usize],
+        returned: &[u64],
+    ) -> Result<(), &'static str> {
+        let side = battle.kuuasi_pending().ok_or("Overwing Zeta unavailable")?;
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        if choices.is_empty() {
+            if !returned.is_empty() {
+                return Err("No ships to return");
+            }
+            return battle.close_kuuasi();
+        }
+        if self.players[seat].faction != "keleresa" || !self.hero_unlocked(seat) {
+            return Err("Overwing Zeta unavailable");
+        }
+        let (mut next, mut next_battle, _, candidates, excess) =
+            self.stage_kuuasi(state, battle, choices)?;
+        if returned.len() != excess || returned.iter().any(|id| !candidates.contains(id)) {
+            return Err("Return the required number of fleet ships");
+        }
+        next_battle.close_kuuasi()?;
+        if !returned.is_empty() {
+            next.return_ships(seat, returned)?;
+            next_battle.sync_space_reinforcements(&next, side, &[])?;
+        }
+        next_battle.consume_kuuasi();
+        self.purged_heroes.insert(seat);
+        *state = next;
+        *battle = next_battle;
+        Ok(())
+    }
+
     /// Unlock Winnu when combat begins at Mecatol Rex and apply its combat bonus.
     pub fn prepare_battle(&mut self, state: &TacticalState, board: &Board, battle: &mut Battle) {
         self.nekro_singularity_used.clear();
@@ -1034,6 +1191,12 @@ impl Game {
             }
             if self.players[seat].faction == "yin" && self.can_use_faction_ability(seat) {
                 battle.enable_devotion(side);
+            }
+            if battle.is_space()
+                && self.players[seat].faction == "keleresa"
+                && self.hero_unlocked(seat)
+            {
+                battle.enable_kuuasi(side);
             }
             if self.players[seat].faction == "winnu" {
                 if mecatol {
