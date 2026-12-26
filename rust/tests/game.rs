@@ -2705,6 +2705,98 @@ fn computer_players_complete_multiple_rounds() {
 }
 
 #[test]
+fn scanlink_uses_units_present_before_movement() {
+    use ti4_core::{
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let (system, planet) = state
+        .planet_info
+        .iter()
+        .find_map(|((h, p), info)| info.trait_name.as_ref().map(|_| (*h, p.clone())))
+        .unwrap();
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 99000;
+    infantry.owner = seat;
+    infantry.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.insert(infantry.id, infantry);
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .insert("sdn".into());
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(!activation.can_cancel());
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::Scanlink { .. })
+    ));
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            seat,
+            ResolutionDecision::Planet(system, "invalid".into())
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        seat,
+        ResolutionDecision::Planet(system, planet),
+    )
+    .unwrap();
+    assert!(!game.exploration.pending.is_empty() || !game.exploration.trait_choices.is_empty());
+}
+
+#[test]
+fn pre_fab_readies_only_the_explored_planet() {
+    use ti4_core::exploration::{Card, Offer};
+    let Some((_board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let (&(system, ref planet), &seat) = state.planet_owners.iter().next().unwrap();
+    let planet = planet.clone();
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .insert("pfa".into());
+    state.production.exhausted.insert((seat, planet.clone()));
+    state.production.exhausted.insert((seat, "other".into()));
+    game.exploration.pending.push_back(Offer {
+        seat,
+        system,
+        planet: Some(planet.clone()),
+        card: Card {
+            id: "test".into(),
+            name: "Test".into(),
+            trait_name: "Cultural".into(),
+            resolution: "Discard".into(),
+            text: String::new(),
+        },
+    });
+    game.resolve_exploration(&mut state, None).unwrap();
+    assert!(!state.production.exhausted.contains(&(seat, planet)));
+    assert!(state.production.exhausted.contains(&(seat, "other".into())));
+}
+
+#[test]
 fn exploration_choices_are_atomic_and_attachments_update_values() {
     use ti4_core::exploration::{Card, Offer};
     let Some((_board, mut state, mut game)) = setup() else {

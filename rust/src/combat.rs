@@ -112,6 +112,7 @@ pub struct Battle {
     magen_sides: VecDeque<usize>,
     magen_target: Option<UnitId>,
     double_ground: [bool; 2],
+    valkyrie: [bool; 2],
     x89_harrow: Option<(Hex, String)>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
@@ -152,6 +153,9 @@ impl Battle {
         battle.double_ground = battle
             .owners
             .map(|owner| owner.is_some_and(|s| state.technology.has(s, "x89c4")));
+        battle.valkyrie = battle
+            .owners
+            .map(|owner| owner.is_some_and(|s| state.technology.has(s, "vpw")));
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
         battle.remember_profiles(state);
@@ -367,6 +371,7 @@ impl Battle {
             magen_sides: VecDeque::new(),
             magen_target: None,
             double_ground: [false; 2],
+            valkyrie: [false; 2],
             x89_harrow: None,
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
@@ -963,6 +968,13 @@ impl Battle {
         Ok(())
     }
 
+    fn ground_combat_hits(&self, rolled: [u32; 2]) -> [u32; 2] {
+        std::array::from_fn(|side| {
+            rolled[side] * if self.double_ground[side] { 2 } else { 1 }
+                + u32::from(self.valkyrie[side] && rolled[1 - side] > 0)
+        })
+    }
+
     pub fn reroll_fire_team(
         &mut self,
         side: usize,
@@ -980,10 +992,10 @@ impl Battle {
         let hits = rolls
             .each_ref()
             .map(|r| r.iter().map(|d| d.hits()).sum::<u32>());
+        let hits = self.ground_combat_hits(hits);
         for side in 0..2 {
             let hp = self.hit_points(side);
-            self.pending[side] =
-                (hits[1 - side] * if self.double_ground[1 - side] { 2 } else { 1 }).min(hp);
+            self.pending[side] = hits[1 - side].min(hp);
         }
         self.played_cards.insert((side, "Fire Team".into()));
         Ok(())
@@ -1772,11 +1784,13 @@ impl Battle {
         }
         self.bonus = [0; 2];
         self.fighter_bonus = [0; 2];
+        if !self.space {
+            hits = self.ground_combat_hits(hits);
+        }
         // Excess hits cannot be assigned beyond available hit points.
         for side in 0..2 {
             let hp = self.hit_points(side);
-            let multiplier = if self.double_ground[1 - side] { 2 } else { 1 };
-            self.pending[side] = (hits[1 - side] * multiplier).min(hp);
+            self.pending[side] = hits[1 - side].min(hp);
         }
         self.round += 1;
         self.duranium_resolved = [false; 2];

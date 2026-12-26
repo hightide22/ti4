@@ -1130,6 +1130,16 @@ impl PlayUi {
                             rows.push(row("Decline Dacxive Animators", Op::DirectivePlace(false)));
                             format!("Seat {} | Dacxive Animators", seat + 1)
                         }
+                        ResolutionChoice::Scanlink { system, .. } => {
+                            for planet in game.scanlink_planets(state, seat, *system) {
+                                rows.push(row(
+                                    format!("Explore {planet}"),
+                                    Op::DirectivePlanet(*system, planet),
+                                ));
+                            }
+                            rows.push(row("Decline exploration", Op::DirectiveGain(None)));
+                            format!("Seat {} | Scanlink Drone Network", seat + 1)
+                        }
                         ResolutionChoice::MuaatTarget { .. } => {
                             for target in 0..game.players.len() {
                                 if !game.muaat_agent_systems(state, target).is_empty() {

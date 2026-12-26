@@ -279,6 +279,13 @@ impl Bot {
                 | ResolutionChoice::KeleresAdditionalAction { .. } => {
                     ResolutionDecision::Place(true)
                 }
+                ResolutionChoice::Scanlink { system, .. } => game
+                    .scanlink_planets(state, seat, *system)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |planet| {
+                        ResolutionDecision::Planet(*system, planet)
+                    }),
                 ResolutionChoice::NaaluNote { .. } | ResolutionChoice::MentakNote { .. } => {
                     let index = game
                         .notes

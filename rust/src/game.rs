@@ -1280,6 +1280,15 @@ impl Game {
             activation.require_fleet_check();
         }
         self.queue_arborec_commander(state, seat, target);
+        if state.technology.has(seat, "sdn")
+            && !self.scanlink_planets(state, seat, target).is_empty()
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::Scanlink {
+                    seat,
+                    system: target,
+                });
+        }
         if self.pending_resolution().is_some() {
             activation.lock_cancel();
         }
@@ -4014,7 +4023,7 @@ impl Game {
             let gain = game.reinforcements(&next, seat).min(count);
             *next.reserves.entry(seat).or_default() += gain as u8;
         }
-        game.exploration.finish(offer);
+        game.finish_exploration(&mut next, offer);
         game.refresh_commanders(&next);
         game.collect_pillage(&mut next);
         *self = game;
@@ -4134,11 +4143,25 @@ impl Game {
             },
         );
         game.exploration.pending.pop_front();
-        game.exploration.finish(offer);
+        game.finish_exploration(&mut next, offer);
         game.refresh_commanders(&next);
         *self = game;
         *state = next;
         Ok(())
+    }
+
+    fn finish_exploration(&mut self, state: &mut TacticalState, offer: exploration::Offer) {
+        if state.technology.has(offer.seat, "pfa") {
+            if let Some(planet) = &offer.planet {
+                if state.planet_owners.get(&(offer.system, planet.clone())) == Some(&offer.seat) {
+                    state
+                        .production
+                        .exhausted
+                        .remove(&(offer.seat, planet.clone()));
+                }
+            }
+        }
+        self.exploration.finish(offer);
     }
 
     pub(crate) fn draw_relic(&mut self, seat: Seat) {

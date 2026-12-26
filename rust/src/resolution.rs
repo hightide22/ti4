@@ -167,6 +167,10 @@ pub enum ResolutionChoice {
         system: Hex,
         planet: String,
     },
+    Scanlink {
+        seat: Seat,
+        system: Hex,
+    },
     MuaatTarget {
         seat: Seat,
     },
@@ -229,6 +233,7 @@ impl ResolutionChoice {
             | Self::MentakCommander { seat, .. }
             | Self::MentakNote { seat, .. }
             | Self::Dacxive { seat, .. }
+            | Self::Scanlink { seat, .. }
             | Self::MuaatTarget { seat }
             | Self::MuaatSystem { seat }
             | Self::MuaatProduction { seat, .. }
@@ -298,6 +303,25 @@ impl ResolutionQueue {
 }
 
 impl Game {
+    /// Planets with your units before movement in the activated system.
+    pub fn scanlink_planets(&self, state: &TacticalState, seat: Seat, system: Hex) -> Vec<String> {
+        let mut planets = std::collections::BTreeSet::new();
+        for unit in state.units.values().filter(|u| u.owner == seat) {
+            if let Location::Planet { system: h, planet } = &unit.location {
+                if *h == system
+                    && state
+                        .planet_info
+                        .get(&(*h, planet.clone()))
+                        .and_then(|p| p.trait_name.as_ref())
+                        .is_some()
+                {
+                    planets.insert(planet.clone());
+                }
+            }
+        }
+        planets.into_iter().collect()
+    }
+
     pub fn pending_resolution(&self) -> Option<&ResolutionChoice> {
         self.resolutions.front()
     }
@@ -461,6 +485,21 @@ impl Game {
                         Location::Planet { system, planet },
                     )?;
                 }
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::Scanlink { system, .. }, ResolutionDecision::Planet(h, planet)) => {
+                if h != system || !game.scanlink_planets(&next, seat, system).contains(&planet) {
+                    return Err("Choose a planet containing your units");
+                }
+                let traits = next.planet_info[&(system, planet.clone())]
+                    .trait_name
+                    .clone()
+                    .ok_or("Planet has no exploration trait")?;
+                game.resolutions.pop_front();
+                game.exploration
+                    .explore_planet(seat, system, planet, &traits, &mut game.rng);
+            }
+            (ResolutionChoice::Scanlink { .. }, ResolutionDecision::Decline) => {
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::MuaatTarget { .. }, ResolutionDecision::Player(target)) => {

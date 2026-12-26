@@ -171,6 +171,7 @@ async fn main() {
     let duranium_smoke = args.iter().any(|a| a == "--duranium-smoke-test");
     let magen_smoke = args.iter().any(|a| a == "--magen-smoke-test");
     let assault_smoke = args.iter().any(|a| a == "--assault-smoke-test");
+    let scanlink_smoke = args.iter().any(|a| a == "--scanlink-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -330,6 +331,7 @@ async fn main() {
         || duranium_smoke
         || magen_smoke
         || assault_smoke
+        || scanlink_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -5642,6 +5644,56 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if scanlink_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Scanlink smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                let (system, planet) = tactical
+                    .planet_info
+                    .iter()
+                    .find_map(|((h, p), info)| info.trait_name.as_ref().map(|_| (*h, p.clone())))
+                    .unwrap();
+                let mut unit = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                unit.id = 10000;
+                unit.owner = seat;
+                unit.location = Location::Planet { system, planet };
+                tactical.units.insert(unit.id, unit);
+                tactical
+                    .technology
+                    .owned
+                    .entry(seat)
+                    .or_default()
+                    .insert("sdn".into());
+                let _activation = g.activate(&mut tactical, &board, system).unwrap();
+                assert!(matches!(
+                    g.pending_resolution(),
+                    Some(ti4_core::resolution::ResolutionChoice::Scanlink { .. })
+                ));
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-scanlink-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

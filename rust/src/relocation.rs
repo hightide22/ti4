@@ -93,6 +93,12 @@ impl Game {
         abilities: &Abilities,
         gravity_drive: bool,
     ) -> Result<TacticalMove, &'static str> {
+        if self.pending_resolution().is_some()
+            || !self.exploration.pending.is_empty()
+            || !self.exploration.trait_choices.is_empty()
+        {
+            return Err("Resolve pending effects before movement");
+        }
         activation.ensure_activation_fleet(state)?;
         let original: Vec<_> = passengers
             .iter()

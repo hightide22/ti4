@@ -2,6 +2,47 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn valkyrie_adds_a_hit_after_ground_rolls_and_rerolls() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .technology
+        .owned
+        .insert(0, ["vpw".into(), "x89c4".into()].into());
+    for (id, owner) in [(1, 0), (2, 0), (3, 1), (4, 1), (5, 1)] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind: Kind::Infantry,
+                location: Location::Planet {
+                    system: h,
+                    planet: "a".into(),
+                },
+                move_value: 0,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 8,
+                combat_dice: 1,
+                sustain: false,
+            },
+        );
+    }
+    let mut battle = Battle::ground(&state, h, "a", 0).unwrap().unwrap();
+    battle.roll([&[10, 1], &[10, 1, 1]], [0, 0]).unwrap();
+    assert_eq!(battle.pending(1), Some(3));
+    battle.reroll_fire_team(1, &[0].into(), &[1]).unwrap();
+    assert_eq!(battle.pending(1), Some(2));
+    assert_eq!(battle.pending(0), Some(0));
+}
+
+#[test]
 fn assault_cannon_resolves_in_order_and_rechecks_fleet_size() {
     use ti4_core::{
         hex::Hex,
