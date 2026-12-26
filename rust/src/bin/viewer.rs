@@ -222,6 +222,7 @@ async fn main() {
     let mentak_agent_smoke = args.iter().any(|a| a == "--mentak-agent-smoke-test");
     let umbat_smoke = args.iter().any(|a| a == "--umbat-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
+    let scramble_smoke = args.iter().any(|a| a == "--scramble-smoke-test");
     let waylay_smoke = args.iter().any(|a| a == "--waylay-smoke-test");
     let reflective_smoke = args.iter().any(|a| a == "--reflective-smoke-test");
     let rout_smoke = args.iter().any(|a| a == "--rout-smoke-test");
@@ -362,6 +363,7 @@ async fn main() {
         || disgrace_smoke
         || coup_smoke
         || reflective_smoke
+        || scramble_smoke
         || legal_text_smoke
         || invasion_reaction_smoke
         || deadly_plot_smoke
@@ -2046,10 +2048,34 @@ async fn main() {
                 }
             }
         }
-        if let Some(b) = battle
-            .as_mut()
-            .filter(|b| !combat_input && !devotion_input && b.sustain_reaction().is_none())
-        {
+        if let Some(b) = battle.as_mut().filter(|b| b.has_barrage_scramble()) {
+            if is_key_pressed(KeyCode::D) {
+                if let Err(e) = b.close_barrage_scramble(None) {
+                    notice = e.into();
+                }
+            } else {
+                for (key, side) in [(KeyCode::Key1, 0), (KeyCode::Key2, 1)] {
+                    if is_key_pressed(key) {
+                        if let Some(g) = game.as_mut() {
+                            let dice: Vec<_> =
+                                (0..b.barrage_dice(side)).map(|_| g.roll_d10()).collect();
+                            match g.play_scramble_barrage(b, side, &dice) {
+                                Ok(hits) => {
+                                    notice = format!("Barrage: {} / {} hits", hits[0], hits[1])
+                                }
+                                Err(e) => notice = e.into(),
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(b) = battle.as_mut().filter(|b| {
+            !combat_input
+                && !devotion_input
+                && b.sustain_reaction().is_none()
+                && !b.has_barrage_scramble()
+        }) {
             let mut ambush_resolved = false;
             let mut harrow_resolved = false;
             if b.harrow_ready() {
@@ -2178,7 +2204,12 @@ async fn main() {
                     }
                 }
                 if b.barrage_pending() {
-                    match b.roll_barrage([&rolls[0], &rolls[1]]) {
+                    let result = if let Some(g) = game.as_ref() {
+                        g.roll_barrage(b, [&rolls[0], &rolls[1]])
+                    } else {
+                        b.roll_barrage([&rolls[0], &rolls[1]])
+                    };
+                    match result {
                         Ok(hits) => notice = format!("Barrage: {} / {} hits", hits[0], hits[1]),
                         Err(e) => notice = e.into(),
                     }
@@ -2327,61 +2358,82 @@ async fn main() {
         }
         // The fire window owns input until every player has resolved their fire.
         if let Some(window) = cannon.as_mut() {
-            if macroquad::prelude::is_key_pressed(KeyCode::K) {
-                if let Some(g) = game.as_mut() {
-                    if let Some((_, alias)) = g
-                        .maneuvering_jets_card(window)
-                        .map(|(s, a)| (s, a.to_owned()))
-                    {
-                        match g.play_maneuvering_jets(&tactical, window, &alias) {
-                            Ok(()) => notice = "Maneuvering Jets canceled one hit".into(),
+            if window.scramble_shooter().is_some() {
+                if is_key_pressed(KeyCode::D) {
+                    window.close_scramble(&tactical);
+                } else if is_key_pressed(KeyCode::K) {
+                    if let Some(g) = game.as_mut() {
+                        let dice: Vec<_> = (0..window.dice_count(&tactical))
+                            .map(|_| g.roll_d10())
+                            .collect();
+                        match g.play_scramble_fire(&mut tactical, window, &dice) {
+                            Ok(hits) => notice = format!("Scramble Frequency: {hits} hits"),
                             Err(e) => notice = e.into(),
                         }
                     }
                 }
-            }
-            if macroquad::prelude::is_mouse_button_pressed(MouseButton::Left)
-                && window.pending() > 0
-            {
-                let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
-                if row >= 0 {
-                    cannon_choice = window.targets(&tactical).get(row as usize).copied();
-                }
-            }
-            if window.pending() == 0 && macroquad::prelude::is_key_pressed(KeyCode::R) {
-                let rolls: Vec<_> = (0..window.dice_count(&tactical))
-                    .map(|_| {
-                        if let Some(g) = game.as_mut() {
-                            g.roll_d10()
-                        } else {
-                            Game::random_d10(&mut rng)
+            } else {
+                if macroquad::prelude::is_key_pressed(KeyCode::K) {
+                    if let Some(g) = game.as_mut() {
+                        if let Some((_, alias)) = g
+                            .maneuvering_jets_card(window)
+                            .map(|(s, a)| (s, a.to_owned()))
+                        {
+                            match g.play_maneuvering_jets(&tactical, window, &alias) {
+                                Ok(()) => notice = "Maneuvering Jets canceled one hit".into(),
+                                Err(e) => notice = e.into(),
+                            }
                         }
-                    })
-                    .collect();
-                match window.roll(&mut tactical, &rolls) {
-                    Ok(hits) => notice = format!("Unit ability: {hits} hits"),
-                    Err(e) => notice = e.into(),
+                    }
                 }
-                cannon_choice = None;
-            } else if window.pending() == 0 && macroquad::prelude::is_key_pressed(KeyCode::D) {
-                if let Err(e) = window.skip(&tactical) {
-                    notice = e.into();
+                if macroquad::prelude::is_mouse_button_pressed(MouseButton::Left)
+                    && window.pending() > 0
+                {
+                    let row = ((mouse.y - 150.0) / 25.0).floor() as i32;
+                    if row >= 0 {
+                        cannon_choice = window.targets(&tactical).get(row as usize).copied();
+                    }
                 }
-            } else if window.pending() > 0
-                && (macroquad::prelude::is_key_pressed(KeyCode::S)
-                    || macroquad::prelude::is_key_pressed(KeyCode::D))
-            {
-                if let Some(id) = cannon_choice {
-                    let sustain = macroquad::prelude::is_key_pressed(KeyCode::S);
-                    let result = if let Some(g) = game.as_mut() {
-                        g.assign_fire_hit(&mut tactical, window, id, sustain)
+                if window.pending() == 0 && macroquad::prelude::is_key_pressed(KeyCode::R) {
+                    let rolls: Vec<_> = (0..window.dice_count(&tactical))
+                        .map(|_| {
+                            if let Some(g) = game.as_mut() {
+                                g.roll_d10()
+                            } else {
+                                Game::random_d10(&mut rng)
+                            }
+                        })
+                        .collect();
+                    let result = if let Some(g) = game.as_ref() {
+                        g.roll_fire(&mut tactical, window, &rolls)
                     } else {
-                        window.assign(&mut tactical, id, sustain)
+                        window.roll(&mut tactical, &rolls)
                     };
-                    if let Err(e) = result {
-                        notice = e.into();
+                    match result {
+                        Ok(hits) => notice = format!("Unit ability: {hits} hits"),
+                        Err(e) => notice = e.into(),
                     }
                     cannon_choice = None;
+                } else if window.pending() == 0 && macroquad::prelude::is_key_pressed(KeyCode::D) {
+                    if let Err(e) = window.skip(&tactical) {
+                        notice = e.into();
+                    }
+                } else if window.pending() > 0
+                    && (macroquad::prelude::is_key_pressed(KeyCode::S)
+                        || macroquad::prelude::is_key_pressed(KeyCode::D))
+                {
+                    if let Some(id) = cannon_choice {
+                        let sustain = macroquad::prelude::is_key_pressed(KeyCode::S);
+                        let result = if let Some(g) = game.as_mut() {
+                            g.assign_fire_hit(&mut tactical, window, id, sustain)
+                        } else {
+                            window.assign(&mut tactical, id, sustain)
+                        };
+                        if let Err(e) = result {
+                            notice = e.into();
+                        }
+                        cannon_choice = None;
+                    }
                 }
             }
         }
@@ -2824,6 +2876,26 @@ async fn main() {
                 SKYBLUE,
             );
         }
+        if let Some(b) = battle.as_ref().filter(|b| b.has_barrage_scramble()) {
+            draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+            draw_text("SCRAMBLE FREQUENCY", 32.0, 45.0, 28.0, SKYBLUE);
+            if let Some(g) = game.as_ref() {
+                for side in g.barrage_scramble_sides(b) {
+                    draw_text(
+                        &format!(
+                            "{}: reroll {} barrage",
+                            side + 1,
+                            if side == 0 { "attacker" } else { "defender" }
+                        ),
+                        32.0,
+                        100.0 + side as f32 * 28.0,
+                        20.0,
+                        WHITE,
+                    );
+                }
+            }
+            draw_text("D: keep rolls", 32.0, 180.0, 20.0, LIGHTGRAY);
+        }
         if let Some(window) = &cannon {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 248));
             draw_text(
@@ -2875,7 +2947,9 @@ async fn main() {
                 }
             }
             draw_text(
-                if window.pending() > 0 {
+                if window.scramble_shooter().is_some() {
+                    "K: play Scramble Frequency | D: keep roll"
+                } else if window.pending() > 0 {
                     if game
                         .as_ref()
                         .and_then(|g| g.maneuvering_jets_card(window))
@@ -3680,7 +3754,10 @@ async fn main() {
             };
             draw_text(&production_hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
         }
-        if let Some(g) = game.as_ref().filter(|_| ceasefire_prompt.is_none()) {
+        if let Some(g) = game
+            .as_ref()
+            .filter(|_| ceasefire_prompt.is_none() && cannon.is_none())
+        {
             play.draw(g, &tactical, &board);
         }
         if feedback_frames > 0 {
@@ -6048,9 +6125,11 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if fire_smoke {
+        if fire_smoke || scramble_smoke {
             frames += 1;
             if frames == 1 {
+                play = play_ui::PlayUi::default();
+                human = None;
                 let pds = tactical
                     .units
                     .values()
@@ -6075,15 +6154,24 @@ async fn main() {
                     FireWindow::offense(&tactical, &board, system, owner, tactical.reserves.len())
                         .expect("Fire smoke test needs a cannon window");
                 let dice = vec![10; window.dice_count(&tactical)];
-                window.roll(&mut tactical, &dice).unwrap();
+                window
+                    .roll_with_scramble(&mut tactical, &dice, scramble_smoke)
+                    .unwrap();
                 cannon_choice = window.targets(&tactical).first().copied();
                 cannon = Some(window);
             }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
-                get_screen_data()
-                    .export_png(&directory.join("rust-fire-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if scramble_smoke {
+                            "rust-scramble-smoke.png"
+                        } else {
+                            "rust-fire-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

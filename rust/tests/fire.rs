@@ -34,6 +34,53 @@ fn profile(barrage: Option<Ability>, cannon: Option<Ability>, deep: bool) -> Pro
 }
 
 #[test]
+fn scramble_rerolls_all_bombardment_dice_before_assigning_hits() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state.planet_owners.insert((h, "a".into()), 1);
+    state
+        .units
+        .insert(1, unit(1, 0, Kind::Dreadnought, Location::Space(h)));
+    state.units.insert(
+        2,
+        unit(
+            2,
+            1,
+            Kind::Infantry,
+            Location::Planet {
+                system: h,
+                planet: "a".into(),
+            },
+        ),
+    );
+    state.production.profiles.insert(
+        (0, Kind::Dreadnought),
+        Profile {
+            bombardment: Some(Ability {
+                hits_on: 5,
+                dice: 1,
+            }),
+            ..Profile::default()
+        },
+    );
+    state.technology.owned.insert(0, ["ps".into()].into());
+    let mut fire = FireWindow::bombardment(&state, h, 0, &BTreeMap::from([(1, "a".into())]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fire.roll_with_scramble(&mut state, &[10, 10], true)
+            .unwrap(),
+        2
+    );
+    assert_eq!(fire.scramble_shooter(), Some(0));
+    assert!(fire.assign(&mut state, 2, false).is_err());
+    assert!(fire.reroll_scramble(&mut state, &[1]).is_err());
+    assert_eq!(fire.reroll_scramble(&mut state, &[1, 1]).unwrap(), 0);
+    assert!(fire.finished());
+    assert!(state.units.contains_key(&2));
+}
+
+#[test]
 fn x89_omega_omega_doubles_bombardment_and_exhausts_the_planet_even_on_a_miss() {
     let h = Hex { q: 0, r: 0 };
     let mut state = TacticalState::new(BTreeMap::new());

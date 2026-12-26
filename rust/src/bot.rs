@@ -44,11 +44,16 @@ fn resolve_cannon(
     mut window: FireWindow,
 ) -> Result<(), &'static str> {
     while !window.finished() {
-        if window.pending() == 0 {
+        if window.scramble_shooter().is_some() {
             let dice: Vec<_> = (0..window.dice_count(state))
                 .map(|_| game.roll_d10())
                 .collect();
-            window.roll(state, &dice)?;
+            game.play_scramble_fire(state, &mut window, &dice)?;
+        } else if window.pending() == 0 {
+            let dice: Vec<_> = (0..window.dice_count(state))
+                .map(|_| game.roll_d10())
+                .collect();
+            game.roll_fire(state, &mut window, &dice)?;
         } else {
             let target = window
                 .targets(state)

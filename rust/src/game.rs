@@ -169,6 +169,7 @@ const ACTION_DECK: &[&str] = &[
     "disgrace",
     "coup",
     "reflective",
+    "scramble",
     "confusing",
     "confounding",
     "deadly_plot",
@@ -3597,6 +3598,94 @@ impl Game {
         *self = game;
         *state = next;
         Ok(())
+    }
+
+    pub fn scramble_card(&self, shooter: Seat) -> Option<(Seat, &str)> {
+        (1..self.players.len())
+            .map(|offset| (shooter + offset) % self.players.len())
+            .filter(|&seat| self.can_play_actions(seat))
+            .find_map(|seat| {
+                self.players[seat]
+                    .actions
+                    .iter()
+                    .find(|c| c.name == "Scramble Frequency")
+                    .map(|c| (seat, c.alias.as_str()))
+            })
+    }
+
+    pub fn barrage_scramble_sides(&self, battle: &crate::combat::Battle) -> Vec<usize> {
+        (0..2)
+            .filter(|&side| {
+                battle.barrage_dice(side) > 0
+                    && battle
+                        .owner(side)
+                        .and_then(|seat| self.scramble_card(seat))
+                        .is_some()
+            })
+            .collect()
+    }
+
+    pub fn roll_barrage(
+        &self,
+        battle: &mut crate::combat::Battle,
+        dice: [&[u8]; 2],
+    ) -> Result<[u32; 2], &'static str> {
+        if self.barrage_scramble_sides(battle).is_empty() {
+            battle.roll_barrage(dice)
+        } else {
+            battle.hold_barrage_scramble(dice)?;
+            Ok([0, 0])
+        }
+    }
+
+    pub fn play_scramble_barrage(
+        &mut self,
+        battle: &mut crate::combat::Battle,
+        side: usize,
+        dice: &[u8],
+    ) -> Result<[u32; 2], &'static str> {
+        if !battle.has_barrage_scramble() || !self.barrage_scramble_sides(battle).contains(&side) {
+            return Err("No barrage roll to scramble");
+        }
+        let shooter = battle.owner(side).ok_or("No barrage shooter")?;
+        let (seat, alias) = self
+            .scramble_card(shooter)
+            .ok_or("Scramble Frequency unavailable")?;
+        let alias = alias.to_owned();
+        let hits = battle.close_barrage_scramble(Some((side, dice)))?;
+        self.discard_played_action(seat, &alias)?;
+        Ok(hits)
+    }
+
+    pub fn roll_fire(
+        &self,
+        state: &mut TacticalState,
+        window: &mut crate::fire::FireWindow,
+        dice: &[u8],
+    ) -> Result<u32, &'static str> {
+        let hold = window
+            .participants()
+            .and_then(|(shooter, _)| self.scramble_card(shooter))
+            .is_some();
+        window.roll_with_scramble(state, dice, hold)
+    }
+
+    pub fn play_scramble_fire(
+        &mut self,
+        state: &mut TacticalState,
+        window: &mut crate::fire::FireWindow,
+        dice: &[u8],
+    ) -> Result<u32, &'static str> {
+        let shooter = window
+            .scramble_shooter()
+            .ok_or("No fire roll to scramble")?;
+        let (seat, alias) = self
+            .scramble_card(shooter)
+            .ok_or("Scramble Frequency unavailable")?;
+        let alias = alias.to_owned();
+        let hits = window.reroll_scramble(state, dice)?;
+        self.discard_played_action(seat, &alias)?;
+        Ok(hits)
     }
 
     pub fn maneuvering_jets_card(&self, window: &crate::fire::FireWindow) -> Option<(Seat, &str)> {

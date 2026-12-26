@@ -2,6 +2,56 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn barrage_scramble_keeps_casualties_pending_until_the_reroll() {
+    use ti4_core::{
+        hex::Hex,
+        production::{Ability, Profile},
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    for (id, owner, kind) in [(1, 0, Kind::Destroyer), (2, 1, Kind::Fighter)] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind,
+                location: Location::Space(h),
+                move_value: 1,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 8,
+                combat_dice: 1,
+                sustain: false,
+            },
+        );
+    }
+    state.production.profiles.insert(
+        (0, Kind::Destroyer),
+        Profile {
+            barrage: Some(Ability {
+                hits_on: 9,
+                dice: 2,
+            }),
+            ..Profile::default()
+        },
+    );
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.hold_barrage_scramble([&[10, 10], &[]]).unwrap();
+    assert!(battle.side(1).unwrap().contains_key(&2));
+    assert!(battle.roll_barrage([&[1, 1], &[]]).is_err());
+    assert!(battle.close_barrage_scramble(Some((0, &[1]))).is_err());
+    assert_eq!(
+        battle.close_barrage_scramble(Some((0, &[1, 1]))).unwrap(),
+        [0, 0]
+    );
+    assert!(battle.side(1).unwrap().contains_key(&2));
+    assert!(!battle.has_barrage_scramble());
+}
+
+#[test]
 fn rout_requires_the_attacker_to_announce_a_legal_retreat() {
     use ti4_core::{
         board::Board,

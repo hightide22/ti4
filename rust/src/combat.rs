@@ -118,6 +118,7 @@ pub struct Battle {
     x89_harrow: Option<(Hex, String)>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
+    barrage_scramble: Option<[Vec<u8>; 2]>,
     devotion_enabled: [bool; 2],
     devotion_side: Option<usize>,
     devotion_target: Option<(usize, UnitId)>,
@@ -379,6 +380,7 @@ impl Battle {
             x89_harrow: None,
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
+            barrage_scramble: None,
             devotion_enabled: [false; 2],
             devotion_side: None,
             devotion_target: None,
@@ -1445,7 +1447,8 @@ impl Battle {
     }
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
-        if side > 1
+        if self.barrage_scramble.is_some()
+            || side > 1
             || self.assault_side().is_some()
             || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()
@@ -1513,7 +1516,8 @@ impl Battle {
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.magen_pending().is_some()
+        if self.barrage_scramble.is_some()
+            || self.magen_pending().is_some()
             || self.duranium_pending().is_some()
             || self.yin_agent.is_some()
             || self.devotion_side.is_some()
@@ -1605,6 +1609,7 @@ impl Battle {
 
     pub fn barrage_pending(&self) -> bool {
         self.barrage_pending
+            && self.barrage_scramble.is_none()
             && self.assault_side().is_none()
             && self.ambush_side.is_none()
             && self.pending == [0; 2]
@@ -1709,6 +1714,37 @@ impl Battle {
             .unwrap_or(0)
     }
 
+    pub fn has_barrage_scramble(&self) -> bool {
+        self.barrage_scramble.is_some()
+    }
+
+    pub fn hold_barrage_scramble(&mut self, dice: [&[u8]; 2]) -> Result<(), &'static str> {
+        self.clone().roll_barrage(dice)?;
+        self.barrage_scramble = Some([dice[0].to_vec(), dice[1].to_vec()]);
+        Ok(())
+    }
+
+    pub fn close_barrage_scramble(
+        &mut self,
+        reroll: Option<(usize, &[u8])>,
+    ) -> Result<[u32; 2], &'static str> {
+        let mut dice = self
+            .barrage_scramble
+            .clone()
+            .ok_or("No barrage roll to resolve")?;
+        if let Some((side, rolls)) = reroll {
+            if side > 1
+                || rolls.len() != self.barrage_dice(side)
+                || rolls.iter().any(|d| !(1..=10).contains(d))
+            {
+                return Err("Invalid barrage reroll");
+            }
+            dice[side] = rolls.to_vec();
+        }
+        self.barrage_scramble = None;
+        self.roll_barrage([&dice[0], &dice[1]])
+    }
+
     /// Both sides roll before casualties are resolved.
     pub fn roll_barrage(&mut self, dice: [&[u8]; 2]) -> Result<[u32; 2], &'static str> {
         if !self.barrage_pending() {
@@ -1791,7 +1827,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.assault_side().is_some()
+        if self.barrage_scramble.is_some()
+            || self.assault_side().is_some()
             || self.magen_pending().is_some()
             || self.duranium_pending().is_some()
             || self.yin_agent.is_some()

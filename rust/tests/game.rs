@@ -1264,6 +1264,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "disgrace"
                 | "coup"
                 | "reflective"
+                | "scramble"
                 | "confusing"
                 | "confounding"
                 | "parley"

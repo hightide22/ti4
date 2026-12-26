@@ -82,6 +82,7 @@ pub struct FireWindow {
     plasma_used: BTreeSet<Seat>,
     bombardment: bool,
     jets_used: bool,
+    scramble: Option<Seat>,
 }
 
 impl FireWindow {
@@ -461,7 +462,7 @@ impl FireWindow {
         self.pending
     }
     pub fn space_cannon_target(&self) -> Option<Seat> {
-        if self.pending == 0 || self.bombardment || self.jets_used {
+        if self.scramble.is_some() || self.pending == 0 || self.bombardment || self.jets_used {
             return None;
         }
         self.groups.front().and_then(|g| g.target.seat())
@@ -518,7 +519,42 @@ impl FireWindow {
             .sum()
     }
 
-    pub fn roll(&mut self, state: &mut TacticalState, dice: &[u8]) -> Result<u32, &'static str> {
+    pub fn scramble_shooter(&self) -> Option<Seat> {
+        self.scramble
+    }
+
+    pub fn close_scramble(&mut self, state: &TacticalState) {
+        if let Some(shooter) = self.scramble.take() {
+            if state.technology.has(shooter, "ps") {
+                self.plasma_used.insert(shooter);
+            }
+            self.advance(state);
+        }
+    }
+
+    pub fn reroll_scramble(
+        &mut self,
+        state: &mut TacticalState,
+        dice: &[u8],
+    ) -> Result<u32, &'static str> {
+        if self.scramble.is_none()
+            || dice.len() != self.dice_count(state)
+            || dice.iter().any(|d| !(1..=10).contains(d))
+        {
+            return Err("Invalid Scramble Frequency reroll");
+        }
+        self.scramble = None;
+        self.rolled = false;
+        self.pending = 0;
+        self.roll(state, dice)
+    }
+
+    pub fn roll_with_scramble(
+        &mut self,
+        state: &mut TacticalState,
+        dice: &[u8],
+        hold: bool,
+    ) -> Result<u32, &'static str> {
         if self.rolled || self.pending > 0 {
             return Err("Resolve current hits first");
         }
@@ -572,16 +608,24 @@ impl FireWindow {
             })
             .sum();
         self.pending = hits.min(hp);
-        if state.technology.has(shooter, "ps") {
-            self.plasma_used.insert(shooter);
-        }
         self.rolled = true;
-        self.advance(state);
+        if hold {
+            self.scramble = Some(shooter);
+        } else {
+            if state.technology.has(shooter, "ps") {
+                self.plasma_used.insert(shooter);
+            }
+            self.advance(state);
+        }
         Ok(hits)
     }
 
+    pub fn roll(&mut self, state: &mut TacticalState, dice: &[u8]) -> Result<u32, &'static str> {
+        self.roll_with_scramble(state, dice, false)
+    }
+
     pub fn skip(&mut self, state: &TacticalState) -> Result<(), &'static str> {
-        if self.rolled || self.pending > 0 || self.finished() {
+        if self.rolled || self.pending > 0 || self.finished() || self.scramble.is_some() {
             return Err("Cannot skip this roll");
         }
         self.rolled = true;
@@ -595,7 +639,7 @@ impl FireWindow {
         id: UnitId,
         sustain: bool,
     ) -> Result<(), &'static str> {
-        if self.pending == 0 || !self.targets(state).contains(&id) {
+        if self.scramble.is_some() || self.pending == 0 || !self.targets(state).contains(&id) {
             return Err("Invalid cannon target");
         }
         if sustain {
