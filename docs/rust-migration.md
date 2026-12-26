@@ -129,6 +129,8 @@ Minister of Industry offers paid production in a system after its owner places a
 
 Baseline bots can use Imperial Arbiter to improve their initiative and attempt a legal paid unit when Minister of Industry triggers.
 
+Council Keleres treats players with units or controlled planets in or adjacent to Mecatol Rex as neighbors for transactions and other neighbor effects.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.

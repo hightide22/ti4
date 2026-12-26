@@ -115,6 +115,31 @@ impl Game {
         }
         let first = occupied(state, a);
         let second = occupied(state, b);
+        let a_keleres = self.players[a].faction.starts_with("keleres");
+        let b_keleres = self.players[b].faction.starts_with("keleres");
+        if a_keleres || b_keleres {
+            if let Some(mecatol) = state
+                .planets
+                .iter()
+                .find_map(|(&h, planets)| planets.contains("mr").then_some(h))
+            {
+                let near_mecatol = |systems: &BTreeSet<Hex>| {
+                    systems.iter().any(|&h| {
+                        h == mecatol
+                            || h.neighbors().contains(&mecatol)
+                            || match (state.terrain.get(&h), state.terrain.get(&mecatol)) {
+                                (Some(x), Some(y)) => {
+                                    state.wormholes_connected(&x.wormholes, &y.wormholes)
+                                }
+                                _ => false,
+                            }
+                    })
+                };
+                if (a_keleres && near_mecatol(&second)) || (b_keleres && near_mecatol(&first)) {
+                    return true;
+                }
+            }
+        }
         let a = &self.players[a].faction;
         let b = &self.players[b].faction;
         let ghost = a == "ghost" || b == "ghost";

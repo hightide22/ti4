@@ -430,7 +430,11 @@ impl TacticalState {
         result
     }
 
-    fn wormholes_connected(&self, first: &BTreeSet<String>, second: &BTreeSet<String>) -> bool {
+    pub(crate) fn wormholes_connected(
+        &self,
+        first: &BTreeSet<String>,
+        second: &BTreeSet<String>,
+    ) -> bool {
         !first.is_disjoint(second)
             || ((self.wormhole_reconstruction || self.effects.lost_star_chart)
                 && (first.contains("ALPHA") || first.contains("BETA"))

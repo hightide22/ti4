@@ -43,6 +43,40 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
 }
 
 #[test]
+fn keleres_neighbors_include_players_near_mecatol_in_both_directions() {
+    use ti4_core::{hex::Hex, tactical::Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let mecatol = state
+        .planets
+        .iter()
+        .find_map(|(&h, p)| p.contains("mr").then_some(h))
+        .unwrap();
+    let nearby = mecatol.neighbors()[0];
+    let far = Hex { q: 30, r: 0 };
+    let farther = Hex { q: 50, r: 0 };
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    state.planet_owners.clear();
+    game.players[0].faction = "keleresm".into();
+    for (id, owner, system) in [(1, 0, far), (2, 1, nearby), (3, 2, farther)] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.location = Location::Space(system);
+        state.units.insert(id, unit.clone());
+    }
+    assert!(game.are_neighbors(&state, &board, 0, 1));
+    assert!(game.are_neighbors(&state, &board, 1, 0));
+    assert!(!game.are_neighbors(&state, &board, 0, 2));
+    state.units.remove(&2);
+    state.planet_owners.insert((mecatol, "mr".into()), 1);
+    assert!(game.are_neighbors(&state, &board, 0, 1));
+    game.players[0].faction = "sol".into();
+    assert!(!game.are_neighbors(&state, &board, 0, 1));
+}
+
+#[test]
 fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
     use ti4_core::{
         agenda::Law,
