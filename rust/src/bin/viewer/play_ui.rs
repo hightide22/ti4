@@ -910,6 +910,30 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::Reparations { conqueror, .. } => {
+                            rows.push(row("Play Reparations", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Reparations", Op::DirectivePlace(false)));
+                            format!(
+                                "Seat {} | Reparations against seat {}",
+                                seat + 1,
+                                conqueror + 1
+                            )
+                        }
+                        ResolutionChoice::ReparationsExhaust { conqueror, .. } => {
+                            for (system, planet) in
+                                game.directive_exhaust_targets(state, *conqueror)
+                            {
+                                rows.push(row(
+                                    format!("Exhaust {planet}"),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            format!(
+                                "Seat {} | Exhaust a planet of seat {}",
+                                seat + 1,
+                                conqueror + 1
+                            )
+                        }
                         ResolutionChoice::Infiltrate {
                             planet, structures, ..
                         } => {

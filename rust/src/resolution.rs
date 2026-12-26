@@ -39,6 +39,10 @@ pub enum ReactionEffect {
         planet: String,
         structures: Vec<Kind>,
     },
+    Reparations {
+        seat: Seat,
+        conqueror: Seat,
+    },
 }
 
 impl ReactionEffect {
@@ -49,12 +53,21 @@ impl ReactionEffect {
             Self::DiplomaticPressure { .. } => "Diplomatic Pressure",
             Self::AgendaVotes { name, .. } => name,
             Self::Infiltrate { .. } => "Infiltrate",
+            Self::Reparations { .. } => "Reparations",
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    Reparations {
+        seat: Seat,
+        conqueror: Seat,
+    },
+    ReparationsExhaust {
+        seat: Seat,
+        conqueror: Seat,
+    },
     Infiltrate {
         seat: Seat,
         system: Hex,
@@ -312,7 +325,9 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::Infiltrate { seat, .. }
+            Self::Reparations { seat, .. }
+            | Self::ReparationsExhaust { seat, .. }
+            | Self::Infiltrate { seat, .. }
             | Self::AgendaVoteCard { seat, .. }
             | Self::ImperialArbiter { seat }
             | Self::MinisterWar { seat }
@@ -521,6 +536,17 @@ impl Game {
                 }
                 Ok(())
             }
+            ReactionEffect::Reparations { seat, conqueror } => {
+                if !self.directive_ready_targets(state, seat).is_empty() {
+                    self.resolutions
+                        .push_front(ResolutionChoice::ReadyPlanet { seat, remaining: 1 });
+                }
+                if !self.directive_exhaust_targets(state, conqueror).is_empty() {
+                    self.resolutions
+                        .push_front(ResolutionChoice::ReparationsExhaust { seat, conqueror });
+                }
+                Ok(())
+            }
         }
     }
 
@@ -640,6 +666,42 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::Reparations { conqueror, .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Reparations")
+                        .ok_or("Reparations not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::Reparations { seat, conqueror },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (
+                ResolutionChoice::ReparationsExhaust { conqueror, .. },
+                ResolutionDecision::Planet(system, planet),
+            ) => {
+                if !game
+                    .directive_exhaust_targets(&next, conqueror)
+                    .contains(&(system, planet.clone()))
+                {
+                    return Err("Choose a ready planet controlled by the conquering player");
+                }
+                next.production.exhausted.insert((conqueror, planet));
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::Infiltrate {
                     system,
@@ -1701,8 +1763,9 @@ impl Game {
                         },
                     )?;
                     let key = (system, planet.clone());
-                    if next.planet_owners.insert(key, seat) != Some(seat) {
-                        next.production.exhausted.insert((seat, planet));
+                    let previous = next.planet_owners.insert(key, seat);
+                    if previous != Some(seat) {
+                        game.record_planet_control(&mut next, seat, &planet, previous);
                         if game.players[seat].faction == "saar" {
                             next.production.gain_trade_goods(seat, 1);
                         }

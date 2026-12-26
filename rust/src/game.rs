@@ -228,6 +228,7 @@ const ACTION_DECK: &[&str] = &[
     "distinguished2",
     "infiltrate",
     "infiltrate2",
+    "reparations",
     "const_rider",
     "diplo_rider",
     "imp_rider",
@@ -1318,6 +1319,7 @@ impl Game {
                 return Err("Invalid Peace Accords planet");
             }
             let previous = state.planet_owners.insert((system, planet.clone()), seat);
+            self.record_planet_control(state, seat, &planet, previous);
             if self.agenda.owned_by("minister_exploration", seat) {
                 state.production.gain_trade_goods(seat, 1);
             }
@@ -1941,7 +1943,8 @@ impl Game {
     ) -> Result<(), &'static str> {
         let seat = activation.owner();
         let system = activation.target();
-        let changed = state.planet_owners.get(&(system, planet.into())) != Some(&seat);
+        let previous = state.planet_owners.get(&(system, planet.into())).copied();
+        let changed = previous != Some(seat);
         let structures: Vec<_> = state.units.values().filter(|u| {
             u.owner != seat && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
                 && matches!(&u.location, Location::Planet { system: h, planet: p } if *h == system && p == planet)
@@ -1969,7 +1972,40 @@ impl Game {
                     structures,
                 });
         }
+        self.record_planet_control(state, seat, planet, previous);
         Ok(())
+    }
+
+    /// Planet cards enter the new controller's play area exhausted.
+    pub(crate) fn record_planet_control(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        planet: &str,
+        previous: Option<Seat>,
+    ) {
+        if previous == Some(seat) {
+            return;
+        }
+        if let Some(previous) = previous {
+            state
+                .production
+                .exhausted
+                .remove(&(previous, planet.into()));
+            if self.can_play_actions(previous)
+                && self.players[previous]
+                    .actions
+                    .iter()
+                    .any(|c| c.name == "Reparations")
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::Reparations {
+                        seat: previous,
+                        conqueror: seat,
+                    });
+            }
+        }
+        state.production.exhausted.insert((seat, planet.into()));
     }
 
     /// Commit ground forces, requesting the custodians payment before landing

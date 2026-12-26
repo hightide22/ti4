@@ -229,6 +229,15 @@ impl Bot {
                             .map(|c| (c.alias.clone(), amount)),
                     )
                 }
+                ResolutionChoice::Reparations { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::ReparationsExhaust { conqueror, .. } => {
+                    let (system, planet) = game
+                        .directive_exhaust_targets(state, *conqueror)
+                        .into_iter()
+                        .next()
+                        .ok_or("No ready planet for Reparations")?;
+                    ResolutionDecision::Planet(system, planet)
+                }
                 ResolutionChoice::ImperialArbiter { .. } => {
                     let own = game.turns.cards(seat).unwrap_or_default();
                     let current = own.iter().copied().min().unwrap_or(0);

@@ -1,6 +1,90 @@
 mod common;
 
 #[test]
+fn reparations_exhausts_an_opponent_planet_and_readies_a_friendly_one() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == 1).then(|| key.clone()))
+        .unwrap();
+    let ready = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == 1 && key.1 != planet).then(|| key.clone()))
+        .unwrap();
+    let exhaust = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == 0).then(|| key.clone()))
+        .unwrap();
+    state.production.exhausted.insert((1, planet.clone()));
+    state.production.exhausted.insert((1, ready.1.clone()));
+    let location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.retain(|_, u| u.location != location);
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    infantry.id = 90001;
+    infantry.owner = 0;
+    infantry.location = location;
+    state.units.insert(infantry.id, infantry);
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[1].actions.push(Card {
+        alias: "reparations".into(),
+        name: "Reparations".into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    });
+    let activation = state.activate(&board, 0, system).unwrap();
+    game.claim_planet(&mut state, &activation, &planet).unwrap();
+    assert!(state.production.exhausted.contains(&(0, planet.clone())));
+    assert!(!state.production.exhausted.contains(&(1, planet)));
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::Reparations {
+            seat: 1,
+            conqueror: 0
+        })
+    ));
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        1,
+        ResolutionDecision::Planet(exhaust.0, exhaust.1.clone()),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        1,
+        ResolutionDecision::Planet(ready.0, ready.1.clone()),
+    )
+    .unwrap();
+    assert!(state.production.exhausted.contains(&(0, exhaust.1)));
+    assert!(!state.production.exhausted.contains(&(1, ready.1)));
+}
+
+#[test]
 fn infiltrate_replaces_captured_structures_and_can_be_sabotaged() {
     use ti4_core::{
         game::Card,
@@ -275,6 +359,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "distinguished2"
                 | "infiltrate"
                 | "infiltrate2"
+                | "reparations"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -2229,11 +2314,28 @@ fn peace_accords_claims_empty_adjacent_planets_and_explores_only_neutral_ones() 
     let mut enemy_game = game.clone();
     let mut enemy_state = state.clone();
     enemy_state.planet_owners.insert(target.clone(), first);
+    enemy_game.players[first]
+        .actions
+        .push(ti4_core::game::Card {
+            alias: "reparations".into(),
+            name: "Reparations".into(),
+            text: String::new(),
+            points: 0,
+            phase: "Action".into(),
+            source: "pok".into(),
+        });
     let count = enemy_game.exploration.pending.len();
     enemy_game
         .resolve_peace_accords(&mut enemy_state, &board, seat, Some(target.clone()))
         .unwrap();
     assert_eq!(enemy_game.exploration.pending.len(), count);
+    assert!(enemy_state
+        .production
+        .exhausted
+        .contains(&(seat, target.1.clone())));
+    assert!(
+        matches!(enemy_game.pending_resolution(), Some(ti4_core::resolution::ResolutionChoice::Reparations { seat: owner, conqueror }) if *owner == first && *conqueror == seat)
+    );
     let count = game.exploration.pending.len();
     game.resolve_peace_accords(&mut state, &board, seat, Some(target.clone()))
         .unwrap();

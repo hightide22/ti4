@@ -412,6 +412,7 @@ pub fn apply(
                     .or_default()
                     .insert(key.1.clone());
                 state.planet_owners.insert(key.clone(), seat);
+                state.production.exhausted.insert((seat, key.1.clone()));
                 state.planet_info.insert(
                     key.clone(),
                     crate::tactical::PlanetInfo {
