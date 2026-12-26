@@ -109,6 +109,8 @@ pub struct Battle {
     duranium: [bool; 2],
     duranium_resolved: [bool; 2],
     sustained_round: BTreeSet<UnitId>,
+    magen_sides: VecDeque<usize>,
+    magen_target: Option<UnitId>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
     devotion_enabled: [bool; 2],
@@ -147,6 +149,23 @@ impl Battle {
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
         battle.remember_profiles(state);
+        for side in 0..2 {
+            if let Some(owner) = battle.owners[side] {
+                if state.technology.has(owner, "md")
+                    && state.units.values().any(|u| {
+                        u.owner == owner
+                            && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
+                            && u.location
+                                == (Location::Planet {
+                                    system: target,
+                                    planet: planet.to_owned(),
+                                })
+                    })
+                {
+                    battle.magen_sides.push_back(side);
+                }
+            }
+        }
         if state.technology.factions.get(&attacker).map(String::as_str) == Some("l1z1x")
             && crate::fire::FireWindow::bombard_targets(state, target, attacker)
                 .iter()
@@ -333,6 +352,8 @@ impl Battle {
             duranium: [false; 2],
             duranium_resolved: [false; 2],
             sustained_round: BTreeSet::new(),
+            magen_sides: VecDeque::new(),
+            magen_target: None,
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
             devotion_enabled: [false; 2],
@@ -415,6 +436,62 @@ impl Battle {
 
     pub(crate) fn close_yin_agent(&mut self) {
         self.yin_agent = None;
+    }
+
+    /// Magen chooses the opposing ground force that receives its opening hit.
+    pub fn magen_pending(&self) -> Option<usize> {
+        self.magen_sides.front().copied()
+    }
+
+    pub fn magen_target(&self) -> Option<UnitId> {
+        self.magen_target
+    }
+
+    pub fn magen_targets(&self) -> Vec<UnitId> {
+        self.magen_pending().map_or_else(Vec::new, |side| {
+            self.sides[1 - side].keys().copied().collect()
+        })
+    }
+
+    pub fn select_magen_target(&mut self, id: UnitId) -> Result<(), &'static str> {
+        if self.magen_target.is_some() || !self.magen_targets().contains(&id) {
+            return Err("Choose an opposing ground force");
+        }
+        self.magen_target = Some(id);
+        Ok(())
+    }
+
+    pub fn magen_can_sustain(&self) -> bool {
+        self.magen_pending()
+            .zip(self.magen_target)
+            .is_some_and(|(side, id)| {
+                self.sides[1 - side]
+                    .get(&id)
+                    .is_some_and(|u| self.sustain_allowed(1 - side, u))
+            })
+    }
+
+    pub fn resolve_magen_hit(&mut self, sustain: bool) -> Result<(), &'static str> {
+        let side = self.magen_pending().ok_or("Magen unavailable")?;
+        let id = self.magen_target.ok_or("Choose a Magen target")?;
+        if sustain && !self.magen_can_sustain() {
+            return Err("This unit cannot sustain damage");
+        }
+        if sustain {
+            self.sides[1 - side]
+                .get_mut(&id)
+                .ok_or("Missing unit")?
+                .damaged = true;
+        } else {
+            self.sides[1 - side].remove(&id);
+            self.record_destruction(1 - side, id);
+        }
+        self.magen_target = None;
+        self.magen_sides.pop_front();
+        if self.sides.iter().any(|s| s.is_empty()) {
+            self.magen_sides.clear();
+        }
+        Ok(())
     }
 
     pub(crate) fn enable_devotion(&mut self, side: usize) {
@@ -1359,7 +1436,8 @@ impl Battle {
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.duranium_pending().is_some()
+        if self.magen_pending().is_some()
+            || self.duranium_pending().is_some()
             || self.yin_agent.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
@@ -1572,7 +1650,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.duranium_pending().is_some()
+        if self.magen_pending().is_some()
+            || self.duranium_pending().is_some()
             || self.yin_agent.is_some()
             || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()

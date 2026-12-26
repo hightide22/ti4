@@ -165,7 +165,7 @@ impl crate::game::Game {
         state: &mut TacticalState,
         active: Seat,
         target: Hex,
-    ) -> (bool, bool) {
+    ) -> Result<(bool, bool), &'static str> {
         let owners: BTreeSet<_> = state
             .units
             .values()
@@ -176,6 +176,30 @@ impl crate::game::Game {
             .collect();
         let mut triggered = false;
         let mut fleet_check = false;
+        let structures: Vec<_> = state
+            .units
+            .values()
+            .filter_map(|u| {
+                if !matches!(u.kind, Kind::Pds | Kind::SpaceDock)
+                    || !state.technology.has(u.owner, "md")
+                {
+                    return None;
+                }
+                match &u.location {
+                    Location::Planet { system, .. } if *system == target => {
+                        Some((u.owner, u.location.clone()))
+                    }
+                    Location::Space(system) if *system == target => {
+                        Some((u.owner, u.location.clone()))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
+        for (owner, location) in structures {
+            Self::place_unit(state, owner, Kind::Infantry, location)?;
+            triggered = true;
+        }
         for owner in owners {
             if state.technology.has(owner, "ers") {
                 state.production.gain_trade_goods(owner, 4);
@@ -190,7 +214,7 @@ impl crate::game::Game {
                 }
             }
         }
-        (triggered, fleet_check)
+        Ok((triggered, fleet_check))
     }
 }
 

@@ -169,6 +169,7 @@ async fn main() {
     let kuuasi_smoke = args.iter().any(|a| a == "--kuuasi-smoke-test");
     let yin_agent_smoke = args.iter().any(|a| a == "--yin-agent-smoke-test");
     let duranium_smoke = args.iter().any(|a| a == "--duranium-smoke-test");
+    let magen_smoke = args.iter().any(|a| a == "--magen-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -326,6 +327,7 @@ async fn main() {
         || kuuasi_smoke
         || yin_agent_smoke
         || duranium_smoke
+        || magen_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -433,6 +435,7 @@ async fn main() {
     let mut kuuasi_returns = BTreeSet::new();
     let mut kuuasi_cursor = 0usize;
     let mut duranium_cursor = 0usize;
+    let mut magen_cursor = 0usize;
     let mut kuuasi_fleet = false;
     let mut harrow_picker = false;
     let mut harrow_selection = BTreeSet::new();
@@ -1480,6 +1483,38 @@ async fn main() {
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
         let yin_agent_input = battle.as_ref().is_some_and(|b| b.yin_agent().is_some());
+        let magen_input = battle.as_ref().and_then(|b| b.magen_pending());
+        if magen_input.is_some() {
+            if let Some(b) = battle.as_mut() {
+                if b.magen_target().is_some() {
+                    if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::S) {
+                        match b.resolve_magen_hit(is_key_pressed(KeyCode::S)) {
+                            Ok(()) => {
+                                magen_cursor = 0;
+                                notice = "Magen Defense Grid resolved".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                } else {
+                    let targets = b.magen_targets();
+                    if !targets.is_empty() {
+                        magen_cursor %= targets.len();
+                        if is_key_pressed(KeyCode::Down) {
+                            magen_cursor = (magen_cursor + 1) % targets.len();
+                        }
+                        if is_key_pressed(KeyCode::Up) {
+                            magen_cursor = (magen_cursor + targets.len() - 1) % targets.len();
+                        }
+                        if is_key_pressed(KeyCode::Enter) {
+                            if let Err(e) = b.select_magen_target(targets[magen_cursor]) {
+                                notice = e.into();
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let duranium_input = battle.as_ref().and_then(|b| b.duranium_pending());
         if let Some((side, units)) = duranium_input.as_ref() {
             if !units.is_empty() {
@@ -1600,7 +1635,7 @@ async fn main() {
             .zip(battle.as_ref())
             .and_then(|(g, b)| g.indoctrination_options(&tactical, b))
             .is_some_and(|(side, _, _)| side == 0);
-        let sol_input = sol_pending && !yin_first;
+        let sol_input = sol_pending && !yin_first && magen_input.is_none();
         if sol_input {
             if let (Some(g), Some(b)) = (game.as_ref(), battle.as_mut()) {
                 if is_key_pressed(KeyCode::S) || is_key_pressed(KeyCode::D) {
@@ -1612,7 +1647,8 @@ async fn main() {
                 }
             }
         }
-        let indoctrination_open = (!sol_pending || yin_first)
+        let indoctrination_open = magen_input.is_none()
+            && (!sol_pending || yin_first)
             && game
                 .as_ref()
                 .zip(battle.as_ref())
@@ -1632,6 +1668,7 @@ async fn main() {
             || kuuasi_input
             || yin_agent_input
             || duranium_input.is_some()
+            || magen_input.is_some()
             || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
@@ -2831,7 +2868,57 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
-            if let Some((side, units)) = duranium_input.as_ref() {
+            if let Some(side) = magen_input {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text(
+                    "MAGEN DEFENSE GRID | OPENING HIT",
+                    32.0,
+                    42.0,
+                    28.0,
+                    SKYBLUE,
+                );
+                if let Some(id) = b.magen_target() {
+                    draw_text(
+                        &format!("Unit #{id} receives the hit"),
+                        32.0,
+                        110.0,
+                        20.0,
+                        WHITE,
+                    );
+                    draw_text(
+                        if b.magen_can_sustain() {
+                            "Enter: destroy | S: sustain"
+                        } else {
+                            "Enter: destroy"
+                        },
+                        32.0,
+                        size.y - 30.0,
+                        20.0,
+                        SKYBLUE,
+                    );
+                } else {
+                    for (i, id) in b.magen_targets().iter().enumerate() {
+                        draw_text(
+                            &format!(
+                                "{} Side {} | unit #{id}",
+                                if i == magen_cursor { ">" } else { " " },
+                                2 - side
+                            ),
+                            32.0,
+                            100.0 + i as f32 * 27.0,
+                            20.0,
+                            if i == magen_cursor { GOLD } else { WHITE },
+                        );
+                    }
+                    draw_text(
+                        "Up/Down: select | Enter: target",
+                        32.0,
+                        size.y - 30.0,
+                        20.0,
+                        SKYBLUE,
+                    );
+                }
+            } else if let Some((side, units)) = duranium_input.as_ref() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("DURANIUM ARMOR | REPAIR A UNIT", 32.0, 42.0, 28.0, SKYBLUE);
                 for (i, id) in units.iter().enumerate() {
@@ -5498,6 +5585,62 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if magen_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Magen smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                tactical.technology.factions.insert(0, "sol".into());
+                tactical.technology.factions.insert(1, "sol".into());
+                tactical
+                    .technology
+                    .owned
+                    .entry(1)
+                    .or_default()
+                    .insert("md".into());
+                let mut unit = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Infantry)
+                    .unwrap()
+                    .clone();
+                let Location::Planet { system, planet } = unit.location.clone() else {
+                    panic!("Expected planet")
+                };
+                tactical.units.retain(|_, u| u.location != unit.location);
+                for (id, owner, kind) in [
+                    (10000, 0, Kind::Infantry),
+                    (10001, 1, Kind::Infantry),
+                    (10002, 1, Kind::Pds),
+                ] {
+                    unit.id = id;
+                    unit.owner = owner;
+                    unit.kind = kind;
+                    tactical.units.insert(id, unit.clone());
+                }
+                let b = Battle::ground(&tactical, system, &planet, 0)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(b.magen_pending(), Some(1));
+                battle = Some(b);
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-magen-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

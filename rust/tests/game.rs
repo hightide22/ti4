@@ -9102,6 +9102,114 @@ fn shielding_cancels_two_hits_and_duranium_repairs_only_in_a_later_round() {
 }
 
 #[test]
+fn magen_places_infantry_with_each_structure_on_activation() {
+    use ti4_core::tactical::{Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let owner = (active + 1) % game.players.len();
+    let target = board
+        .tiles()
+        .find(|t| {
+            !state
+                .tokens
+                .get(&t.position)
+                .is_some_and(|s| s.contains(&active))
+        })
+        .unwrap()
+        .position;
+    state
+        .technology
+        .owned
+        .entry(owner)
+        .or_default()
+        .insert("md".into());
+    let mut structure = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Pds)
+        .unwrap()
+        .clone();
+    let location = Location::Planet {
+        system: target,
+        planet: "test-planet".into(),
+    };
+    for id in [10000, 10001] {
+        structure.id = id;
+        structure.owner = owner;
+        structure.location = location.clone();
+        state.units.insert(id, structure.clone());
+    }
+    let before = state
+        .units
+        .values()
+        .filter(|u| u.owner == owner && u.kind == Kind::Infantry && u.location == location)
+        .count();
+    let activation = game.activate(&mut state, &board, target).unwrap();
+    assert!(!activation.can_cancel());
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == owner && u.kind == Kind::Infantry && u.location == location)
+            .count(),
+        before + 2
+    );
+}
+
+#[test]
+fn magen_targets_a_specific_ground_force_before_combat_rolls() {
+    use ti4_core::{
+        combat::{Battle, Outcome},
+        tactical::{Kind, Location},
+    };
+    let Some((_, mut state, _)) = setup() else {
+        return;
+    };
+    state.technology.factions.insert(0, "sol".into());
+    state.technology.factions.insert(1, "sol".into());
+    state
+        .technology
+        .owned
+        .entry(1)
+        .or_default()
+        .insert("md".into());
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let Location::Planet { system, planet } = unit.location.clone() else {
+        panic!("Expected planet")
+    };
+    state.units.retain(|_, u| u.location != unit.location);
+    for (id, owner, kind, sustain) in [
+        (10000, 0, Kind::Mech, true),
+        (10001, 0, Kind::Infantry, false),
+        (10002, 1, Kind::Infantry, false),
+        (10003, 1, Kind::Pds, false),
+    ] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.kind = kind;
+        unit.sustain = sustain;
+        state.units.insert(id, unit.clone());
+    }
+    let mut battle = Battle::ground(&state, system, &planet, 0).unwrap().unwrap();
+    assert_eq!(battle.magen_pending(), Some(1));
+    assert!(battle.roll([&[], &[]], [0, 0]).is_err());
+    assert!(battle.select_magen_target(10002).is_err());
+    battle.select_magen_target(10000).unwrap();
+    assert!(battle.magen_can_sustain());
+    battle.resolve_magen_hit(true).unwrap();
+    assert!(battle.side(0).unwrap()[&10000].damaged);
+    assert_eq!(battle.outcome(), Outcome::Ongoing);
+}
+
+#[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {

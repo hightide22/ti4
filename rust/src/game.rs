@@ -1265,7 +1265,13 @@ impl Game {
         let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
         let mut activation = state.activate(board, seat, target)?;
         state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
-        let (triggered, fleet_check) = self.activation_technologies(state, seat, target);
+        let (triggered, fleet_check) = match self.activation_technologies(state, seat, target) {
+            Ok(result) => result,
+            Err(e) => {
+                activation.cancel(state);
+                return Err(e);
+            }
+        };
         if triggered {
             self.collect_pillage(state);
             activation.lock_cancel();
