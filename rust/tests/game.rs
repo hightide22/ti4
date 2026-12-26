@@ -2681,15 +2681,16 @@ fn objective_requirements_use_board_state() {
 }
 
 #[test]
-fn computer_players_complete_multiple_rounds() {
+fn computer_players_complete_a_game() {
     let Some((board, mut state, mut game)) = setup() else {
         return;
     };
     let mut bot = ti4_core::bot::Bot::default();
-    for _ in 0..500 {
-        if game.turns.round() >= 4 || game.winner.is_some() {
+    for _ in 0..15000 {
+        if game.winner.is_some() {
             return;
         }
+        assert!(game.turns.round() < 50, "No winner by round 50");
         if !bot.step(&mut game, &mut state, &board, usize::MAX).unwrap() {
             assert_eq!(game.turns.phase(), &Phase::Status);
             if !game.status_started() {
