@@ -114,7 +114,9 @@ impl Game {
         )?;
         let mut removed_at = None;
         for (index, h) in path.iter().enumerate().take(path.len().saturating_sub(1)) {
-            if state.terrain.get(h).is_some_and(|t| t.gravity_rift) {
+            if !state.effects.ignore_anomalies
+                && state.terrain.get(h).is_some_and(|t| t.gravity_rift)
+            {
                 activation.lock_cancel();
                 if self.roll_d10() <= 3 {
                     removed_at = Some(index);

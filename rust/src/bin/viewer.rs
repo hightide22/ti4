@@ -4983,6 +4983,14 @@ async fn main() {
                     phase: String::new(),
                     source: "base".into(),
                 });
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: "nav_suite".into(),
+                    name: "Nav Suite".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: String::new(),
+                    source: "pok".into(),
+                });
                 let target = board
                     .tiles()
                     .find(|t| {

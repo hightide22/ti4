@@ -164,6 +164,7 @@ const ACTION_DECK: &[&str] = &[
     "harness",
     "counterstroke",
     "fsb",
+    "nav_suite",
     "blitz",
     "solar_flare",
     "war_machine1",
@@ -1422,7 +1423,7 @@ impl Game {
                 let name = c.name.to_ascii_lowercase();
                 !state.effects.played.contains(&name)
                     && match name.as_str() {
-                        "flank speed" | "solar flare" => true,
+                        "flank speed" | "solar flare" | "nav suite" => true,
                         "in the silence of space" => !self.silence_origins(state, seat).is_empty(),
                         "upgrade" => !self.upgrade_cruisers(state, activation).is_empty(),
                         "rally" => enemy_ships && self.reinforcements(state, seat) > 0,
@@ -1459,6 +1460,7 @@ impl Game {
         }
         match name.as_str() {
             "flank speed" => state.effects.flank_speed = true,
+            "nav suite" => state.effects.ignore_anomalies = true,
             "solar flare" => state.effects.solar_flare = true,
             "in the silence of space" => state.effects.silence_origin = origin,
             "rally" => {

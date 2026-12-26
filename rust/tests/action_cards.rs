@@ -275,6 +275,78 @@ fn activation_cards_change_routes_and_close_after_movement() {
 }
 
 #[test]
+fn nav_suite_ignores_anomalies_only_during_the_active_movement() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let starting =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let mut state = load_tactical(&starting, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&starting, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    common::finish_starting_secrets(&mut game);
+    for card in [1, 2, 3, 4, 5, 6] {
+        game.pick(card).unwrap();
+    }
+    let board = Board::from_json(
+        r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"},{"q":2,"r":0,"id":"03"}]}"#,
+    )
+    .unwrap();
+    let h = |q| Hex { q, r: 0 };
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 1;
+    ship.owner = 0;
+    ship.location = Location::Space(h(0));
+    ship.move_value = 1;
+    state.units.clear();
+    state.units.insert(1, ship);
+    state.tokens.clear();
+    state.terrain.clear();
+    state.terrain.entry(h(1)).or_default().asteroid = true;
+    state.terrain.entry(h(1)).or_default().gravity_rift = true;
+    state.terrain.entry(h(2)).or_default().supernova = true;
+    game.players[0].actions = vec![card("nav_suite", "Nav Suite")];
+    let mut activation = game.activate(&mut state, &board, h(2)).unwrap();
+    let abilities = Abilities::default();
+    assert!(state.route(&board, 1, h(2), &abilities, false).is_none());
+    game.play_activation_card(&mut state, &activation, "nav_suite", None)
+        .unwrap();
+    assert!(state.route(&board, 1, h(2), &abilities, false).is_none());
+    state.units.get_mut(&1).unwrap().move_value = 2;
+    let result = game
+        .move_tactical_ship(
+            &mut state,
+            &board,
+            &mut activation,
+            1,
+            &[],
+            &abilities,
+            false,
+        )
+        .unwrap();
+    assert!(!result.removed);
+    assert!(state.units.contains_key(&1));
+    activation.finish(&mut state);
+    assert!(state.route(&board, 1, h(0), &abilities, false).is_none());
+}
+
+#[test]
 fn invasion_cards_modify_bombardment_and_defense_only_for_this_action() {
     use ti4_core::fire::FireWindow;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

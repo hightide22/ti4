@@ -96,6 +96,7 @@ pub struct Abilities {
 pub(crate) struct TacticalEffects {
     pub played: BTreeSet<String>,
     pub flank_speed: bool,
+    pub ignore_anomalies: bool,
     pub silence_origin: Option<Hex>,
     pub solar_flare: bool,
     pub war_machine: bool,
@@ -499,12 +500,13 @@ impl TacticalState {
             return None;
         }
         let start_terrain = self.terrain_at(origin);
-        let base = if start_terrain.nebula && !abilities.ignore_nebula {
+        let active_effects = self.active.is_some_and(|(owner, _)| owner == unit.owner);
+        let ignore_anomalies = active_effects && self.effects.ignore_anomalies;
+        let base = if start_terrain.nebula && !abilities.ignore_nebula && !ignore_anomalies {
             1
         } else {
             unit.move_value as usize
         };
-        let active_effects = self.active.is_some_and(|(owner, _)| owner == unit.owner);
         let slipstream = abilities.slipstream
             && (board.get(origin).is_some_and(|t| t.id == "51")
                 || start_terrain.wormholes.contains("ALPHA")
@@ -513,8 +515,9 @@ impl TacticalState {
             + usize::from(use_gravity_drive)
             + usize::from(slipstream)
             + usize::from(active_effects && self.effects.flank_speed);
-        let mut queue = VecDeque::from([(vec![origin], start_terrain.gravity_rift)]);
-        let mut seen = BTreeSet::from([(origin, start_terrain.gravity_rift)]);
+        let start_rift = start_terrain.gravity_rift && !ignore_anomalies;
+        let mut queue = VecDeque::from([(vec![origin], start_rift)]);
+        let mut seen = BTreeSet::from([(origin, start_rift)]);
         while let Some((path, rift)) = queue.pop_front() {
             if path.len() - 1 >= budget + usize::from(rift) {
                 continue;
@@ -522,13 +525,14 @@ impl TacticalState {
             let current = *path.last()?;
             for next in self.movement_adjacent(board, current, abilities.quantum_entanglement) {
                 let terrain = self.terrain_at(next);
-                if (terrain.supernova
-                    && if next == target {
-                        !abilities.enter_supernova
-                    } else {
-                        !abilities.pass_supernova
-                    })
-                    || (terrain.asteroid && !abilities.antimass)
+                if !ignore_anomalies
+                    && ((terrain.supernova
+                        && if next == target {
+                            !abilities.enter_supernova
+                        } else {
+                            !abilities.pass_supernova
+                        })
+                        || (terrain.asteroid && !abilities.antimass))
                 {
                     continue;
                 }
@@ -543,11 +547,14 @@ impl TacticalState {
                 if (enemy
                     && !abilities.light_wave
                     && !(active_effects && self.effects.silence_origin == Some(origin)))
-                    || (terrain.nebula && !abilities.ignore_nebula && !self.shared_research)
+                    || (terrain.nebula
+                        && !abilities.ignore_nebula
+                        && !self.shared_research
+                        && !ignore_anomalies)
                 {
                     continue;
                 }
-                let next_rift = rift || terrain.gravity_rift;
+                let next_rift = rift || (terrain.gravity_rift && !ignore_anomalies);
                 if seen.insert((next, next_rift)) {
                     queue.push_back((next_path, next_rift));
                 }

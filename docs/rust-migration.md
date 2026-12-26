@@ -103,6 +103,8 @@ The old unrestricted tactical viewer is available with `--sandbox`.
 
 ## Implemented systems
 
+Nav Suite ignores anomaly effects during the active player's movement, including gravity-rift rolls and movement bonuses. It does not affect retreats.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.
