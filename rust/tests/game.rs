@@ -479,6 +479,149 @@ fn hel_titans_participate_in_ground_combat_and_block_planet_control() {
 }
 
 #[test]
+fn reveal_prototype_researches_a_participating_upgrade_after_sabotage() {
+    use ti4_core::{
+        combat::Battle,
+        game::{Card, Payment},
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+    }
+    game.players[0].faction = "sol".into();
+    state.technology.factions.insert(0, "sol".into());
+    let basic: Vec<_> = state
+        .technology
+        .catalog
+        .cards
+        .values()
+        .filter(|c| c.faction.is_none() && !c.is_upgrade())
+        .map(|c| c.alias.clone())
+        .collect();
+    state.technology.owned.entry(0).or_default().extend(basic);
+    state.production.trade_goods.insert(0, 4);
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    };
+    game.players[0]
+        .actions
+        .push(card("reveal_prototype", "Reveal Prototype"));
+    let h = ti4_core::hex::Hex { q: 0, r: 0 };
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Destroyer)
+        .unwrap()
+        .clone();
+    state.units.clear();
+    for (id, owner) in [(90000, 0), (90001, 1)] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = Location::Space(h);
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    let mut nekro = game.clone();
+    let mut nekro_state = state.clone();
+    nekro.players[0].faction = "nekro".into();
+    nekro_state.technology.factions.insert(0, "nekro".into());
+    let mut nekro_battle = battle.clone();
+    nekro.prepare_battle(&nekro_state, &board, &mut nekro_battle);
+    nekro
+        .resolve_choice(&mut nekro_state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    nekro
+        .resolve_choice(
+            &mut nekro_state,
+            &board,
+            0,
+            ResolutionDecision::Prototype {
+                alias: None,
+                specialties: Vec::new(),
+                aida: false,
+                payment: Payment {
+                    goods: 4,
+                    ..Payment::default()
+                },
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        nekro.pending_resolution(),
+        Some(ResolutionChoice::RiderCommands { seat: 0, count: 3 })
+    ));
+    game.prepare_battle(&state, &board, &mut battle);
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::RevealPrototype { seat: 0, .. })
+    ));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled.players[1]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            0,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            1,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert_eq!(canceled_state.production.trade_goods[&0], 4);
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    let kinds = vec![Kind::Destroyer];
+    let (alias, specialties, aida, payment) = game.prototype_plan(&state, 0, &kinds).unwrap();
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            0,
+            ResolutionDecision::Prototype {
+                alias: Some(alias.clone()),
+                specialties: specialties.clone(),
+                aida,
+                payment: Payment::default()
+            }
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        0,
+        ResolutionDecision::Prototype {
+            alias: Some(alias.clone()),
+            specialties,
+            aida,
+            payment,
+        },
+    )
+    .unwrap();
+    assert!(state.technology.has(0, &alias));
+    battle.refresh_unit_profiles(&state);
+    assert!(game.pending_resolution().is_none());
+}
+
+#[test]
 fn reverse_engineer_recovers_component_discards_and_can_be_sabotaged() {
     use ti4_core::{
         game::{Card, Component},
@@ -1343,6 +1486,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "reflective"
                 | "scramble"
                 | "reverse_engineer"
+                | "reveal_prototype"
                 | "confusing"
                 | "confounding"
                 | "parley"

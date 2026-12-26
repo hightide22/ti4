@@ -1451,6 +1451,39 @@ impl Game {
                 battle.set_winnu_commander_bonus(side);
             }
         }
+        for side in 0..2 {
+            let Some(seat) = battle.owner(side) else {
+                continue;
+            };
+            if !self.can_play_actions(seat)
+                || !self.players[seat]
+                    .actions
+                    .iter()
+                    .any(|c| c.name == "Reveal Prototype")
+            {
+                continue;
+            }
+            let kinds: Vec<_> = battle
+                .side(side)
+                .into_iter()
+                .flat_map(|units| units.keys())
+                .filter_map(|id| state.units.get(id).map(|u| u.kind))
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            let eligible = if self.players[seat].faction == "nekro" {
+                self.prototype_payment(state, seat).is_some()
+            } else {
+                !self.prototype_options(state, seat, &kinds).is_empty()
+            };
+            if eligible {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::RevealPrototype {
+                        seat,
+                        kinds,
+                    });
+            }
+        }
     }
 
     /// Offer Technological Singularity after an opposing unit is destroyed in combat.

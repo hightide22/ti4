@@ -17,6 +17,10 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    RevealPrototype {
+        seat: Seat,
+        kinds: Vec<Kind>,
+    },
     ReverseEngineer {
         seat: Seat,
         alias: String,
@@ -85,6 +89,7 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::RevealPrototype { .. } => "Reveal Prototype",
             Self::ReverseEngineer { .. } => "Reverse Engineer",
             Self::DeadlyPlot { .. } => "Deadly Plot",
             Self::Parley => "Parley",
@@ -111,6 +116,15 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    RevealPrototype {
+        seat: Seat,
+        kinds: Vec<Kind>,
+    },
+    PrototypeResearch {
+        seat: Seat,
+        kinds: Vec<Kind>,
+        options: Vec<String>,
+    },
     ReverseEngineer {
         seat: Seat,
         discarder: Seat,
@@ -441,7 +455,9 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::ReverseEngineer { seat, .. }
+            Self::RevealPrototype { seat, .. }
+            | Self::PrototypeResearch { seat, .. }
+            | Self::ReverseEngineer { seat, .. }
             | Self::DeadlyPlot { seat, .. }
             | Self::Parley { seat }
             | Self::GhostSquad { seat, .. }
@@ -524,6 +540,12 @@ impl ResolutionChoice {
 }
 
 pub enum ResolutionDecision {
+    Prototype {
+        alias: Option<String>,
+        specialties: Vec<String>,
+        aida: bool,
+        payment: crate::game::Payment,
+    },
     VoteCard(Option<(String, u16)>),
     StrategySwap {
         own: u8,
@@ -700,6 +722,16 @@ impl Game {
                     pending.0 = format!("player:{seat}");
                     self.queue_legal_text(seat, false);
                 }
+                Ok(())
+            }
+            ReactionEffect::RevealPrototype { seat, kinds } => {
+                let options = self.prototype_options(state, seat, &kinds);
+                self.resolutions
+                    .push_front(ResolutionChoice::PrototypeResearch {
+                        seat,
+                        kinds,
+                        options,
+                    });
                 Ok(())
             }
             ReactionEffect::ReverseEngineer { seat, alias } => {
@@ -1108,6 +1140,88 @@ impl Game {
                     .and_then(|s| s.pending_agenda_outcome.as_mut())
                     .ok_or("No pending election")?;
                 pending.0 = format!("player:{elected}");
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RevealPrototype { kinds, .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    let eligible = if game.players[seat].faction == "nekro" {
+                        game.prototype_payment(&next, seat).is_some()
+                    } else {
+                        !game.prototype_options(&next, seat, &kinds).is_empty()
+                    };
+                    if !game.can_play_actions(seat) || !eligible {
+                        return Err("Reveal Prototype unavailable");
+                    }
+                    let card = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Reveal Prototype")
+                        .ok_or("Reveal Prototype not in hand")?
+                        .alias
+                        .clone();
+                    game.resolutions.pop_front();
+                    game.discard_played_action(seat, &card)?;
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::RevealPrototype { seat, kinds },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
+            (
+                ResolutionChoice::PrototypeResearch { kinds, .. },
+                ResolutionDecision::Prototype {
+                    alias,
+                    specialties,
+                    aida,
+                    payment,
+                },
+            ) => {
+                let nekro = game.players[seat].faction == "nekro";
+                if nekro {
+                    if alias.is_some() || !specialties.is_empty() || aida {
+                        return Err("Propagation replaces research");
+                    }
+                } else {
+                    let tech = alias.as_deref().ok_or("Choose a unit upgrade")?;
+                    if !next
+                        .technology
+                        .catalog
+                        .upgrades
+                        .iter()
+                        .any(|u| u.technology == tech && kinds.contains(&u.kind))
+                    {
+                        return Err("Upgrade must match a participating unit");
+                    }
+                }
+                game.pay(&mut next, seat, &payment, 4, false)?;
+                game.resolutions.pop_front();
+                if nekro {
+                    if game.reinforcements(&next, seat) > 0 {
+                        game.resolutions
+                            .push_front(ResolutionChoice::RiderCommands { seat, count: 3 });
+                    }
+                } else {
+                    game.research_technology(
+                        &mut next,
+                        seat,
+                        alias.as_deref().unwrap(),
+                        &specialties,
+                        aida,
+                    )?;
+                }
+            }
+            (ResolutionChoice::PrototypeResearch { kinds, .. }, ResolutionDecision::Decline) => {
+                let available = if game.players[seat].faction == "nekro" {
+                    game.prototype_payment(&next, seat).is_some()
+                } else {
+                    !game.prototype_options(&next, seat, &kinds).is_empty()
+                };
+                if available {
+                    return Err("Resolve Reveal Prototype");
+                }
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::ReverseEngineer { alias, .. }, ResolutionDecision::Place(play)) => {

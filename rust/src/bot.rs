@@ -239,6 +239,30 @@ impl Bot {
                 ResolutionChoice::LegalTextPlayer { .. } => ResolutionDecision::Player(seat),
                 ResolutionChoice::PublicDisgrace { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Coup { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::RevealPrototype { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::PrototypeResearch { kinds, .. } => {
+                    if game.players[seat].faction == "nekro" {
+                        game.prototype_payment(state, seat).map_or(
+                            ResolutionDecision::Decline,
+                            |payment| ResolutionDecision::Prototype {
+                                alias: None,
+                                specialties: Vec::new(),
+                                aida: false,
+                                payment,
+                            },
+                        )
+                    } else {
+                        game.prototype_plan(state, seat, kinds).map_or(
+                            ResolutionDecision::Decline,
+                            |(alias, specialties, aida, payment)| ResolutionDecision::Prototype {
+                                alias: Some(alias),
+                                specialties,
+                                aida,
+                                payment,
+                            },
+                        )
+                    }
+                }
                 ResolutionChoice::ReverseEngineer { alias, .. } => {
                     ResolutionDecision::Place(game.can_reverse_action(seat, alias))
                 }

@@ -180,6 +180,7 @@ Coup d'Etat interrupts a strategic action before its card is exhausted. Sabotage
 Reflective Shielding produces two hits after the player's ship sustains damage. Direct Hit immunity does not prevent the sustain reaction.
 Scramble Frequency can reroll a Space Cannon or Bombardment roll before hits are assigned, or one player's Anti-Fighter Barrage roll.
 Reverse Engineer can recover a discarded component action, including one discarded as a cost. It can be canceled by Sabotage.
+Reveal Prototype checks participating unit types, prerequisites and the four-resource cost. Technology is selected after cancellation opportunities, and Propagation replaces research for the Nekro Virus.
 
 1. Add missing leader and faction abilities, including the Council Keleres abilities. Verify unlocks, Alliance access and timing windows.
 2. Complete interrupt cards, agenda effects, riders and agenda transactions. Replace catalog exclusions as each effect becomes playable.
@@ -219,6 +220,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --reflective-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --scramble-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --reverse-engineer-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --prototype-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

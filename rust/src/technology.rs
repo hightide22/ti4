@@ -334,6 +334,15 @@ impl TacticalState {
     /// Find a legal research payment for a computer player, preferring fewer
     /// specialty planets. Each candidate is validated by the normal research path.
     pub fn find_research_plan(&self, seat: Seat) -> Option<(String, Vec<String>, bool)> {
+        self.find_research_plan_matching(seat, None, |_| true)
+    }
+
+    pub fn find_research_plan_matching(
+        &self,
+        seat: Seat,
+        only: Option<&str>,
+        accepts: impl Fn(&Self) -> bool,
+    ) -> Option<(String, Vec<String>, bool)> {
         fn combinations(
             planets: &[String],
             start: usize,
@@ -369,7 +378,10 @@ impl TacticalState {
             .catalog
             .cards
             .values()
-            .filter(|c| self.technology.available(seat, &c.alias))
+            .filter(|c| {
+                only.is_none_or(|alias| c.alias == alias)
+                    && self.technology.available(seat, &c.alias)
+            })
             .collect();
         cards.sort_by_key(|c| (c.requirements.as_deref().unwrap_or("").len(), &c.alias));
         for card in cards {
@@ -384,10 +396,8 @@ impl TacticalState {
                 let mut aida_used = false;
                 let found = combinations(&planets, 0, count, &mut selected, &mut |chosen| {
                     for aida in [false, true] {
-                        if self
-                            .clone()
-                            .research(seat, &card.alias, chosen, aida)
-                            .is_ok()
+                        let mut next = self.clone();
+                        if next.research(seat, &card.alias, chosen, aida).is_ok() && accepts(&next)
                         {
                             aida_used = aida;
                             return true;

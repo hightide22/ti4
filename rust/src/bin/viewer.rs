@@ -234,6 +234,7 @@ async fn main() {
     let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
     let coup_smoke = args.iter().any(|a| a == "--coup-smoke-test");
     let reverse_smoke = args.iter().any(|a| a == "--reverse-engineer-smoke-test");
+    let prototype_smoke = args.iter().any(|a| a == "--prototype-smoke-test");
     let legal_text_smoke = args.iter().any(|a| a == "--legal-text-smoke-test");
     let invasion_reaction_smoke = args.iter().any(|a| a == "--invasion-reaction-smoke-test");
     let deadly_plot_smoke = args.iter().any(|a| a == "--deadly-plot-smoke-test");
@@ -364,6 +365,7 @@ async fn main() {
         || disgrace_smoke
         || coup_smoke
         || reverse_smoke
+        || prototype_smoke
         || reflective_smoke
         || scramble_smoke
         || legal_text_smoke
@@ -5548,6 +5550,75 @@ async fn main() {
                         .join("rust-legal-text-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if prototype_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Reveal Prototype smoke test needs a game");
+                for player in &mut g.players {
+                    player.actions.clear();
+                }
+                g.players[0].faction = "sol".into();
+                tactical.technology.factions.insert(0, "sol".into());
+                let basic: Vec<_> = tactical
+                    .technology
+                    .catalog
+                    .cards
+                    .values()
+                    .filter(|c| c.faction.is_none() && !c.is_upgrade())
+                    .map(|c| c.alias.clone())
+                    .collect();
+                tactical
+                    .technology
+                    .owned
+                    .entry(0)
+                    .or_default()
+                    .extend(basic);
+                tactical.production.trade_goods.insert(0, 4);
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "reveal_prototype".into(),
+                    name: "Reveal Prototype".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                let h = ti4_core::hex::Hex { q: 0, r: 0 };
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Destroyer)
+                    .unwrap()
+                    .clone();
+                tactical.units.clear();
+                for (id, owner) in [(90000, 0), (90001, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.location = Location::Space(h);
+                    tactical.units.insert(id, ship.clone());
+                }
+                let mut b = Battle::space(&tactical, h, 0).unwrap().unwrap();
+                g.prepare_battle(&tactical, &board, &mut b);
+                g.resolve_choice(
+                    &mut tactical,
+                    &board,
+                    0,
+                    ti4_core::resolution::ResolutionDecision::Place(true),
+                )
+                .unwrap();
+                battle = Some(b);
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-prototype-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

@@ -156,6 +156,7 @@ enum Op {
     DirectiveGain(Option<ti4_core::resolution::TechnologyGain>),
     DirectiveGrant(String),
     DirectiveResearch,
+    DirectivePrototype,
     DirectivePlace(bool),
     VoteCard(Option<(String, u16)>),
     Investment(u8, i8),
@@ -961,6 +962,79 @@ impl PlayUi {
                                 ));
                             }
                             format!("Seat {} | Choose the elected player", seat + 1)
+                        }
+                        ResolutionChoice::RevealPrototype { .. } => {
+                            let available = game.can_play_actions(seat)
+                                && game.players[seat]
+                                    .actions
+                                    .iter()
+                                    .any(|c| c.name == "Reveal Prototype");
+                            if available {
+                                rows.push(row("Play Reveal Prototype", Op::DirectivePlace(true)));
+                            }
+                            rows.push(row("Keep Reveal Prototype", Op::DirectivePlace(false)));
+                            format!("Seat {} | Start of combat", seat + 1)
+                        }
+                        ResolutionChoice::PrototypeResearch { options, .. } => {
+                            let nekro = game.players[seat].faction == "nekro";
+                            if nekro || self.form.tech.is_some() {
+                                rows.push(row("Resolve Reveal Prototype", Op::DirectivePrototype));
+                                if let Some(tech) = self.form.tech.as_ref() {
+                                    rows.push(row("Change technology", Op::Tech(tech.clone())));
+                                    for (key, &owner) in &state.planet_owners {
+                                        if owner == seat
+                                            && state.technology.specialties.contains_key(key)
+                                            && (state.technology.has(seat, "pa")
+                                                || !state
+                                                    .production
+                                                    .exhausted
+                                                    .contains(&(seat, key.1.clone())))
+                                        {
+                                            rows.push(row(
+                                                format!(
+                                                    "{} Specialty {}",
+                                                    mark(self.form.specialties.contains(&key.1)),
+                                                    key.1
+                                                ),
+                                                Op::Specialty(key.1.clone()),
+                                            ));
+                                        }
+                                    }
+                                    if state.technology.has(seat, "aida")
+                                        && !state
+                                            .technology
+                                            .exhausted
+                                            .contains(&(seat, "aida".into()))
+                                    {
+                                        rows.push(row(
+                                            format!(
+                                                "{} AI Development Algorithm",
+                                                mark(self.form.aida)
+                                            ),
+                                            Op::Aida,
+                                        ));
+                                    }
+                                }
+                                self.payment_rows(&mut rows, game, state, seat, 0);
+                            } else {
+                                for alias in options {
+                                    let card = &state.technology.catalog.cards[alias];
+                                    rows.push(row(
+                                        format!(
+                                            "{} [{}]",
+                                            card.name,
+                                            card.requirements.as_deref().unwrap_or("-")
+                                        ),
+                                        Op::Tech(alias.clone()),
+                                    ));
+                                }
+                            }
+                            if (!nekro && options.is_empty())
+                                || (nekro && game.prototype_payment(state, seat).is_none())
+                            {
+                                rows.push(row("Continue", Op::DirectiveGain(None)));
+                            }
+                            format!("Seat {} | Spend 4 resources", seat + 1)
                         }
                         ResolutionChoice::ReverseEngineer {
                             discarder,
@@ -4647,6 +4721,25 @@ impl PlayUi {
             Op::Antivirus(play) => {
                 if let Some((holder, _)) = game.pending_antivirus() {
                     match game.resolve_antivirus(holder, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectivePrototype => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    let alias = if game.players[seat].faction == "nekro" {
+                        None
+                    } else {
+                        self.form.tech.clone()
+                    };
+                    let decision = ti4_core::resolution::ResolutionDecision::Prototype {
+                        alias,
+                        specialties: self.form.specialties.clone(),
+                        aida: self.form.aida,
+                        payment: self.form.payment.clone(),
+                    };
+                    match game.resolve_choice(state, board, seat, decision) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }

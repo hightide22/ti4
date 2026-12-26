@@ -171,6 +171,7 @@ const ACTION_DECK: &[&str] = &[
     "reflective",
     "scramble",
     "reverse_engineer",
+    "reveal_prototype",
     "confusing",
     "confounding",
     "deadly_plot",
@@ -3654,6 +3655,95 @@ impl Game {
         Ok(())
     }
 
+    pub fn prototype_payment(&self, state: &TacticalState, seat: Seat) -> Option<Payment> {
+        let mut planets: Vec<_> = state
+            .payment_planets(seat)
+            .into_iter()
+            .filter(|p| !state.production.exhausted.contains(&(seat, p.clone())))
+            .map(|p| {
+                let value = state.payment_planet_value(seat, &p, false).unwrap_or(0);
+                (p, value)
+            })
+            .collect();
+        planets.sort_by_key(|(p, v)| (std::cmp::Reverse(*v), p.clone()));
+        let mut payment = Payment::default();
+        let mut value = 0u32;
+        for (planet, amount) in planets {
+            if value >= 4 {
+                break;
+            }
+            if amount > 0 {
+                payment.planets.insert(planet);
+                value += u32::from(amount);
+            }
+        }
+        let rate = state.trade_good_value(seat).max(1);
+        let goods = state
+            .production
+            .trade_goods
+            .get(&seat)
+            .copied()
+            .unwrap_or(0);
+        payment.goods = goods.min((4u32.saturating_sub(value).div_ceil(rate)) as u16);
+        value += u32::from(payment.goods) * rate;
+        if value < 4 {
+            payment.xander = (1..=(4 - value) as u16)
+                .filter(|&n| self.xander_owner(seat, n).is_some())
+                .max()
+                .unwrap_or(0);
+        }
+        (value + u32::from(payment.xander) >= 4).then_some(payment)
+    }
+
+    pub fn prototype_options(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        kinds: &[Kind],
+    ) -> Vec<String> {
+        state
+            .technology
+            .catalog
+            .upgrades
+            .iter()
+            .filter(|u| kinds.contains(&u.kind) && state.technology.available(seat, &u.technology))
+            .filter(|u| {
+                state
+                    .find_research_plan_matching(seat, Some(&u.technology), |next| {
+                        self.prototype_payment(next, seat).is_some()
+                    })
+                    .is_some()
+            })
+            .map(|u| u.technology.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub fn prototype_plan(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        kinds: &[Kind],
+    ) -> Option<(String, Vec<String>, bool, Payment)> {
+        let (alias, specialties, aida) = self
+            .prototype_options(state, seat, kinds)
+            .iter()
+            .find_map(|alias| {
+                state.find_research_plan_matching(seat, Some(alias), |next| {
+                    self.prototype_payment(next, seat).is_some()
+                })
+            })?;
+        let mut next = state.clone();
+        next.research(seat, &alias, &specialties, aida).ok()?;
+        Some((
+            alias,
+            specialties,
+            aida,
+            self.prototype_payment(&next, seat)?,
+        ))
+    }
+
     pub fn scramble_card(&self, shooter: Seat) -> Option<(Seat, &str)> {
         (1..self.players.len())
             .map(|offset| (shooter + offset) % self.players.len())
@@ -4138,7 +4228,7 @@ impl Game {
         Ok(())
     }
 
-    fn pay(
+    pub(crate) fn pay(
         &mut self,
         state: &mut TacticalState,
         seat: Seat,
