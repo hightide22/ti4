@@ -445,6 +445,7 @@ impl Bot {
                 ResolutionChoice::Reclamation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::CommanderTradeGood { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::Summit { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::RiderCommands { count, .. } => {
                     ResolutionDecision::Allocation(crate::game::Allocation {
                         tactical: (*count).min(game.reinforcements(state, seat) as u8),

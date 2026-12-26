@@ -49,6 +49,111 @@ fn draft(game: &mut Game) {
 }
 
 #[test]
+fn summit_is_optional_before_strategy_picks_and_allocates_only_available_tokens() {
+    use ti4_core::{
+        game::{Allocation, Card},
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&mut state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.finish_status(&mut state).unwrap();
+    while let Some((seat, count)) = game.pending_allocation() {
+        game.allocate_status(
+            &mut state,
+            seat,
+            Allocation {
+                tactical: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for player in &mut game.players {
+        player.actions.retain(|c| c.alias != "summit");
+    }
+    game.players[1].actions.push(Card {
+        alias: "summit".into(),
+        name: "Summit".into(),
+        text: String::new(),
+        points: 0,
+        phase: "Strategy".into(),
+        source: "base".into(),
+    });
+    game.next_round(&board, &state).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::Summit { seat: 1 })
+    ));
+    assert!(game.pick(1).is_err());
+    let mut declined = game.clone();
+    let mut declined_state = state.clone();
+    declined
+        .resolve_choice(
+            &mut declined_state,
+            &board,
+            1,
+            ResolutionDecision::Place(false),
+        )
+        .unwrap();
+    assert!(declined.players[1]
+        .actions
+        .iter()
+        .any(|c| c.alias == "summit"));
+    assert!(declined.pick(1).is_ok());
+
+    let available = game.reinforcements(&state, 1);
+    *state.reserves.entry(1).or_default() += available.saturating_sub(1) as u8;
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(!game.players[1].actions.iter().any(|c| c.alias == "summit"));
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::RiderCommands { seat: 1, count: 1 })
+    ));
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            1,
+            ResolutionDecision::Allocation(Allocation {
+                tactical: 2,
+                ..Default::default()
+            })
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        1,
+        ResolutionDecision::Allocation(Allocation {
+            strategic: 1,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(game.pick(1).is_ok());
+}
+
+#[test]
 fn titans_hero_attaches_to_elysium_and_its_cannon_follows_control() {
     use ti4_core::{
         fire::FireWindow,

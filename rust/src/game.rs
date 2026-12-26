@@ -168,6 +168,7 @@ const ACTION_DECK: &[&str] = &[
     "assassin",
     "hack",
     "lost_star",
+    "summit",
     "blitz",
     "solar_flare",
     "war_machine1",
@@ -4721,6 +4722,19 @@ impl Game {
         self.status_pending = None;
         self.scored_status.clear();
         self.scored_secret_status.clear();
+        // Start-of-strategy effects resolve in speaker order before any picks.
+        for offset in 0..self.players.len() {
+            let seat = (self.speaker + offset) % self.players.len();
+            if self.can_play_actions(seat)
+                && self.players[seat]
+                    .actions
+                    .iter()
+                    .any(|c| c.alias == "summit")
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::Summit { seat });
+            }
+        }
         if !self.public_deck.is_empty() {
             self.public.push(self.public_deck.remove(0));
         }

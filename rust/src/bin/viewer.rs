@@ -230,6 +230,7 @@ async fn main() {
     let expedition_smoke = args.iter().any(|a| a == "--expedition-smoke-test");
     let censure_smoke = args.iter().any(|a| a == "--censure-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
+    let summit_smoke = args.iter().any(|a| a == "--summit-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -370,6 +371,7 @@ async fn main() {
         || umbat_smoke
         || secret_smoke
         || card_smoke
+        || summit_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -4965,6 +4967,31 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if summit_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Summit smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "summit".into(),
+                    name: "Summit".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Strategy".into(),
+                    source: "base".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::Summit { seat: 0 });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-summit-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

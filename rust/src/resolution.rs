@@ -64,6 +64,9 @@ pub enum ResolutionChoice {
     CommanderActionCard {
         seat: Seat,
     },
+    Summit {
+        seat: Seat,
+    },
     FreeResearch {
         seat: Seat,
         remaining: u8,
@@ -219,6 +222,7 @@ impl ResolutionChoice {
             | Self::ResearchGrant { seat, .. }
             | Self::CommanderTradeGood { seat, .. }
             | Self::CommanderActionCard { seat }
+            | Self::Summit { seat }
             | Self::FreeResearch { seat, .. }
             | Self::DestroyInSystem { seat, .. }
             | Self::RedistributionChoose { seat, .. }
@@ -402,6 +406,22 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::Summit { .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    game.discard_played_action(seat, "summit")?;
+                }
+                game.resolutions.pop_front();
+                if play {
+                    let count = game.reinforcements(&next, seat).min(2) as u8;
+                    if count > 0 {
+                        game.resolutions
+                            .push_front(ResolutionChoice::RiderCommands { seat, count });
+                    }
+                }
+            }
             (
                 ResolutionChoice::Sabotage {
                     actor,

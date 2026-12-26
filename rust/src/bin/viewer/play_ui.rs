@@ -1583,6 +1583,11 @@ impl PlayUi {
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | Nekro commander", seat + 1)
                         }
+                        ResolutionChoice::Summit { .. } => {
+                            rows.push(row("Play Summit", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Summit", Op::DirectivePlace(false)));
+                            format!("Seat {} | Start of strategy phase", seat + 1)
+                        }
                     }
                 } else {
                     "Agenda directive".into()
