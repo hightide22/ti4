@@ -158,6 +158,83 @@ fn minister_of_war_can_remove_a_token_for_an_extra_action_or_end_the_turn() {
     assert!(game.turns.can_act(false));
 }
 
+#[test]
+fn minister_of_industry_uses_production_after_a_dock_is_placed() {
+    use ti4_core::{
+        agenda::Law,
+        game::Choice,
+        production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "minister_industry")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card,
+        target: format!("player:{seat}"),
+    });
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find(|(_, &owner)| owner == seat)
+        .map(|(key, _)| key.clone())
+        .unwrap();
+    state.units.retain(|_, u| {
+        !(u.owner == seat
+            && u.kind == Kind::SpaceDock
+            && u.location
+                == Location::Planet {
+                    system,
+                    planet: planet.clone(),
+                })
+    });
+    game.start_strategy(&state, 4).unwrap();
+    game.resolve(
+        &mut state,
+        Choice::Construction {
+            placements: vec![(Kind::SpaceDock, system, planet)],
+        },
+        &board,
+    )
+    .unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::MinisterIndustry { seat: s, system: h }) if *s == seat && *h == system)
+    );
+    assert!(game.decline().is_err());
+    let mut excessive = Order::default();
+    excessive.units.insert(Kind::Destroyer, u16::MAX);
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            seat,
+            ResolutionDecision::Produce(excessive)
+        )
+        .is_err());
+    *state.production.trade_goods.entry(seat).or_default() += 5;
+    state.production.fleet_supply.insert(seat, 8);
+    let before = state.units.len();
+    let order = Order {
+        units: [(Kind::Destroyer, 1)].into(),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Produce(order))
+        .unwrap();
+    assert_eq!(state.units.len(), before + 1);
+    assert!(game.pending_resolution().is_none());
+}
+
 fn draft(game: &mut Game) {
     common::finish_starting_secrets(game);
     for card in [1, 2, 3, 4, 5, 6] {

@@ -185,6 +185,7 @@ impl Bot {
             }
             let decision = match choice {
                 ResolutionChoice::ImperialArbiter { .. } => ResolutionDecision::Decline,
+                ResolutionChoice::MinisterIndustry { .. } => ResolutionDecision::Decline,
                 ResolutionChoice::MinisterWar { .. } => state
                     .tokens
                     .iter()

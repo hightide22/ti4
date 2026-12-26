@@ -107,7 +107,7 @@ pub struct Order {
 }
 
 impl Order {
-    fn ground_destinations(&self, kind: Kind) -> Vec<Option<String>> {
+    pub(crate) fn ground_destinations(&self, kind: Kind) -> Vec<Option<String>> {
         if self.ground_placements.is_empty() {
             return vec![
                 self.planet.clone();
@@ -444,7 +444,7 @@ impl TacticalState {
             }
         }
         if !order.ground_placements.is_empty() {
-            if !self.effects.special_production
+            if !(self.effects.special_production || self.effects.production_window)
                 || order
                     .ground_placements
                     .iter()
@@ -460,7 +460,7 @@ impl TacticalState {
                 }
             }
         }
-        if self.effects.special_production {
+        if self.effects.special_production || self.effects.production_window {
             for kind in [Kind::Infantry, Kind::Mech] {
                 for planet in order.ground_destinations(kind).into_iter().flatten() {
                     if self.planet_owners.get(&(target, planet.clone())) != Some(&owner)
@@ -498,6 +498,7 @@ impl TacticalState {
             .get(&owner)
             .is_some_and(|f| f == "arborec")
             && !self.effects.special_production
+            && !self.effects.production_window
         {
             let infantry = u16::from(order.units.get(&Kind::Infantry).copied().unwrap_or(0));
             if infantry > 0 {
@@ -707,7 +708,8 @@ impl TacticalState {
                 .ok_or("Missing unit profile")?;
             if kind == Kind::Fighter {
                 cargo += u32::from(n) * u32::from(p.capacity_used);
-            } else if self.effects.special_production && matches!(kind, Kind::Infantry | Kind::Mech)
+            } else if (self.effects.special_production || self.effects.production_window)
+                && matches!(kind, Kind::Infantry | Kind::Mech)
             {
                 cargo += order
                     .ground_destinations(kind)
@@ -757,7 +759,7 @@ impl TacticalState {
             };
             for index in 0..count {
                 let location = if matches!(kind, Kind::Infantry | Kind::Mech)
-                    && self.effects.special_production
+                    && (self.effects.special_production || self.effects.production_window)
                     && destinations[usize::from(index)].is_none()
                 {
                     Location::Space(target)

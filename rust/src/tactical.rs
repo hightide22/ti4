@@ -103,6 +103,8 @@ pub(crate) struct TacticalEffects {
     pub war_machine: bool,
     pub hacan_hero: bool,
     pub special_production: bool,
+    #[serde(default)]
+    pub production_window: bool,
     pub blitz: bool,
     pub bunker: BTreeSet<Seat>,
     pub disabled_pds: BTreeSet<Seat>,

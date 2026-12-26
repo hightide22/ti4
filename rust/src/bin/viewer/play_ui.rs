@@ -845,6 +845,7 @@ impl PlayUi {
                             )
                         }
                         ResolutionChoice::ArborecHero { system, .. }
+                        | ResolutionChoice::MinisterIndustry { system, .. }
                         | ResolutionChoice::MuaatProduction { system, .. } => {
                             rows.push(row(
                                 format!(
@@ -927,7 +928,10 @@ impl PlayUi {
                             format!(
                                 "Seat {} | {} | {},{}",
                                 seat + 1,
-                                if matches!(choice, ResolutionChoice::MuaatProduction { .. }) {
+                                if matches!(choice, ResolutionChoice::MinisterIndustry { .. }) {
+                                    "Minister of Industry"
+                                } else if matches!(choice, ResolutionChoice::MuaatProduction { .. })
+                                {
                                     "Umbat: up to 2 units, cost 4 or less"
                                 } else {
                                     "Ultrasonic Emitter"

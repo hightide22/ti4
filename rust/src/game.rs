@@ -1696,6 +1696,79 @@ impl Game {
         Ok(units)
     }
 
+    pub(crate) fn queue_industry(&mut self, state: &TacticalState, seat: Seat, system: Hex) {
+        if self.agenda.owned_by("minister_industry", seat)
+            && state.production_capacity(seat, system) > 0
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::MinisterIndustry { seat, system });
+        }
+    }
+
+    pub(crate) fn produce_industry(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        system: Hex,
+        order: &Order,
+    ) -> Result<(), &'static str> {
+        let producers: Vec<_> = state
+            .units
+            .values()
+            .filter(|u| u.owner == seat)
+            .filter(|u| {
+                state
+                    .production
+                    .profiles
+                    .get(&(seat, u.kind))
+                    .is_some_and(|p| p.production.is_some())
+            })
+            .filter(|u| match &u.location {
+                Location::Space(h) => *h == system,
+                Location::Planet { system: h, planet } => {
+                    *h == system && state.planet_owners.get(&(*h, planet.clone())) == Some(&seat)
+                }
+                _ => false,
+            })
+            .collect();
+        if producers.is_empty() {
+            return Err("No production unit in this system");
+        }
+        for kind in [Kind::Infantry, Kind::Mech] {
+            for destination in order.ground_destinations(kind) {
+                let valid = producers.iter().any(|u| {
+                    if seat < self.players.len()
+                        && self.players[seat].faction == "arborec"
+                        && kind == Kind::Infantry
+                        && u.kind == Kind::SpaceDock
+                    {
+                        return false;
+                    }
+                    match (&u.location, &destination) {
+                        (Location::Space(_), _) => true,
+                        (Location::Planet { planet, .. }, Some(p)) => planet == p,
+                        _ => false,
+                    }
+                });
+                if !valid {
+                    return Err("Choose a planet containing a production unit");
+                }
+            }
+        }
+        let previous = state.active;
+        state.active = Some((seat, system));
+        state.effects.production_window = true;
+        let result = self.produce_order(state, seat, system, order);
+        state.effects.production_window = false;
+        state.active = previous;
+        let units = result?;
+        self.resolve_prophecy_production(state, seat, order)?;
+        self.record_production(state, seat, system, &units);
+        self.queue_production_technologies(state, seat, system, false);
+        self.refresh_commanders(state);
+        Ok(())
+    }
+
     /// Apply leader effects only after the complete production order succeeds.
     pub(crate) fn produce_order(
         &mut self,
@@ -3269,6 +3342,7 @@ impl Game {
 
     pub fn decline(&mut self) -> Result<(), &'static str> {
         if self.has_pending_discards()
+            || self.pending_resolution().is_some()
             || self.pending_peace_accords.is_some()
             || self.pending_pillage().is_some()
             || self.pending_trade_agreement().is_some()
@@ -3407,6 +3481,7 @@ impl Game {
             return Err("Return excess fleet ships first");
         }
         if self.has_pending_discards()
+            || self.pending_resolution().is_some()
             || self.pending_peace_accords.is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
@@ -3529,6 +3604,7 @@ impl Game {
                 if !s.primary && self.players[seat].strategic == 0 {
                     return Err("No strategy token");
                 }
+                let mut placed_dock = None;
                 for (kind, h, planet) in placements {
                     if !matches!(kind, Kind::Pds | Kind::SpaceDock)
                         || state.planet_owners.get(&(h, planet.clone())) != Some(&seat)
@@ -3597,10 +3673,16 @@ impl Game {
                             damaged: false,
                         },
                     );
+                    if kind == Kind::SpaceDock {
+                        placed_dock = Some(h);
+                    }
                     if !s.primary {
                         self.spend_strategy_token(seat)?;
                         state.tokens.entry(h).or_default().insert(seat);
                     }
+                }
+                if let Some(system) = placed_dock {
+                    self.queue_industry(state, seat, system);
                 }
             }
             (5, Choice::Trade { free: selected }) => {

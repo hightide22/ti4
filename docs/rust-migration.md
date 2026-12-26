@@ -125,6 +125,8 @@ Imperial Arbiter can be discarded after the strategy draft to exchange strategy 
 
 Minister of War offers an additional action when ending a turn after an action. Choose one of your command tokens on the board to remove it and discard the law.
 
+Minister of Industry offers paid production in a system after its owner places a space dock. Production capacity and Sarween Tools apply.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.
@@ -178,6 +180,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --wormhole-research-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --arbiter-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --minister-war-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --minister-industry-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --invasion-card-smoke-test
 ```
 

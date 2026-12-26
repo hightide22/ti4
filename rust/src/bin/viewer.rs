@@ -237,6 +237,7 @@ async fn main() {
     let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
     let arbiter_smoke = args.iter().any(|a| a == "--arbiter-smoke-test");
     let minister_war_smoke = args.iter().any(|a| a == "--minister-war-smoke-test");
+    let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -384,6 +385,7 @@ async fn main() {
         || wormhole_research_smoke
         || arbiter_smoke
         || minister_war_smoke
+        || minister_industry_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -4985,6 +4987,31 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if minister_industry_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Minister of Industry smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::MinisterIndustry {
+                        seat: 0,
+                        system: ti4_core::hex::Hex { q: 0, r: 0 },
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-minister-industry-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

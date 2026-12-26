@@ -23,6 +23,10 @@ pub enum ResolutionChoice {
     MinisterWar {
         seat: Seat,
     },
+    MinisterIndustry {
+        seat: Seat,
+        system: Hex,
+    },
     RemoveTokens {
         seat: Seat,
         remaining: u8,
@@ -230,6 +234,7 @@ impl ResolutionChoice {
         match *self {
             Self::ImperialArbiter { seat }
             | Self::MinisterWar { seat }
+            | Self::MinisterIndustry { seat, .. }
             | Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
@@ -433,6 +438,19 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::MinisterIndustry { system, .. },
+                ResolutionDecision::Produce(order),
+            ) => {
+                if !game.agenda.owned_by("minister_industry", seat) {
+                    return Err("Minister of Industry is unavailable");
+                }
+                game.produce_industry(&mut next, seat, system, &order)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::MinisterIndustry { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::MinisterWar { .. }, ResolutionDecision::System(system)) => {
                 if !game.agenda.owned_by("minister_war", seat)
                     || game.turns.active() != seat
@@ -1020,8 +1038,17 @@ impl Game {
                 {
                     return Err("Invalid rider placement");
                 }
+                let system = match &location {
+                    Location::Planet { system, .. } | Location::Space(system) => Some(*system),
+                    _ => None,
+                };
                 Self::place_unit(&mut next, seat, kind, location)?;
                 game.resolutions.pop_front();
+                if kind == Kind::SpaceDock {
+                    if let Some(system) = system {
+                        game.queue_industry(&next, seat, system);
+                    }
+                }
             }
             (ResolutionChoice::RiderDiplomacy { .. }, ResolutionDecision::System(system)) => {
                 if !game.rider_diplomacy_targets(&next, seat).contains(&system) {

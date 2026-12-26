@@ -80,6 +80,7 @@ const SUPPORTED: &[&str] = &[
     "wormhole_research",
     "arbiter",
     "minister_war",
+    "minister_industry",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -2367,6 +2368,7 @@ impl Game {
             }
             "arbiter"
             | "minister_war"
+            | "minister_industry"
             | "minister_policy"
             | "minister_sciences"
             | "minister_exploration"
