@@ -2809,6 +2809,11 @@ impl PlayUi {
                 }
             }
             Mode::Quash => {
+                if let Some(seat) = game.pending_veto() {
+                    rows.push(row("Play Veto to reveal a new agenda", Op::Quash(true)));
+                    rows.push(row("Keep Veto", Op::Quash(false)));
+                    return (format!("Seat {} | Veto", seat + 1), rows);
+                }
                 let seat = game.pending_quash().unwrap_or(0);
                 let name = game
                     .agenda
@@ -4245,7 +4250,12 @@ impl PlayUi {
                 }
             }
             Op::Quash(play) => {
-                if let Some(seat) = game.pending_quash() {
+                if let Some(seat) = game.pending_veto() {
+                    match game.resolve_veto(board, state, seat, play) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                } else if let Some(seat) = game.pending_quash() {
                     match game.resolve_quash(board, state, seat, play) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
@@ -4639,7 +4649,9 @@ impl PlayUi {
         {
             self.mode(Mode::PoliticalSecret);
         }
-        if game.pending_quash().is_some() && !matches!(self.mode, Mode::Quash) {
+        if (game.pending_quash().is_some() || game.pending_veto().is_some())
+            && !matches!(self.mode, Mode::Quash)
+        {
             self.mode(Mode::Quash);
         }
         if game.pending_keleres_rider().is_some() && !matches!(self.mode, Mode::KeleresRider) {

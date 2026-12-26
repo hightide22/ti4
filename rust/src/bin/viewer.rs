@@ -167,6 +167,7 @@ async fn main() {
     let harrow_smoke = args.iter().any(|a| a == "--harrow-smoke-test");
     let nekro_smoke = args.iter().any(|a| a == "--nekro-smoke-test");
     let quash_smoke = args.iter().any(|a| a == "--quash-smoke-test");
+    let veto_smoke = args.iter().any(|a| a == "--veto-smoke-test");
     let foresight_smoke = args.iter().any(|a| a == "--foresight-smoke-test");
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
     let sol_commander_smoke = args.iter().any(|a| a == "--sol-commander-smoke-test");
@@ -331,6 +332,7 @@ async fn main() {
         || harrow_smoke
         || nekro_smoke
         || quash_smoke
+        || veto_smoke
         || foresight_smoke
         || devotion_smoke
         || sol_commander_smoke
@@ -5720,12 +5722,23 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if nekro_smoke || quash_smoke {
+        if nekro_smoke || quash_smoke || veto_smoke {
             frames += 1;
             if frames == 3 {
                 let g = game.as_mut().expect("Nekro smoke test requires a game");
                 g.players[0].faction = if quash_smoke { "xxcha" } else { "nekro" }.into();
                 g.players[0].strategic = 1;
+                if veto_smoke {
+                    g.players[0].faction = "sol".into();
+                    g.players[0].actions.push(ti4_core::game::Card {
+                        alias: "veto".into(),
+                        name: "Veto".into(),
+                        text: String::new(),
+                        points: 0,
+                        phase: "Agenda".into(),
+                        source: "base".into(),
+                    });
+                }
                 let card = g
                     .agenda
                     .deck
@@ -5752,6 +5765,8 @@ async fn main() {
                     reveal_order: Vec::new(),
                     rider_cursor: 0,
                     rider_passed: Default::default(),
+                    when_cursor: 0,
+                    veto_passed: Default::default(),
                     transactions: Default::default(),
                 });
                 human = Some(0);
@@ -5763,7 +5778,9 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data().export_png(
                     &directory
-                        .join(if quash_smoke {
+                        .join(if veto_smoke {
+                            "rust-veto-smoke.png"
+                        } else if quash_smoke {
                             "rust-quash-smoke.png"
                         } else {
                             "rust-nekro-smoke.png"

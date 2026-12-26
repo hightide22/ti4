@@ -170,6 +170,7 @@ const ACTION_DECK: &[&str] = &[
     "lost_star",
     "summit",
     "insider",
+    "veto",
     "blitz",
     "solar_flare",
     "war_machine1",

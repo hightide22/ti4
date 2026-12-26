@@ -194,7 +194,18 @@ pub struct Session {
     #[serde(default)]
     pub rider_passed: BTreeSet<Seat>,
     #[serde(default)]
+    pub when_cursor: usize,
+    #[serde(default)]
+    pub veto_passed: BTreeSet<Seat>,
+    #[serde(default)]
     pub transactions: BTreeSet<(Seat, Seat)>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum WhenAgenda {
+    Quash(Seat),
+    Veto(Seat),
+    PoliticalSecret(usize),
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -310,6 +321,8 @@ impl State {
             reveal_order,
             rider_cursor: 0,
             rider_passed: BTreeSet::new(),
+            when_cursor: 0,
+            veto_passed: BTreeSet::new(),
             transactions: BTreeSet::new(),
         });
         Ok(())
@@ -467,7 +480,7 @@ impl Game {
 
     pub fn pending_action_rider(&self) -> Option<Seat> {
         if self.pending_resolution().is_some()
-            || self.pending_quash().is_some()
+            || self.pending_when_agenda().is_some()
             || self.pending_political_secret().is_some()
             || self.pending_galactic_threat().is_some()
             || self.pending_keleres_rider().is_some()
@@ -837,7 +850,7 @@ impl Game {
             || session.card.target != "Elect Player"
             || !session.votes.is_empty()
             || !session.tied.is_empty()
-            || self.pending_quash().is_some()
+            || self.pending_when_agenda().is_some()
             || self.pending_political_secret().is_some()
             || self.pending_galactic_threat().is_some()
             || self.pending_keleres_rider().is_some()
@@ -886,7 +899,7 @@ impl Game {
 
     /// The holder may predict an outcome after reveal and before voting.
     pub fn pending_keleres_rider(&self) -> Option<(usize, Seat)> {
-        if self.pending_quash().is_some()
+        if self.pending_when_agenda().is_some()
             || self.pending_galactic_threat().is_some()
             || self.pending_political_secret().is_some()
         {
@@ -946,7 +959,7 @@ impl Game {
         if session.odlynn_decided
             || !session.votes.is_empty()
             || !session.tied.is_empty()
-            || self.pending_quash().is_some()
+            || self.pending_when_agenda().is_some()
             || self.pending_political_secret().is_some()
             || self.pending_galactic_threat().is_some()
             || self.pending_keleres_rider().is_some()
@@ -980,16 +993,87 @@ impl Game {
         Ok(())
     }
 
-    /// Quash is offered when an agenda is revealed and replaces that reveal.
-    pub fn pending_quash(&self) -> Option<Seat> {
+    /// Resolve abilities that trigger when an agenda is revealed in speaker order.
+    pub(crate) fn pending_when_agenda(&self) -> Option<WhenAgenda> {
         let session = self.agenda.session.as_ref()?;
-        if session.quash_decided || !session.votes.is_empty() || session.prediction_decided {
+        if !session.votes.is_empty() || session.prediction_decided || !session.tied.is_empty() {
             return None;
         }
-        self.players.iter().enumerate().find_map(|(seat, p)| {
-            (p.faction == "xxcha" && p.strategic > 0 && self.can_use_faction_ability(seat))
-                .then_some(seat)
-        })
+        let order: Vec<_> = if session.reveal_order.is_empty() {
+            (0..self.players.len())
+                .map(|i| (self.speaker + i) % self.players.len())
+                .collect()
+        } else {
+            session.reveal_order.clone()
+        };
+        for i in 0..order.len() {
+            let seat = order[(session.when_cursor + i) % order.len()];
+            let player = &self.players[seat];
+            if !session.quash_decided
+                && player.faction == "xxcha"
+                && player.strategic > 0
+                && self.can_use_faction_ability(seat)
+            {
+                return Some(WhenAgenda::Quash(seat));
+            }
+            if !session.veto_passed.contains(&seat)
+                && self.can_play_actions(seat)
+                && player.actions.iter().any(|c| c.alias == "veto")
+            {
+                return Some(WhenAgenda::Veto(seat));
+            }
+            if let Some(&index) = self.pending_political_secrets.iter().find(|&&index| {
+                self.notes
+                    .get(index)
+                    .is_some_and(|note| note.holder == seat)
+            }) {
+                return Some(WhenAgenda::PoliticalSecret(index));
+            }
+        }
+        None
+    }
+
+    pub fn pending_quash(&self) -> Option<Seat> {
+        match self.pending_when_agenda()? {
+            WhenAgenda::Quash(seat) => Some(seat),
+            _ => None,
+        }
+    }
+
+    pub fn pending_veto(&self) -> Option<Seat> {
+        match self.pending_when_agenda()? {
+            WhenAgenda::Veto(seat) => Some(seat),
+            _ => None,
+        }
+    }
+
+    pub fn resolve_veto(
+        &mut self,
+        board: &Board,
+        state: &TacticalState,
+        seat: Seat,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        if self.pending_veto() != Some(seat) {
+            return Err("Veto unavailable");
+        }
+        if !play {
+            self.agenda
+                .session
+                .as_mut()
+                .unwrap()
+                .veto_passed
+                .insert(seat);
+            return Ok(());
+        }
+        let mut next = self.clone();
+        let old = next.agenda.session.take().ok_or("No agenda")?;
+        next.discard_played_action(seat, "veto")?;
+        next.return_political_secrets();
+        next.open_agenda(board, state, old.number)?;
+        next.agenda.discard.push(old.card);
+        *self = next;
+        Ok(())
     }
 
     pub fn resolve_quash(
@@ -1009,6 +1093,7 @@ impl Game {
         let mut next = self.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
         next.spend_strategy_token(seat)?;
+        next.return_political_secrets();
         next.open_agenda(board, state, old.number)?;
         next.agenda.discard.push(old.card);
         *self = next;
@@ -1029,7 +1114,7 @@ impl Game {
 
     /// Galactic Threat is offered after each reveal until a prediction is made.
     pub fn pending_galactic_threat(&self) -> Option<Seat> {
-        if self.pending_quash().is_some() {
+        if self.pending_when_agenda().is_some() {
             return None;
         }
         let session = self.agenda.session.as_ref()?;
@@ -1532,8 +1617,8 @@ impl Game {
         if self.pending_resolution().is_some() {
             return Err("Resolve pending effects first");
         }
-        if self.pending_quash().is_some() {
-            return Err("Resolve Quash first");
+        if self.pending_when_agenda().is_some() {
+            return Err("Resolve reveal abilities first");
         }
         if self.pending_galactic_threat().is_some() {
             return Err("Resolve Galactic Threat first");

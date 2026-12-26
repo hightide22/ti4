@@ -643,7 +643,9 @@ impl Game {
     }
 
     pub fn pending_political_secret(&self) -> Option<(usize, Seat, Seat)> {
-        let &index = self.pending_political_secrets.first()?;
+        let crate::agenda::WhenAgenda::PoliticalSecret(index) = self.pending_when_agenda()? else {
+            return None;
+        };
         let note = self.notes.get(index)?;
         Some((index, note.holder, note.owner))
     }
@@ -661,8 +663,17 @@ impl Game {
         }
         if play {
             self.notes[index].in_play = true;
+            self.queue_political_secrets();
+            if let Some(session) = self.agenda.session.as_mut() {
+                if let Some(position) = session.reveal_order.iter().position(|&s| s == holder) {
+                    session.when_cursor = (position + 1) % session.reveal_order.len();
+                }
+                session.veto_passed.clear();
+                session.quash_decided = false;
+            }
+        } else {
+            self.pending_political_secrets.retain(|&i| i != index);
         }
-        self.pending_political_secrets.remove(0);
         Ok(())
     }
 

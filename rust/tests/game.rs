@@ -30,8 +30,10 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
         .unwrap()
         .clone();
     for card in &mut decks.actions {
-        if matches!(card.alias.as_str(), "assassin" | "hack" | "insider")
-            || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
+        if matches!(
+            card.alias.as_str(),
+            "assassin" | "hack" | "insider" | "veto"
+        ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
         }
@@ -5386,6 +5388,62 @@ fn insider_information_reveals_the_next_three_agendas_without_changing_the_deck(
     assert!(game.pending_resolution().is_none());
     assert!(game.players[0].actions.is_empty());
     assert!(game.agenda.session.as_ref().unwrap().order.contains(&0));
+}
+
+#[test]
+fn veto_replaces_the_agenda_and_returns_political_secrets() {
+    use ti4_core::promissory::Kind;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[0].faction = "xxcha".into();
+    game.players[1].faction = "sol".into();
+    game.players[2].faction = "sol".into();
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.owner == 0 && n.kind == Kind::PoliticalSecret)
+        .unwrap();
+    game.notes[index].holder = 1;
+    let first = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    let second = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![second.clone(), first.clone()];
+    enter_agenda(&board, &mut state, &mut game);
+    game.players[2].actions.push(rider_card("veto"));
+    let session = game.agenda.session.as_mut().unwrap();
+    session.reveal_order = vec![0, 1, 2];
+    session.when_cursor = 0;
+    game.players[0].strategic = 2;
+    assert_eq!(game.pending_quash(), Some(0));
+    assert!(game.resolve_veto(&board, &state, 2, true).is_err());
+    game.resolve_quash(&board, &state, 0, false).unwrap();
+    assert_eq!(game.pending_political_secret(), Some((index, 1, 0)));
+    game.resolve_political_secret(1, true).unwrap();
+    assert_eq!(game.pending_veto(), Some(2));
+    assert!(game.political_secret_blocks(0));
+    game.resolve_veto(&board, &state, 2, true).unwrap();
+    assert_eq!(
+        game.agenda.session.as_ref().unwrap().card.alias,
+        second.alias
+    );
+    assert!(game.agenda.discard.iter().any(|c| c.alias == first.alias));
+    assert_eq!(game.notes[index].holder, 0);
+    assert!(!game.notes[index].in_play);
+    assert!(!game.political_secret_blocks(0));
+    assert!(!game.players[2].actions.iter().any(|c| c.alias == "veto"));
+    assert_eq!(game.pending_quash(), Some(0));
 }
 
 #[test]
