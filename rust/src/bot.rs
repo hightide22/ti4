@@ -446,6 +446,7 @@ impl Bot {
                 ResolutionChoice::CommanderTradeGood { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Summit { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::InsiderInformation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::RiderCommands { count, .. } => {
                     ResolutionDecision::Allocation(crate::game::Allocation {
                         tactical: (*count).min(game.reinforcements(state, seat) as u8),
@@ -1094,7 +1095,7 @@ impl Bot {
                         .max_by_key(|&s| game.players[s].points)
                         .map(|s| format!("player:{s}"));
                     let prediction = card.and_then(|c| {
-                        let choice = if c == "hack" {
+                        let choice = if c == "hack" || c == "insider" {
                             Some("")
                         } else if c == "assassin" {
                             target.as_deref()

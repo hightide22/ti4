@@ -1588,6 +1588,13 @@ impl PlayUi {
                             rows.push(row("Keep Summit", Op::DirectivePlace(false)));
                             format!("Seat {} | Start of strategy phase", seat + 1)
                         }
+                        ResolutionChoice::InsiderInformation { cards, .. } => {
+                            for card in cards {
+                                rows.push(row(card.name.clone(), Op::ReadOnly));
+                            }
+                            rows.push(row("Close private view", Op::DirectivePlace(true)));
+                            format!("Seat {} | Insider Information", seat + 1)
+                        }
                     }
                 } else {
                     "Agenda directive".into()
@@ -4138,7 +4145,7 @@ impl PlayUi {
                 }
             }
             Op::ChooseRider(alias) => {
-                if alias == "hack" {
+                if alias == "hack" || alias == "insider" {
                     if let Some(seat) = game.pending_action_rider() {
                         match game.play_action_rider(state, seat, Some((&alias, ""))) {
                             Ok(()) => self.mode(Mode::Idle),
@@ -4907,7 +4914,12 @@ impl PlayUi {
                     if matches!(
                         self.mode,
                         Mode::StartingSecret | Mode::DiscardSecret | Mode::DiscardAction
-                    ) {
+                    ) || (matches!(self.mode, Mode::Directive)
+                        && matches!(
+                            game.pending_resolution(),
+                            Some(ti4_core::resolution::ResolutionChoice::InsiderInformation { .. })
+                        ))
+                    {
                         screen_width() * 0.50
                     } else {
                         screen_width() - 48.0
@@ -4960,6 +4972,36 @@ impl PlayUi {
                 }
                 draw_text(&line, x, y, 18.0, LIGHTGRAY);
                 draw_text(&card.phase, x, y + 32.0, 18.0, SKYBLUE);
+            }
+        }
+        if matches!(self.mode, Mode::Directive) {
+            if let Some(ti4_core::resolution::ResolutionChoice::InsiderInformation {
+                cards, ..
+            }) = game.pending_resolution()
+            {
+                if let Some(card) = cards.get(self.cursor) {
+                    let x = screen_width() * 0.55;
+                    let text = format!("{}  {}", card.text1, card.text2);
+                    let mut line = String::new();
+                    let mut y = 130.0;
+                    for word in text.split_whitespace() {
+                        let next = if line.is_empty() {
+                            word.to_owned()
+                        } else {
+                            format!("{line} {word}")
+                        };
+                        if !line.is_empty()
+                            && measure_text(&next, None, 18, 1.0).width > screen_width() - x - 28.0
+                        {
+                            draw_text(&line, x, y, 18.0, LIGHTGRAY);
+                            y += 23.0;
+                            line = word.to_owned();
+                        } else {
+                            line = next;
+                        }
+                    }
+                    draw_text(&line, x, y, 18.0, LIGHTGRAY);
+                }
             }
         }
         if matches!(self.mode, Mode::Agenda) {

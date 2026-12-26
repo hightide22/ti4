@@ -67,6 +67,10 @@ pub enum ResolutionChoice {
     Summit {
         seat: Seat,
     },
+    InsiderInformation {
+        seat: Seat,
+        cards: Vec<crate::agenda::Card>,
+    },
     FreeResearch {
         seat: Seat,
         remaining: u8,
@@ -223,6 +227,7 @@ impl ResolutionChoice {
             | Self::CommanderTradeGood { seat, .. }
             | Self::CommanderActionCard { seat }
             | Self::Summit { seat }
+            | Self::InsiderInformation { seat, .. }
             | Self::FreeResearch { seat, .. }
             | Self::DestroyInSystem { seat, .. }
             | Self::RedistributionChoose { seat, .. }
@@ -406,6 +411,9 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::InsiderInformation { .. }, ResolutionDecision::Place(true)) => {
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::Summit { .. }, ResolutionDecision::Place(play)) => {
                 if play {
                     if !game.can_play_actions(seat) {

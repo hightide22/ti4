@@ -231,6 +231,7 @@ async fn main() {
     let censure_smoke = args.iter().any(|a| a == "--censure-smoke-test");
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let summit_smoke = args.iter().any(|a| a == "--summit-smoke-test");
+    let insider_smoke = args.iter().any(|a| a == "--insider-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -372,6 +373,7 @@ async fn main() {
         || secret_smoke
         || card_smoke
         || summit_smoke
+        || insider_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -4967,6 +4969,25 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if insider_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Insider smoke test needs a game");
+                let cards = g.agenda.deck.iter().rev().take(3).cloned().collect();
+                g.resolutions.push_back(
+                    ti4_core::resolution::ResolutionChoice::InsiderInformation { seat: 0, cards },
+                );
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-insider-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

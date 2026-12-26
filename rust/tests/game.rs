@@ -30,7 +30,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
         .unwrap()
         .clone();
     for card in &mut decks.actions {
-        if matches!(card.alias.as_str(), "assassin" | "hack")
+        if matches!(card.alias.as_str(), "assassin" | "hack" | "insider")
             || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -5330,6 +5330,62 @@ fn hack_election_moves_its_owner_to_the_end_without_restoring_a_vote() {
         Some(&first)
     );
     assert!(game.players[first].actions.is_empty());
+}
+
+#[test]
+fn insider_information_reveals_the_next_three_agendas_without_changing_the_deck() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    enter_agenda(&board, &mut state, &mut game);
+    for player in &mut game.players {
+        player.faction = "sol".into();
+        player.actions.clear();
+    }
+    game.players[0].actions.push(rider_card("insider"));
+    let expected: Vec<_> = game
+        .agenda
+        .deck
+        .iter()
+        .rev()
+        .take(3)
+        .map(|c| c.alias.clone())
+        .collect();
+    assert_eq!(expected.len(), 3);
+    game.play_action_rider(&state, 0, Some(("insider", "")))
+        .unwrap();
+    let Some(ResolutionChoice::InsiderInformation { seat, cards }) = game.pending_resolution()
+    else {
+        panic!("Expected private agenda view");
+    };
+    assert_eq!(*seat, 0);
+    assert_eq!(
+        cards.iter().map(|c| c.alias.clone()).collect::<Vec<_>>(),
+        expected
+    );
+    assert_eq!(
+        game.agenda
+            .deck
+            .iter()
+            .rev()
+            .take(3)
+            .map(|c| c.alias.clone())
+            .collect::<Vec<_>>(),
+        expected
+    );
+    assert!(game.pending_action_rider().is_none());
+    assert!(game
+        .cast_vote(&mut state, &board, 0, None, &Default::default())
+        .is_err());
+    assert!(game
+        .resolve_choice(&mut state, &board, 1, ResolutionDecision::Place(true))
+        .is_err());
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(game.pending_resolution().is_none());
+    assert!(game.players[0].actions.is_empty());
+    assert!(game.agenda.session.as_ref().unwrap().order.contains(&0));
 }
 
 #[test]

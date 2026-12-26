@@ -454,7 +454,7 @@ impl Game {
             .actions
             .iter()
             .filter(|c| {
-                matches!(c.alias.as_str(), "assassin" | "hack")
+                matches!(c.alias.as_str(), "assassin" | "hack" | "insider")
                     || RiderKind::from_alias(&c.alias).is_some_and(|kind| {
                         !self.agenda.session.as_ref().is_some_and(|session| {
                             session.action_riders.iter().any(|rider| rider.kind == kind)
@@ -466,7 +466,8 @@ impl Game {
     }
 
     pub fn pending_action_rider(&self) -> Option<Seat> {
-        if self.pending_quash().is_some()
+        if self.pending_resolution().is_some()
+            || self.pending_quash().is_some()
             || self.pending_political_secret().is_some()
             || self.pending_galactic_threat().is_some()
             || self.pending_keleres_rider().is_some()
@@ -502,6 +503,19 @@ impl Game {
             .position(|&s| s == seat)
             .map_or(0, |i| (i + 1) % order.len());
         if let Some((alias, outcome)) = choice {
+            if alias == "insider" {
+                if !self.action_rider_cards(seat).iter().any(|a| a == alias) {
+                    return Err("Action card unavailable");
+                }
+                let cards = self.agenda.deck.iter().rev().take(3).cloned().collect();
+                self.discard_played_action(seat, alias)?;
+                let session = self.agenda.session.as_mut().unwrap();
+                session.rider_passed.clear();
+                session.rider_cursor = next_cursor;
+                self.resolutions
+                    .push_front(ResolutionChoice::InsiderInformation { seat, cards });
+                return Ok(());
+            }
             if alias == "hack" {
                 if !self.action_rider_cards(seat).iter().any(|a| a == alias) {
                     return Err("Action card unavailable");
@@ -1515,6 +1529,9 @@ impl Game {
         bonus: u8,
         xander: u16,
     ) -> Result<(), &'static str> {
+        if self.pending_resolution().is_some() {
+            return Err("Resolve pending effects first");
+        }
         if self.pending_quash().is_some() {
             return Err("Resolve Quash first");
         }
