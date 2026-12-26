@@ -164,6 +164,7 @@ const ACTION_DECK: &[&str] = &[
     "rally",
     "harness",
     "counterstroke",
+    "counterstroke2",
     "fsb",
     "nav_suite",
     "assassin",
@@ -1495,6 +1496,24 @@ impl Game {
                     seat,
                     system: target,
                 });
+        }
+        if let Some(tokens) = state.tokens.get(&target) {
+            for &owner in tokens {
+                if owner != seat
+                    && self.can_play_actions(owner)
+                    && self.players[owner]
+                        .actions
+                        .iter()
+                        .any(|c| c.name == "Counterstroke")
+                {
+                    self.resolutions.push_back(
+                        crate::resolution::ResolutionChoice::Counterstroke {
+                            seat: owner,
+                            system: target,
+                        },
+                    );
+                }
+            }
         }
         if self.pending_resolution().is_some() {
             activation.lock_cancel();

@@ -227,6 +227,7 @@ async fn main() {
     let vote_card_smoke = args.iter().any(|a| a == "--vote-card-smoke-test");
     let infiltrate_smoke = args.iter().any(|a| a == "--infiltrate-smoke-test");
     let reparations_smoke = args.iter().any(|a| a == "--reparations-smoke-test");
+    let counterstroke_smoke = args.iter().any(|a| a == "--counterstroke-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -349,6 +350,7 @@ async fn main() {
         || vote_card_smoke
         || infiltrate_smoke
         || reparations_smoke
+        || counterstroke_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -5363,6 +5365,39 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-investments-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if counterstroke_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Counterstroke smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "counterstroke".into(),
+                    name: "Counterstroke".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "codex1".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::Counterstroke {
+                        seat: 0,
+                        system: board.tiles().next().unwrap().position,
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-counterstroke-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

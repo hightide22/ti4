@@ -17,6 +17,10 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    Counterstroke {
+        seat: Seat,
+        system: Hex,
+    },
     PoliticalStability {
         seat: Seat,
     },
@@ -48,6 +52,7 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::Counterstroke { .. } => "Counterstroke",
             Self::PoliticalStability { .. } => "Political Stability",
             Self::Investments { .. } => "Manipulate Investments",
             Self::DiplomaticPressure { .. } => "Diplomatic Pressure",
@@ -60,6 +65,10 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    Counterstroke {
+        seat: Seat,
+        system: Hex,
+    },
     Reparations {
         seat: Seat,
         conqueror: Seat,
@@ -325,7 +334,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::Reparations { seat, .. }
+            Self::Counterstroke { seat, .. }
+            | Self::Reparations { seat, .. }
             | Self::ReparationsExhaust { seat, .. }
             | Self::Infiltrate { seat, .. }
             | Self::AgendaVoteCard { seat, .. }
@@ -467,6 +477,17 @@ impl Game {
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::Counterstroke { seat, system } => {
+                let tokens = state
+                    .tokens
+                    .get_mut(&system)
+                    .ok_or("Command token is no longer on the board")?;
+                if !tokens.remove(&seat) {
+                    return Err("Command token is no longer on the board");
+                }
+                *state.reserves.entry(seat).or_default() += 1;
+                Ok(())
+            }
             ReactionEffect::PoliticalStability { seat } => self.turns.retain_strategy_cards(seat),
             ReactionEffect::Investments { placements } => {
                 for (card, amount) in placements {
@@ -666,6 +687,36 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::Counterstroke { system, .. }, ResolutionDecision::Place(play)) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    if !next
+                        .tokens
+                        .get(&system)
+                        .is_some_and(|tokens| tokens.contains(&seat))
+                    {
+                        return Err("Command token is no longer on the board");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Counterstroke")
+                        .ok_or("Counterstroke not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::Counterstroke { seat, system },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
             (ResolutionChoice::Reparations { conqueror, .. }, ResolutionDecision::Place(play)) => {
                 if play {
                     if !game.can_play_actions(seat) {

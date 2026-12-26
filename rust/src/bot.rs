@@ -229,7 +229,9 @@ impl Bot {
                             .map(|c| (c.alias.clone(), amount)),
                     )
                 }
-                ResolutionChoice::Reparations { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::Counterstroke { .. } | ResolutionChoice::Reparations { .. } => {
+                    ResolutionDecision::Place(true)
+                }
                 ResolutionChoice::ReparationsExhaust { conqueror, .. } => {
                     let (system, planet) = game
                         .directive_exhaust_targets(state, *conqueror)
@@ -1771,6 +1773,15 @@ impl Bot {
                 else {
                     continue;
                 };
+                // This speculative activation cannot complete while another player's
+                // Counterstroke decision is pending.
+                if next_game
+                    .resolutions
+                    .iter()
+                    .any(|choice| matches!(choice, ResolutionChoice::Counterstroke { .. }))
+                {
+                    continue;
+                }
                 while let Some(ResolutionChoice::ArborecCommander { seat, .. }) =
                     next_game.pending_resolution()
                 {

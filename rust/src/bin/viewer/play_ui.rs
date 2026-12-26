@@ -910,6 +910,16 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::Counterstroke { system, .. } => {
+                            rows.push(row("Play Counterstroke", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Counterstroke", Op::DirectivePlace(false)));
+                            format!(
+                                "Seat {} | Counterstroke in {},{}",
+                                seat + 1,
+                                system.q,
+                                system.r
+                            )
+                        }
                         ResolutionChoice::Reparations { conqueror, .. } => {
                             rows.push(row("Play Reparations", Op::DirectivePlace(true)));
                             rows.push(row("Keep Reparations", Op::DirectivePlace(false)));

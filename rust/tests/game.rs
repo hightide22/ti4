@@ -1,6 +1,88 @@
 mod common;
 
 #[test]
+fn counterstroke_returns_the_token_to_tactics_unless_sabotaged() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let owner = (0..game.players.len()).find(|&s| s != actor).unwrap();
+    let saboteur = (0..game.players.len())
+        .find(|&s| s != actor && s != owner)
+        .unwrap();
+    let system = board
+        .tiles()
+        .map(|t| t.position)
+        .find(|h| {
+            !state
+                .tokens
+                .get(h)
+                .is_some_and(|tokens| tokens.contains(&actor))
+        })
+        .unwrap();
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "codex1".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[owner]
+        .actions
+        .push(card("counterstroke", "Counterstroke"));
+    game.players[saboteur]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    state.tokens.entry(system).or_default().insert(owner);
+    let reserve = state.reserves[&owner];
+    let _activation = game.activate(&mut state, &board, system).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::Counterstroke { seat, system: h }) if *seat == owner && *h == system)
+    );
+    let mut canceled_game = game.clone();
+    let mut canceled_state = state.clone();
+    canceled_game
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            owner,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled_game
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            saboteur,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(canceled_state.tokens[&system].contains(&owner));
+    assert_eq!(canceled_state.reserves[&owner], reserve);
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        saboteur,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    assert!(!state.tokens[&system].contains(&owner));
+    assert!(state.tokens[&system].contains(&actor));
+    assert_eq!(state.reserves[&owner], reserve + 1);
+}
+
+#[test]
 fn reparations_exhausts_an_opponent_planet_and_readies_a_friendly_one() {
     use ti4_core::{
         game::Card,
@@ -360,6 +442,8 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "infiltrate"
                 | "infiltrate2"
                 | "reparations"
+                | "counterstroke"
+                | "counterstroke2"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
