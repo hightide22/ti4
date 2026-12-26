@@ -167,6 +167,7 @@ pub struct Activation {
     invasion_cards_open: bool,
     ceasefire: Option<usize>,
     foresight_checked: bool,
+    movement_agent_checked: bool,
     irreversible: bool,
     fleet_check: bool,
 }
@@ -255,6 +256,7 @@ impl TacticalState {
             invasion_cards_open: false,
             ceasefire: None,
             foresight_checked: false,
+            movement_agent_checked: false,
             irreversible: false,
             fleet_check: false,
         })
@@ -683,6 +685,19 @@ impl Activation {
             return false;
         }
         self.foresight_checked = true;
+        self.moved.iter().any(|id| {
+            self.before.units.get(id).is_some_and(|u| {
+                u.owner == self.owner
+                    && u.kind.is_ship()
+                    && matches!(u.location, Location::Space(h) if h != self.target)
+            })
+        })
+    }
+    pub(crate) fn check_movement_agent(&mut self) -> bool {
+        if self.movement_agent_checked {
+            return false;
+        }
+        self.movement_agent_checked = true;
         self.moved.iter().any(|id| {
             self.before.units.get(id).is_some_and(|u| {
                 u.owner == self.owner

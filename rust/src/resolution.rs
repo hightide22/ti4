@@ -129,6 +129,10 @@ pub enum ResolutionChoice {
         target: Seat,
         system: Hex,
     },
+    EmpyreanAgent {
+        seat: Seat,
+        target: Seat,
+    },
     SardakkInfantry {
         seat: Seat,
         system: Hex,
@@ -242,6 +246,7 @@ impl ResolutionChoice {
             | Self::RemoveExcessCargo { seat, .. }
             | Self::NaazAgent { seat, .. }
             | Self::SardakkAgent { seat, .. }
+            | Self::EmpyreanAgent { seat, .. }
             | Self::SardakkInfantry { seat, .. }
             | Self::YssarilShow { seat, .. }
             | Self::YssarilChoice { seat, .. }
@@ -753,6 +758,26 @@ impl Game {
                     }
                 }
                 game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::EmpyreanAgent { target, .. },
+                ResolutionDecision::Place(use_agent),
+            ) => {
+                if use_agent {
+                    if game.exhausted_agents.contains(&seat) || !game.can_use_faction_ability(seat)
+                    {
+                        return Err("Acamar unavailable");
+                    }
+                    game.exhausted_agents.insert(seat);
+                }
+                game.resolutions.pop_front();
+                if use_agent && game.reinforcements(&next, target) > 0 {
+                    game.resolutions
+                        .push_front(ResolutionChoice::RiderCommands {
+                            seat: target,
+                            count: 1,
+                        });
+                }
             }
             (
                 ResolutionChoice::SardakkAgent { target, system, .. },

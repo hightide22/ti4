@@ -1757,7 +1757,7 @@ impl Game {
     pub fn finish_tactical(
         &mut self,
         state: &mut TacticalState,
-        activation: Activation,
+        mut activation: Activation,
     ) -> Result<(), &'static str> {
         if state.fleet_violation().is_some() {
             return Err("Return excess ships before finishing the tactical action");
@@ -1772,6 +1772,7 @@ impl Game {
         }
         self.turns
             .complete_action(state.technology.has(self.turns.active(), "fl"))?;
+        self.open_empyrean_agent(state, &mut activation);
         let activation_target = activation.target();
         let new_planets = activation.newly_controlled(state);
         let gained_planets = activation.gained_control(state);

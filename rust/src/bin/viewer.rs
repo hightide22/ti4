@@ -233,6 +233,7 @@ async fn main() {
     let card_smoke = args.iter().any(|a| a == "--activation-card-smoke-test");
     let summit_smoke = args.iter().any(|a| a == "--summit-smoke-test");
     let insider_smoke = args.iter().any(|a| a == "--insider-smoke-test");
+    let acamar_smoke = args.iter().any(|a| a == "--acamar-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -376,6 +377,7 @@ async fn main() {
         || card_smoke
         || summit_smoke
         || insider_smoke
+        || acamar_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -1082,6 +1084,12 @@ async fn main() {
                     .is_some_and(|g| g.check_movement_capacity(&tactical, seat))
                 {
                     notice = "Remove excess units before continuing".into();
+                } else if game
+                    .as_mut()
+                    .is_some_and(|g| g.open_empyrean_agent(&tactical, a))
+                {
+                    activation_locked = true;
+                    notice = "Resolve Acamar before space cannon".into();
                 } else if game
                     .as_mut()
                     .is_some_and(|g| g.open_foresight(&tactical, &board, a))
@@ -4971,6 +4979,26 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if acamar_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Acamar smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::EmpyreanAgent {
+                        seat: 0,
+                        target: 1,
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-acamar-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

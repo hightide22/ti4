@@ -8789,6 +8789,67 @@ fn naalu_foresight_moves_ships_and_cargo_before_combat() {
 }
 
 #[test]
+fn acamar_triggers_once_after_movement_into_a_system_without_planets() {
+    use ti4_core::{
+        hex::Hex,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((_, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let agent = (active + 1) % game.players.len();
+    game.players[agent].faction = "empyrean".into();
+    let board =
+        Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"}]}"#).unwrap();
+    let origin = Hex { q: 0, r: 0 };
+    let target = Hex { q: 1, r: 0 };
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 90000;
+    ship.owner = active;
+    ship.location = Location::Space(origin);
+    state.units.clear();
+    state.units.insert(ship.id, ship);
+    state.tokens.clear();
+    state.terrain.clear();
+    state.planets.remove(&target);
+    let mut activation = game.activate(&mut state, &board, target).unwrap();
+    let abilities = state.technology.movement(active);
+    state
+        .move_ship(&board, &mut activation, 90000, &[], &abilities, false)
+        .unwrap();
+    assert!(game.open_empyrean_agent(&state, &mut activation));
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::EmpyreanAgent { seat, target }) if *seat == agent && *target == active)
+    );
+    game.resolve_choice(&mut state, &board, agent, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::RiderCommands { seat, count: 1 }) if *seat == active)
+    );
+    game.resolve_choice(
+        &mut state,
+        &board,
+        active,
+        ResolutionDecision::Allocation(ti4_core::game::Allocation {
+            tactical: 1,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(!game.open_empyrean_agent(&state, &mut activation));
+    game.finish_tactical(&mut state, activation).unwrap();
+    assert!(game.pending_resolution().is_none());
+}
+
+#[test]
 fn yin_devotion_sacrifices_a_ship_and_allows_sustain() {
     use ti4_core::{
         combat::{Battle, Outcome},

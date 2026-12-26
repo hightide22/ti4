@@ -1588,6 +1588,11 @@ impl PlayUi {
                             rows.push(row("Keep Summit", Op::DirectivePlace(false)));
                             format!("Seat {} | Start of strategy phase", seat + 1)
                         }
+                        ResolutionChoice::EmpyreanAgent { target, .. } => {
+                            rows.push(row("Exhaust Acamar", Op::DirectivePlace(true)));
+                            rows.push(row("Decline", Op::DirectivePlace(false)));
+                            format!("Seat {} | Acamar for seat {}", seat + 1, target + 1)
+                        }
                         ResolutionChoice::InsiderInformation { cards, .. } => {
                             for card in cards {
                                 rows.push(row(card.name.clone(), Op::ReadOnly));

@@ -11,6 +11,37 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    /// Offer Acamar after ships move into a system without planets.
+    pub fn open_empyrean_agent(
+        &mut self,
+        state: &TacticalState,
+        activation: &mut Activation,
+    ) -> bool {
+        if !activation.check_movement_agent()
+            || state
+                .planets
+                .get(&activation.target())
+                .is_some_and(|p| !p.is_empty())
+        {
+            return false;
+        }
+        let target = self.turns.active();
+        let Some(seat) = self.players.iter().enumerate().find_map(|(seat, p)| {
+            (p.faction == "empyrean"
+                && !self.exhausted_agents.contains(&seat)
+                && self.can_use_faction_ability(seat))
+            .then_some(seat)
+        }) else {
+            return false;
+        };
+        if self.reinforcements(state, target) == 0 {
+            return false;
+        }
+        self.resolutions
+            .push_back(crate::resolution::ResolutionChoice::EmpyreanAgent { seat, target });
+        true
+    }
+
     /// Resolve effects triggered by the outcome before the battle is applied.
     pub fn record_combat_end(&mut self, state: &TacticalState, board: &Board, battle: &Battle) {
         self.record_combat_secrets(state, board, battle);
