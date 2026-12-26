@@ -3088,6 +3088,45 @@ fn transactions_convert_commodities_and_validate_before_transfer() {
 }
 
 #[test]
+fn transactions_exchange_relic_fragments_atomically() {
+    use ti4_core::{exploration::Card, game::TradeOffer};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let active = game.turns.active();
+    let partner = (active + 1) % game.players.len();
+    game.players[partner].faction = "hacan".into();
+    let fragment = |name: &str| Card {
+        id: name.into(),
+        name: name.into(),
+        trait_name: name.into(),
+        resolution: "fragment".into(),
+        text: String::new(),
+    };
+    game.exploration
+        .fragments
+        .insert(active, vec![fragment("cultural"), fragment("industrial")]);
+    game.exploration
+        .fragments
+        .insert(partner, vec![fragment("hazardous")]);
+    let mut offer = TradeOffer {
+        partner,
+        give_fragments: [1].into(),
+        take_fragments: [0].into(),
+        ..Default::default()
+    };
+    offer.give_fragments.insert(2);
+    assert!(game.trade(&mut state, &board, offer.clone()).is_err());
+    assert_eq!(game.exploration.fragments[&active].len(), 2);
+    offer.give_fragments.remove(&2);
+    game.trade(&mut state, &board, offer).unwrap();
+    assert_eq!(game.exploration.fragments[&active][0].name, "cultural");
+    assert_eq!(game.exploration.fragments[&active][1].name, "hazardous");
+    assert_eq!(game.exploration.fragments[&partner][0].name, "industrial");
+}
+
+#[test]
 fn support_for_the_throne_enters_play_and_returns_on_activation() {
     use ti4_core::{game::TradeOffer, tactical::Location};
     let Some((board, mut state, mut game)) = setup() else {

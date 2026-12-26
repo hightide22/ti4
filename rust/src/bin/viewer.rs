@@ -4360,6 +4360,15 @@ async fn main() {
                 let active = g.turns.active();
                 let partner = (active + 1) % g.players.len();
                 g.players[active].faction = "hacan".into();
+                g.exploration.fragments.entry(active).or_default().push(
+                    ti4_core::exploration::Card {
+                        id: "smoke_fragment".into(),
+                        name: "Cultural Fragment".into(),
+                        trait_name: "CULTURAL".into(),
+                        resolution: "fragment".into(),
+                        text: String::new(),
+                    },
+                );
                 play.show_trade(partner);
             }
             if frames == 12 {

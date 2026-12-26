@@ -222,6 +222,12 @@ impl Game {
                 return Err("A promissory note is unavailable");
             }
         }
+        for (indices, holder) in [(&offer.give_fragments, a), (&offer.take_fragments, b)] {
+            let count = self.exploration.fragments.get(&holder).map_or(0, Vec::len);
+            if indices.iter().any(|&i| i >= count) {
+                return Err("A relic fragment is unavailable");
+            }
+        }
         let ga = *state.production.trade_goods.get(&a).unwrap_or(&0);
         let gb = *state.production.trade_goods.get(&b).unwrap_or(&0);
         if ga < offer.give_goods
@@ -234,6 +240,8 @@ impl Game {
         if !cards
             && offer.give_notes.is_empty()
             && offer.take_notes.is_empty()
+            && offer.give_fragments.is_empty()
+            && offer.take_fragments.is_empty()
             && offer.give_goods == 0
             && offer.take_goods == 0
             && offer.give_commodities == 0
@@ -274,6 +282,34 @@ impl Game {
         }
         self.players[a].actions.extend(received_a);
         self.players[b].actions.extend(received_b);
+        let mut fragments_a = Vec::new();
+        let mut fragments_b = Vec::new();
+        for (holder, selected, received) in [
+            (a, &offer.give_fragments, &mut fragments_b),
+            (b, &offer.take_fragments, &mut fragments_a),
+        ] {
+            if let Some(cards) = self.exploration.fragments.get_mut(&holder) {
+                let mut kept = Vec::new();
+                for (i, card) in std::mem::take(cards).into_iter().enumerate() {
+                    if selected.contains(&i) {
+                        received.push(card);
+                    } else {
+                        kept.push(card);
+                    }
+                }
+                *cards = kept;
+            }
+        }
+        self.exploration
+            .fragments
+            .entry(a)
+            .or_default()
+            .extend(fragments_a);
+        self.exploration
+            .fragments
+            .entry(b)
+            .or_default()
+            .extend(fragments_b);
         self.queue_action_limit(a);
         self.queue_action_limit(b);
         for &index in &offer.give_notes {

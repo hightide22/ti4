@@ -133,6 +133,7 @@ enum Op {
     TradeAmount(u8, i8),
     TradeCard(bool, usize),
     TradeNote(bool, usize),
+    TradeFragment(bool, usize),
     TradeAgreement(bool),
     ResearchAgreement(bool),
     CyberneticEnhancements(bool),
@@ -1755,6 +1756,24 @@ impl PlayUi {
                                     game.players[note.owner].faction
                                 ),
                                 Op::TradeNote(give, i),
+                            ));
+                        }
+                    }
+                }
+                for (give, seat, selected) in [
+                    (true, a, &offer.give_fragments),
+                    (false, b, &offer.take_fragments),
+                ] {
+                    if let Some(cards) = game.exploration.fragments.get(&seat) {
+                        for (i, card) in cards.iter().enumerate() {
+                            rows.push(row(
+                                format!(
+                                    "{} {} fragment: {}",
+                                    mark(selected.contains(&i)),
+                                    if give { "Give" } else { "Receive" },
+                                    card.trait_name
+                                ),
+                                Op::TradeFragment(give, i),
                             ));
                         }
                     }
@@ -3901,6 +3920,16 @@ impl PlayUi {
                 notes.clear();
                 if !was_selected {
                     notes.insert(index);
+                }
+            }
+            Op::TradeFragment(give, index) => {
+                let fragments = if give {
+                    &mut self.form.trade.give_fragments
+                } else {
+                    &mut self.form.trade.take_fragments
+                };
+                if !fragments.remove(&index) {
+                    fragments.insert(index);
                 }
             }
             Op::TradeAgreement(play) => {

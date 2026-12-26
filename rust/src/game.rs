@@ -264,6 +264,10 @@ pub struct TradeOffer {
     pub give_notes: BTreeSet<usize>,
     #[serde(default)]
     pub take_notes: BTreeSet<usize>,
+    #[serde(default)]
+    pub give_fragments: BTreeSet<usize>,
+    #[serde(default)]
+    pub take_fragments: BTreeSet<usize>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
