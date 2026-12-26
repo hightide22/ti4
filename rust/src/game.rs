@@ -167,6 +167,7 @@ const ACTION_DECK: &[&str] = &[
     "counterstroke2",
     "decoy",
     "disgrace",
+    "coup",
     "confusing",
     "confounding",
     "deadly_plot",
@@ -2406,6 +2407,37 @@ impl Game {
             return Err("Strategic action unavailable");
         }
         let owner = self.turns.active();
+        let mut turns = self.turns.clone();
+        turns.use_strategy(card, state.technology.has(owner, "fl"))?;
+        let responders: Vec<_> = (1..self.players.len())
+            .map(|offset| (owner + offset) % self.players.len())
+            .filter(|&s| {
+                self.can_play_actions(s)
+                    && self.players[s]
+                        .actions
+                        .iter()
+                        .any(|c| c.name == "Coup d'Etat")
+            })
+            .collect();
+        if let Some((&seat, remaining)) = responders.split_first() {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::Coup {
+                    seat,
+                    actor: owner,
+                    card,
+                    remaining: remaining.to_vec(),
+                });
+            return Ok(());
+        }
+        self.commit_strategy_start(state, card)
+    }
+
+    pub(crate) fn commit_strategy_start(
+        &mut self,
+        state: &TacticalState,
+        card: u8,
+    ) -> Result<(), &'static str> {
+        let owner = self.turns.active();
         self.turns
             .use_strategy(card, state.technology.has(owner, "fl"))?;
         self.agency_supply_used.clear();
@@ -4635,6 +4667,14 @@ impl Game {
     ) -> Result<(), &'static str> {
         let seat = self.turns.active();
         self.turns.end_turn()?;
+        self.after_end_turn(state, seat)
+    }
+
+    pub(crate) fn after_end_turn(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+    ) -> Result<(), &'static str> {
         self.agency_supply_used.clear();
         if state.technology.has(seat, "bs")
             && !state.technology.exhausted.contains(&(seat, "bs".into()))

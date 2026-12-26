@@ -233,6 +233,7 @@ impl Bot {
                 ResolutionChoice::LegalText { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::LegalTextPlayer { .. } => ResolutionDecision::Player(seat),
                 ResolutionChoice::PublicDisgrace { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::Coup { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyOperation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyPlanet { system, .. } => game
                     .decoy_planets(state, seat, *system)

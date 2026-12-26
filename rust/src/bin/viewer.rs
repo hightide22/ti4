@@ -230,6 +230,7 @@ async fn main() {
     let counterstroke_smoke = args.iter().any(|a| a == "--counterstroke-smoke-test");
     let decoy_smoke = args.iter().any(|a| a == "--decoy-smoke-test");
     let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
+    let coup_smoke = args.iter().any(|a| a == "--coup-smoke-test");
     let legal_text_smoke = args.iter().any(|a| a == "--legal-text-smoke-test");
     let invasion_reaction_smoke = args.iter().any(|a| a == "--invasion-reaction-smoke-test");
     let deadly_plot_smoke = args.iter().any(|a| a == "--deadly-plot-smoke-test");
@@ -358,6 +359,7 @@ async fn main() {
         || counterstroke_smoke
         || decoy_smoke
         || disgrace_smoke
+        || coup_smoke
         || legal_text_smoke
         || invasion_reaction_smoke
         || deadly_plot_smoke
@@ -5460,6 +5462,36 @@ async fn main() {
                         .join("rust-legal-text-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if coup_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Coup smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "coup".into(),
+                    name: "Coup d'Etat".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::Coup {
+                        seat: 0,
+                        actor: 1,
+                        card: 1,
+                        remaining: Vec::new(),
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-coup-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

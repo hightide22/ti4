@@ -37,6 +37,11 @@ pub enum ReactionEffect {
         card: u8,
         recipient: Seat,
     },
+    Coup {
+        actor: Seat,
+        card: u8,
+        remaining: Vec<Seat>,
+    },
     DecoyOperation {
         seat: Seat,
         system: Hex,
@@ -86,6 +91,7 @@ impl ReactionEffect {
                 confusing: false, ..
             } => "Confounding Legal Text",
             Self::PublicDisgrace { .. } => "Public Disgrace",
+            Self::Coup { .. } => "Coup d'Etat",
             Self::DecoyOperation { .. } => "Decoy Operation",
             Self::Counterstroke { .. } => "Counterstroke",
             Self::PoliticalStability { .. } => "Political Stability",
@@ -133,6 +139,12 @@ pub enum ResolutionChoice {
         chooser: Seat,
         card: u8,
         recipient: Seat,
+        remaining: Vec<Seat>,
+    },
+    Coup {
+        seat: Seat,
+        actor: Seat,
+        card: u8,
         remaining: Vec<Seat>,
     },
     DecoyOperation {
@@ -426,6 +438,7 @@ impl ResolutionChoice {
             | Self::LegalText { seat, .. }
             | Self::LegalTextPlayer { seat }
             | Self::PublicDisgrace { seat, .. }
+            | Self::Coup { seat, .. }
             | Self::DecoyOperation { seat, .. }
             | Self::DecoyPlanet { seat, .. }
             | Self::DecoyUnit { seat, .. }
@@ -683,6 +696,13 @@ impl Game {
                 }
                 self.blocked_draft_cards.insert(card);
                 Ok(())
+            }
+            ReactionEffect::Coup { actor, .. } => {
+                if self.turns.active() != actor {
+                    return Err("Strategic action actor changed");
+                }
+                self.turns.end_canceled_action()?;
+                self.after_end_turn(state, actor)
             }
             ReactionEffect::DecoyOperation { seat, system } => {
                 if !self.decoy_planets(state, seat, system).is_empty() {
@@ -1074,6 +1094,52 @@ impl Game {
                     .ok_or("No pending election")?;
                 pending.0 = format!("player:{elected}");
                 game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::Coup {
+                    actor,
+                    card,
+                    mut remaining,
+                    ..
+                },
+                ResolutionDecision::Place(play),
+            ) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Coup d'Etat")
+                        .ok_or("Coup d'Etat not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::Coup {
+                            actor,
+                            card,
+                            remaining,
+                        },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                    if remaining.is_empty() {
+                        game.commit_strategy_start(&next, card)?;
+                    } else {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions.push_front(ResolutionChoice::Coup {
+                            seat: next_seat,
+                            actor,
+                            card,
+                            remaining,
+                        });
+                    }
+                }
             }
             (
                 ResolutionChoice::PublicDisgrace {
@@ -1554,6 +1620,23 @@ impl Game {
                     } = effect
                     {
                         game.commit_strategy_pick(card, recipient)?;
+                    } else if let ReactionEffect::Coup {
+                        actor,
+                        card,
+                        mut remaining,
+                    } = effect
+                    {
+                        if remaining.is_empty() {
+                            game.commit_strategy_start(&next, card)?;
+                        } else {
+                            let next_seat = remaining.remove(0);
+                            game.resolutions.push_front(ResolutionChoice::Coup {
+                                seat: next_seat,
+                                actor,
+                                card,
+                                remaining,
+                            });
+                        }
                     } else if let ReactionEffect::DeadlyPlot { mut remaining, .. } = effect {
                         if !remaining.is_empty() {
                             let next_seat = remaining.remove(0);

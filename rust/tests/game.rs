@@ -479,6 +479,78 @@ fn hel_titans_participate_in_ground_combat_and_block_planet_control() {
 }
 
 #[test]
+fn coup_ends_the_turn_without_exhausting_the_strategy_card() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let actor = game.turns.active();
+    let owner = (0..game.players.len()).find(|&s| s != actor).unwrap();
+    let saboteur = (0..game.players.len())
+        .find(|&s| s != actor && s != owner)
+        .unwrap();
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[owner]
+        .actions
+        .push(card("coup", "Coup d'Etat"));
+    game.players[saboteur]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    game.start_strategy(&state, 1).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::Coup { seat, .. }) if *seat == owner)
+    );
+    assert!(!game.turns.used(actor, 1));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            owner,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            saboteur,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(canceled.turns.used(actor, 1));
+    assert_eq!(canceled.strategy.as_ref().unwrap().card, 1);
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        saboteur,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    assert!(!game.turns.used(actor, 1));
+    assert!(!game.turns.passed(actor));
+    assert_ne!(game.turns.active(), actor);
+    assert!(game.strategy.is_none());
+}
+
+#[test]
 fn public_disgrace_interrupts_draft_and_sabotage_preserves_the_pick() {
     use ti4_core::{
         game::Card,
@@ -1190,6 +1262,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "counterstroke2"
                 | "decoy"
                 | "disgrace"
+                | "coup"
                 | "confusing"
                 | "confounding"
                 | "parley"

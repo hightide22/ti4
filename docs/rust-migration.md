@@ -176,6 +176,8 @@ For the next expansion, add catalog entries and rules with their timing, eligibi
 
 ### Remaining parity work
 
+Coup d'Etat interrupts a strategic action before its card is exhausted. Sabotage restores the normal action, and an uncanceled Coup ends the turn without passing the player.
+
 1. Add missing leader and faction abilities, including the Council Keleres abilities. Verify unlocks, Alliance access and timing windows.
 2. Complete interrupt cards, agenda effects, riders and agenda transactions. Replace catalog exclusions as each effect becomes playable.
 3. Finish technology, relic, exploration and objective edge cases. Compare representative complete games against the rules reference and Python behavior.
@@ -210,6 +212,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --legal-text-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --invasion-reaction-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --deadly-plot-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --coup-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

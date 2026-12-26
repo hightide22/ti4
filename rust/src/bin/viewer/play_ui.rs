@@ -962,6 +962,16 @@ impl PlayUi {
                             }
                             format!("Seat {} | Choose the elected player", seat + 1)
                         }
+                        ResolutionChoice::Coup { actor, card, .. } => {
+                            rows.push(row("Play Coup d'Etat", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Coup d'Etat", Op::DirectivePlace(false)));
+                            format!(
+                                "Seat {} | Seat {} would use {}",
+                                seat + 1,
+                                actor + 1,
+                                strategy_name(*card)
+                            )
+                        }
                         ResolutionChoice::PublicDisgrace { chooser, card, .. } => {
                             rows.push(row("Play Public Disgrace", Op::DirectivePlace(true)));
                             rows.push(row("Keep Public Disgrace", Op::DirectivePlace(false)));
@@ -4521,7 +4531,8 @@ impl PlayUi {
                 Err(e) => self.error = e.into(),
             },
             Op::Start(card) => match game.start_strategy(state, card) {
-                Ok(()) => self.strategy_mode(game, state),
+                Ok(()) if game.strategy.is_some() => self.strategy_mode(game, state),
+                Ok(()) => self.mode(Mode::Directive),
                 Err(e) => self.error = e.into(),
             },
             Op::StatusScore(alias) => {

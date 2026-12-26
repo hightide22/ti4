@@ -249,6 +249,14 @@ impl TurnOrder {
         Ok(())
     }
 
+    pub(crate) fn end_canceled_action(&mut self) -> Result<(), &'static str> {
+        if self.phase != Phase::Action {
+            return Err("Action phase is not active");
+        }
+        self.actions = self.actions.max(1);
+        self.end_turn()
+    }
+
     /// The caller must resolve status and command allocation before this call.
     pub(crate) fn begin_agenda(&mut self) -> Result<(), &'static str> {
         if self.phase != Phase::Status {
