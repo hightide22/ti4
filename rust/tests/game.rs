@@ -8719,6 +8719,103 @@ fn kuuasi_can_replace_a_flagship_destroyed_in_an_earlier_round() {
 }
 
 #[test]
+fn yin_agent_can_replace_the_last_ship_during_combat() {
+    use ti4_core::{
+        combat::{Battle, Outcome},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[2].faction = "yin".into();
+    state.technology.factions.insert(2, "yin".into());
+    let system = board.tiles().next().unwrap().position;
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state
+        .units
+        .retain(|_, u| u.location != Location::Space(system));
+    for (id, owner) in [(10000, 0), (10001, 1)] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.location = Location::Space(system);
+        ship.combat_dice = 1;
+        ship.combat_hits_on = 8;
+        ship.sustain = false;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1], &[10]], [0, 0]).unwrap();
+    battle.assign_hit(0, 10000, false).unwrap();
+    game.collect_yin_agent(&state, &mut battle);
+    assert_eq!(
+        battle.yin_agent().map(|o| (o.0, o.1, o.2)),
+        Some((2, 0, Kind::Fighter))
+    );
+    assert_eq!(battle.outcome(), Outcome::Ongoing);
+    assert!(game.resolve_yin_agent(&mut state, &mut battle, 3).is_err());
+    game.resolve_yin_agent(&mut state, &mut battle, 2).unwrap();
+    assert_eq!(battle.side(0).unwrap().len(), 2);
+    assert!(!state.units.contains_key(&10000));
+    assert!(game.resolve_yin_agent(&mut state, &mut battle, 2).is_err());
+    assert!(battle.yin_agent().is_none());
+}
+
+#[test]
+fn yin_agent_places_infantry_on_the_battle_planet() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    game.players[2].faction = "yin".into();
+    state.technology.factions.insert(2, "yin".into());
+    let mut infantry = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let Location::Planet { system, planet } = infantry.location.clone() else {
+        panic!("Expected planet")
+    };
+    state.units.retain(|_, u| u.location != infantry.location);
+    for (id, owner) in [(10000, 0), (10001, 1)] {
+        infantry.id = id;
+        infantry.owner = owner;
+        infantry.combat_dice = 1;
+        infantry.combat_hits_on = 8;
+        state.units.insert(id, infantry.clone());
+    }
+    let mut battle = Battle::ground(&state, system, &planet, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    battle.roll([&[1], &[10]], [0, 0]).unwrap();
+    battle.assign_hit(0, 10000, false).unwrap();
+    game.collect_yin_agent(&state, &mut battle);
+    assert_eq!(battle.yin_agent().map(|o| o.2), Some(Kind::Infantry));
+    game.resolve_yin_agent(&mut state, &mut battle, 2).unwrap();
+    assert_eq!(battle.side(0).unwrap().len(), 2);
+    assert!(battle
+        .side(0)
+        .unwrap()
+        .keys()
+        .all(|id| state.units[id].location
+            == Location::Planet {
+                system,
+                planet: planet.clone()
+            }));
+}
+
+#[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {

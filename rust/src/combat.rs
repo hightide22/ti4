@@ -6,7 +6,7 @@ use crate::{
     production::Ability,
     tactical::{Location, Seat, TacticalState, UnitId},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone)]
 pub struct Combatant {
@@ -103,6 +103,8 @@ pub struct Battle {
     skilled_retreat: bool,
     retreat_draw: bool,
     destroyed_sides: BTreeSet<usize>,
+    destroyed_units: VecDeque<(usize, UnitId)>,
+    yin_agent: Option<(Seat, usize, crate::tactical::Kind, Location)>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
     devotion_enabled: [bool; 2],
@@ -321,6 +323,8 @@ impl Battle {
             skilled_retreat: false,
             retreat_draw: false,
             destroyed_sides: BTreeSet::new(),
+            destroyed_units: VecDeque::new(),
+            yin_agent: None,
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
             devotion_enabled: [false; 2],
@@ -381,6 +385,30 @@ impl Battle {
         std::mem::take(&mut self.destroyed_sides)
     }
 
+    fn record_destruction(&mut self, side: usize, id: UnitId) {
+        self.destroyed_sides.insert(side);
+        self.destroyed_units.push_back((side, id));
+    }
+
+    pub(crate) fn next_destroyed_unit(&mut self) -> Option<(usize, UnitId)> {
+        self.destroyed_units.pop_front()
+    }
+
+    pub fn yin_agent(&self) -> Option<&(Seat, usize, crate::tactical::Kind, Location)> {
+        self.yin_agent.as_ref()
+    }
+
+    pub(crate) fn offer_yin_agent(
+        &mut self,
+        offer: (Seat, usize, crate::tactical::Kind, Location),
+    ) {
+        self.yin_agent = Some(offer);
+    }
+
+    pub(crate) fn close_yin_agent(&mut self) {
+        self.yin_agent = None;
+    }
+
     pub(crate) fn enable_devotion(&mut self, side: usize) {
         self.devotion_enabled[side] = true;
     }
@@ -424,7 +452,7 @@ impl Battle {
                 return Err("Invalid Devotion ships");
             }
             self.sides[side].remove(&sacrifice);
-            self.destroyed_sides.insert(side);
+            self.record_destruction(side, sacrifice);
             self.devotion_target = Some((1 - side, target));
         }
         self.devotion_side = None;
@@ -454,7 +482,7 @@ impl Battle {
             }
         } else {
             self.sides[side].remove(&id);
-            self.destroyed_sides.insert(side);
+            self.record_destruction(side, id);
         }
         self.devotion_target = None;
         self.begin_next_space_round();
@@ -817,7 +845,8 @@ impl Battle {
     }
 
     pub fn retreat_stage(&self) -> Option<usize> {
-        if self.kuuasi_pending().is_some()
+        if self.yin_agent.is_some()
+            || self.kuuasi_pending().is_some()
             || self.barrage_pending()
             || self.ambush_side.is_some()
             || self.pending != [0; 2]
@@ -836,7 +865,8 @@ impl Battle {
 
     /// Overwing Zeta can be offered at the beginning of each space combat round.
     pub fn kuuasi_pending(&self) -> Option<usize> {
-        if self.space
+        if self.yin_agent.is_none()
+            && self.space
             && self.retreat_stage == Some(1)
             && !self.barrage_pending
             && self.ambush_side.is_none()
@@ -1261,7 +1291,7 @@ impl Battle {
             "Direct Hit" if self.space && self.last_sustain.is_some_and(|(s, _)| s != side) => {
                 let (target_side, id) = self.last_sustain.take().unwrap();
                 self.sides[target_side].remove(&id);
-                self.destroyed_sides.insert(target_side);
+                self.record_destruction(target_side, id);
                 let hp = self.hit_points(target_side);
                 self.pending[target_side] = self.pending[target_side].min(hp);
             }
@@ -1272,7 +1302,10 @@ impl Battle {
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.devotion_side.is_some() || self.devotion_target.is_some() {
+        if self.yin_agent.is_some()
+            || self.devotion_side.is_some()
+            || self.devotion_target.is_some()
+        {
             return Outcome::Ongoing;
         }
         if self.pending != [0, 0] || self.last_sustain.is_some() || self.harrow_ready() {
@@ -1436,7 +1469,7 @@ impl Battle {
                 .collect();
             for id in targets {
                 self.sides[side].remove(&id);
-                self.destroyed_sides.insert(side);
+                self.record_destruction(side, id);
             }
         }
         self.barrage_pending = false;
@@ -1481,7 +1514,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.sol_reinforcement.is_some()
+        if self.yin_agent.is_some()
+            || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
             || self.barrage_pending()
@@ -1540,7 +1574,8 @@ impl Battle {
         id: UnitId,
         sustain: bool,
     ) -> Result<(), &'static str> {
-        if side > 1
+        if self.yin_agent.is_some()
+            || side > 1
             || self.pending[side] == 0
             || self.last_sustain.is_some()
             || self.munitions.iter().any(|&v| v)
@@ -1559,7 +1594,7 @@ impl Battle {
             }
         } else {
             self.sides[side].remove(&id);
-            self.destroyed_sides.insert(side);
+            self.record_destruction(side, id);
         }
         self.pending[side] -= 1;
         self.ground_rolls = None;

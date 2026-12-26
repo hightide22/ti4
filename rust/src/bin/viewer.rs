@@ -167,6 +167,7 @@ async fn main() {
     let devotion_smoke = args.iter().any(|a| a == "--devotion-smoke-test");
     let sol_commander_smoke = args.iter().any(|a| a == "--sol-commander-smoke-test");
     let kuuasi_smoke = args.iter().any(|a| a == "--kuuasi-smoke-test");
+    let yin_agent_smoke = args.iter().any(|a| a == "--yin-agent-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -322,6 +323,7 @@ async fn main() {
         || devotion_smoke
         || sol_commander_smoke
         || kuuasi_smoke
+        || yin_agent_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -725,6 +727,13 @@ async fn main() {
         }
         if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
             g.collect_technological_singularity(&tactical, b);
+            g.collect_yin_agent(&tactical, b);
+            if let Some((owner, _, _, _)) = b.yin_agent().cloned() {
+                if human.is_some_and(|h| h != owner) {
+                    let count = g.yin_agent_capacity(&tactical, b);
+                    let _ = g.resolve_yin_agent(&mut tactical, b, count);
+                }
+            }
             b.refresh_unit_profiles(&tactical);
             if let Some(side) = b.kuuasi_pending() {
                 if human.is_some_and(|h| b.owner(side) != Some(h)) {
@@ -1463,6 +1472,22 @@ async fn main() {
         let munitions_side = battle
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
+        let yin_agent_input = battle.as_ref().is_some_and(|b| b.yin_agent().is_some());
+        if yin_agent_input {
+            if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Enter) {
+                    let count = if is_key_pressed(KeyCode::D) {
+                        0
+                    } else {
+                        g.yin_agent_capacity(&tactical, b)
+                    };
+                    match g.resolve_yin_agent(&mut tactical, b, count) {
+                        Ok(()) => notice = "Brother Milor resolved".into(),
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
+        }
         let kuuasi_input = battle
             .as_ref()
             .is_some_and(|b| b.kuuasi_pending().is_some());
@@ -1575,6 +1600,7 @@ async fn main() {
             || munitions_side.is_some()
             || sol_input
             || kuuasi_input
+            || yin_agent_input
             || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
@@ -2774,7 +2800,33 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
-            if kuuasi_input && b.kuuasi_pending().is_some() {
+            if yin_agent_input && b.yin_agent().is_some() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("YIN AGENT | BROTHER MILOR", 32.0, 42.0, 28.0, SKYBLUE);
+                if let (Some(g), Some((_, side, kind, _))) = (game.as_ref(), b.yin_agent()) {
+                    draw_text(
+                        &format!(
+                            "Place {} {kind:?} for {}?",
+                            g.yin_agent_capacity(&tactical, b),
+                            b.owner(*side).map_or_else(
+                                || "the combatant".into(),
+                                |s| format!("player {}", s + 1)
+                            )
+                        ),
+                        32.0,
+                        110.0,
+                        20.0,
+                        WHITE,
+                    );
+                }
+                draw_text(
+                    "Enter: exhaust and place | D: decline",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if kuuasi_input && b.kuuasi_pending().is_some() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text(
                     if kuuasi_fleet {
@@ -5392,6 +5444,59 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if yin_agent_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Yin agent smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                g.players[0].faction = "yin".into();
+                tactical.technology.factions.insert(0, "yin".into());
+                let system = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                for (id, owner) in [(10000, 1), (10001, 2)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.location = Location::Space(system);
+                    ship.combat_dice = 1;
+                    ship.combat_hits_on = 8;
+                    ship.sustain = false;
+                    tactical.units.insert(id, ship.clone());
+                }
+                let mut b = Battle::space(&tactical, system, 1).unwrap().unwrap();
+                g.prepare_battle(&tactical, &board, &mut b);
+                b.decline_retreat(1).unwrap();
+                b.decline_retreat(0).unwrap();
+                b.roll([&[1], &[10]], [0, 0]).unwrap();
+                b.assign_hit(0, 10000, false).unwrap();
+                g.collect_yin_agent(&tactical, &mut b);
+                assert!(b.yin_agent().is_some());
+                battle = Some(b);
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-yin-agent-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

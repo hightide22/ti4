@@ -86,6 +86,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Jol-Nar's Genetic Memory replaces any number of non-unit-upgrade technologies with unowned technologies of the same color. Select all replacements before confirming.
 - Empyrean's One with the Void places frontier tokens in empty systems and explores the tokens in systems containing Empyrean ships.
 - Yin may select a ship and an opposing target for Devotion after a space combat round. Click both ships and press **Enter**, or press **D** to decline.
+- After a unit is destroyed in combat, Yin's Brother Milor may place two fighters in space or two infantry on the battle planet. Press **Enter** to exhaust the agent or **D** to decline.
 - At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 
 The old unrestricted tactical viewer is available with `--sandbox`.

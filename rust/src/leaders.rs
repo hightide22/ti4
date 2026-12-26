@@ -10,6 +10,104 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    /// Open Brother Milor after a unit is destroyed in combat.
+    pub fn collect_yin_agent(&self, state: &TacticalState, battle: &mut Battle) {
+        if self.pending_resolution().is_some() || battle.yin_agent().is_some() {
+            return;
+        }
+        let owner = self.players.iter().position(|p| p.faction == "yin");
+        while let Some((side, id)) = battle.next_destroyed_unit() {
+            let Some(owner) = owner.filter(|s| !self.exhausted_agents.contains(s)) else {
+                continue;
+            };
+            let Some(unit) = state.units.get(&id) else {
+                continue;
+            };
+            let (kind, location) = match &unit.location {
+                Location::Space(h) if unit.kind.is_ship() => (Kind::Fighter, Location::Space(*h)),
+                Location::Planet { system, planet }
+                    if matches!(unit.kind, Kind::Infantry | Kind::Mech) =>
+                {
+                    (
+                        Kind::Infantry,
+                        Location::Planet {
+                            system: *system,
+                            planet: planet.clone(),
+                        },
+                    )
+                }
+                _ => continue,
+            };
+            battle.offer_yin_agent((owner, side, kind, location));
+            break;
+        }
+    }
+
+    pub fn resolve_yin_agent(
+        &mut self,
+        state: &mut TacticalState,
+        battle: &mut Battle,
+        count: u8,
+    ) -> Result<(), &'static str> {
+        let (owner, side, kind, location) = battle
+            .yin_agent()
+            .cloned()
+            .ok_or("Brother Milor unavailable")?;
+        if count > self.yin_agent_capacity(state, battle) {
+            return Err("Insufficient reinforcements");
+        }
+        if count == 0 {
+            battle.close_yin_agent();
+            return Ok(());
+        }
+        if self.exhausted_agents.contains(&owner) {
+            return Err("Brother Milor is exhausted");
+        }
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        let mut next = state.clone();
+        let mut next_battle = battle.clone();
+        next_battle.materialize_casualties(&mut next);
+        let mut added = Vec::new();
+        for _ in 0..count {
+            Self::place_unit(&mut next, seat, kind, location.clone())?;
+            added.push(
+                *next
+                    .units
+                    .keys()
+                    .next_back()
+                    .ok_or("Missing reinforcement")?,
+            );
+        }
+        next_battle.sync_space_reinforcements(&next, side, &added)?;
+        next_battle.close_yin_agent();
+        self.exhausted_agents.insert(owner);
+        *state = next;
+        *battle = next_battle;
+        Ok(())
+    }
+
+    pub fn yin_agent_capacity(&self, state: &TacticalState, battle: &Battle) -> u8 {
+        let Some((_, side, kind, _)) = battle.yin_agent() else {
+            return 0;
+        };
+        let Some(seat) = battle.owner(*side) else {
+            return 0;
+        };
+        if !state.production.profiles.contains_key(&(seat, *kind)) {
+            return 0;
+        }
+        // Fighter and infantry tokens have no plastic supply limit.
+        let Some(limit) = crate::production::limit(*kind) else {
+            return 2;
+        };
+        let used = state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind == *kind && !battle.destroyed_participant(u.id))
+            .count();
+        limit.saturating_sub(used).min(2) as u8
+    }
+
     pub fn muaat_agent_systems(&self, state: &TacticalState, seat: Seat) -> Vec<crate::hex::Hex> {
         state
             .units
