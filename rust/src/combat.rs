@@ -100,6 +100,7 @@ pub struct Battle {
     direct_hit_immune: BTreeSet<UnitId>,
     ground_rolls: Option<[Vec<GroundDie>; 2]>,
     space_rolls: Option<[Vec<GroundDie>; 2]>,
+    roll_units: [Vec<UnitId>; 2],
     munitions: [bool; 2],
     indoctrination_closed: bool,
     skilled_retreat: bool,
@@ -366,6 +367,7 @@ impl Battle {
             direct_hit_immune: BTreeSet::new(),
             ground_rolls: None,
             space_rolls: None,
+            roll_units: [Vec::new(), Vec::new()],
             munitions: [false; 2],
             indoctrination_closed: false,
             skilled_retreat: false,
@@ -954,6 +956,84 @@ impl Battle {
             return None;
         }
         self.ground_rolls.as_ref().map(|r| r[side].as_slice())
+    }
+
+    pub fn thalnos_dice(&self, side: usize) -> Option<&[GroundDie]> {
+        if side > 1
+            || self
+                .played_cards
+                .contains(&(side, "Crown of Thalnos".into()))
+            || self.munitions.iter().any(|&v| v)
+            || self.last_sustain.is_some()
+        {
+            return None;
+        }
+        self.space_rolls
+            .as_ref()
+            .or(self.ground_rolls.as_ref())
+            .map(|r| r[side].as_slice())
+    }
+
+    pub fn decline_thalnos(&mut self, side: usize) {
+        if side < 2 {
+            self.played_cards.insert((side, "Crown of Thalnos".into()));
+        }
+    }
+
+    pub(crate) fn validate_thalnos(
+        &self,
+        side: usize,
+        selected: &BTreeSet<usize>,
+    ) -> Result<(), &'static str> {
+        let dice = self
+            .thalnos_dice(side)
+            .ok_or("Crown of Thalnos unavailable")?;
+        if selected.is_empty() || selected.iter().any(|&i| i >= dice.len()) {
+            return Err("Select valid combat dice");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn reroll_thalnos(
+        &mut self,
+        side: usize,
+        selected: &BTreeSet<usize>,
+        values: &[u8],
+    ) -> Result<(), &'static str> {
+        self.validate_thalnos(side, selected)?;
+        if values.len() != selected.len() || values.iter().any(|v| !(1..=10).contains(v)) {
+            return Err("Invalid reroll dice");
+        }
+        let rolls = if self.space {
+            self.space_rolls.as_mut().unwrap()
+        } else {
+            self.ground_rolls.as_mut().unwrap()
+        };
+        let mut units = BTreeMap::<UnitId, bool>::new();
+        for (&index, &value) in selected.iter().zip(values) {
+            let die = &mut rolls[side][index];
+            die.value = value + 1;
+            *units.entry(self.roll_units[side][index]).or_default() |= die.hits() > 0;
+        }
+        let hits = rolls
+            .each_ref()
+            .map(|r| r.iter().map(|d| d.hits()).sum::<u32>());
+        let hits = if self.space {
+            hits
+        } else {
+            self.ground_combat_hits(hits)
+        };
+        for (id, hit) in units {
+            if !hit {
+                self.sides[side].remove(&id);
+                self.record_destruction(side, id);
+            }
+        }
+        for s in 0..2 {
+            self.pending[s] = hits[1 - s].min(self.hit_points(s));
+        }
+        self.played_cards.insert((side, "Crown of Thalnos".into()));
+        Ok(())
     }
 
     pub fn can_use_munitions(&self, side: usize) -> bool {
@@ -1915,6 +1995,7 @@ impl Battle {
         }
         let mut hits = [0u32; 2];
         let mut ground_rolls = [Vec::new(), Vec::new()];
+        self.roll_units = [Vec::new(), Vec::new()];
         for side in 0..2 {
             let expected: usize = self.sides[side].values().map(|u| usize::from(u.dice)).sum();
             if dice[side].len() != expected || dice[side].iter().any(|d| !(1..=10).contains(d)) {
@@ -1931,6 +2012,7 @@ impl Battle {
                             .unwrap(),
                     };
                     ground_rolls[side].push(die);
+                    self.roll_units[side].push(*id);
                     hits[side] += die.hits();
                 }
             }
@@ -1950,8 +2032,7 @@ impl Battle {
         self.sustained_round.clear();
         self.barrage_resolved = true;
         self.played_cards.clear();
-        self.space_rolls =
-            (self.space && self.munitions.iter().any(|&v| v)).then_some(ground_rolls.clone());
+        self.space_rolls = self.space.then_some(ground_rolls.clone());
         self.ground_rolls = (!self.space).then_some(ground_rolls);
         self.round_end_pending = self.space;
         Ok(())
@@ -1994,6 +2075,7 @@ impl Battle {
             self.barrage_casualties = false;
         }
         self.ground_rolls = None;
+        self.space_rolls = None;
         Ok(())
     }
 }
@@ -2002,6 +2084,41 @@ impl Battle {
 mod munitions_tests {
     use super::*;
     use crate::tactical::{Kind, Unit};
+
+    #[test]
+    fn thalnos_adds_one_and_destroys_units_without_a_rerolled_hit() {
+        let system = Hex { q: 0, r: 0 };
+        let mut state = TacticalState::new(BTreeMap::new());
+        for (id, owner) in [(1, 0), (2, 1)] {
+            state.units.insert(
+                id,
+                Unit {
+                    id,
+                    owner,
+                    kind: Kind::Cruiser,
+                    location: Location::Space(system),
+                    move_value: 1,
+                    capacity: 0,
+                    capacity_used: 1,
+                    combat_hits_on: 8,
+                    combat_dice: 1,
+                    sustain: false,
+                    damaged: false,
+                },
+            );
+        }
+        let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+        battle.decline_retreat(1).unwrap();
+        battle.decline_retreat(0).unwrap();
+        battle.roll([&[1], &[1]], [0, 0]).unwrap();
+        let mut hit = battle.clone();
+        hit.reroll_thalnos(0, &[0].into(), &[7]).unwrap();
+        assert_eq!(hit.pending(1), Some(1));
+        assert!(hit.side(0).unwrap().contains_key(&1));
+        battle.reroll_thalnos(0, &[0].into(), &[6]).unwrap();
+        assert!(!battle.side(0).unwrap().contains_key(&1));
+        assert!(battle.thalnos_dice(0).is_none());
+    }
 
     #[test]
     fn reroll_updates_hits_before_casualties() {

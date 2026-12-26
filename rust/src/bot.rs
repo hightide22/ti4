@@ -777,6 +777,32 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::RelicPrototypeTarget { .. } => ResolutionDecision::Player(seat),
+                ResolutionChoice::RelicPrototypePlace { .. } => ResolutionDecision::Place(false),
+                ResolutionChoice::RelicExplore { .. } => game
+                    .emphidia_planets(state, seat)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |(h, p)| {
+                        ResolutionDecision::Planet(h, p)
+                    }),
+                ResolutionChoice::RelicEmphidiaPoint { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::RelicMaw { .. } => state
+                    .technology
+                    .catalog
+                    .cards
+                    .keys()
+                    .filter(|a| state.technology.can_gain(seat, a))
+                    .max_by_key(|a| {
+                        state.technology.catalog.cards[*a]
+                            .requirements
+                            .as_deref()
+                            .unwrap_or("")
+                            .len()
+                    })
+                    .map_or(ResolutionDecision::Decline, |a| {
+                        ResolutionDecision::Grant(a.clone())
+                    }),
                 ResolutionChoice::RelicPlanet { alias, .. } => game
                     .relic_planets(state, board, seat, alias)
                     .into_iter()
@@ -2347,6 +2373,7 @@ impl Bot {
                                 technology: alias.into(),
                                 specialties: vec![],
                                 aida: false,
+                                tears: None,
                                 payment: payment(state, seat, cost, false, &BTreeSet::new()),
                             }],
                         });

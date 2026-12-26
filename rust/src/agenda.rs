@@ -1084,7 +1084,7 @@ impl Game {
             let player = &self.players[seat];
             if !session.quash_decided
                 && player.faction == "xxcha"
-                && player.strategic > 0
+                && (player.strategic > 0 || self.relic_ready(seat, "emelpar"))
                 && self.can_use_faction_ability(seat)
             {
                 return Some(WhenAgenda::Quash(seat));
@@ -1260,7 +1260,7 @@ impl Game {
         let mut next = self.clone();
         let mut next_state = state.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
-        next.spend_strategy_token(seat)?;
+        next.spend_strategy_token(&next_state, seat)?;
         next.return_political_secrets();
         if let Some(cover) = old.cover {
             next.agenda.discard.push(cover);

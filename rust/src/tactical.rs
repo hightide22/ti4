@@ -76,6 +76,8 @@ pub struct PlanetInfo {
     pub blocked: bool,
     #[serde(default)]
     pub blocked_by_exploration: bool,
+    #[serde(default)]
+    pub tomb_of_emphidia: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -94,6 +96,7 @@ pub struct Abilities {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct TacticalEffects {
+    pub dominus_orb: bool,
     pub played: BTreeSet<String>,
     pub flank_speed: bool,
     pub ignore_anomalies: bool,
@@ -549,6 +552,7 @@ impl TacticalState {
             || board.get(origin).is_none()
             || board.get(target).is_none()
             || (!abilities.exit_activated
+                && !(self.effects.dominus_orb && self.active.is_some_and(|(s, _)| s == unit.owner))
                 && !(unit.kind == Kind::Flagship && self.nomad_hero_active.contains(&unit.owner))
                 && self
                     .tokens
@@ -680,6 +684,7 @@ impl TacticalState {
                     return Err("Passenger is not on the route");
                 }
                 if position != activation.target
+                    && !self.effects.dominus_orb
                     && !(unit.kind == Kind::Flagship
                         && self.nomad_hero_active.contains(&unit.owner))
                     && self

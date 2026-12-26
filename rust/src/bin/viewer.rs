@@ -1163,6 +1163,17 @@ async fn main() {
             order = Order::default();
             space_ready = false;
         }
+        if is_key_pressed(KeyCode::O) {
+            if let (Some(g), Some(a)) = (game.as_mut(), activation.as_mut()) {
+                match g.use_dominus_orb(&mut tactical, a) {
+                    Ok(()) => {
+                        activation_locked = true;
+                        notice = "Dominus Orb purged for this tactical action".into();
+                    }
+                    Err(e) => notice = e.into(),
+                }
+            }
+        }
         if is_key_pressed(KeyCode::V) {
             if let (Some(g), Some(a)) = (game.as_ref(), activation.as_ref()) {
                 if g.activation_cards(&tactical, a).is_empty() {
@@ -1661,6 +1672,18 @@ async fn main() {
                 }) else {
                     continue;
                 };
+                if g.has_relic(owner, "thalnos")
+                    && b.thalnos_dice(side).is_some_and(|d| !d.is_empty())
+                {
+                    rows.push((
+                        side,
+                        "@thalnos".into(),
+                        format!(
+                            "{}: Crown of Thalnos",
+                            if side == 0 { "Attacker" } else { "Defender" }
+                        ),
+                    ));
+                }
                 if !g.can_play_actions(owner) {
                     continue;
                 }
@@ -1698,6 +1721,24 @@ async fn main() {
         let munitions_side = battle
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
+        let thalnos_offer = game.as_ref().zip(battle.as_ref()).and_then(|(g, b)| {
+            (0..2).find(|&side| {
+                b.owner(side).is_some_and(|s| g.has_relic(s, "thalnos"))
+                    && b.thalnos_dice(side).is_some_and(|d| !d.is_empty())
+            })
+        });
+        if let Some(side) = thalnos_offer {
+            if let Some(b) = battle.as_mut() {
+                if human.is_some_and(|h| b.owner(side) != Some(h)) || is_key_pressed(KeyCode::D) {
+                    b.decline_thalnos(side);
+                } else if is_key_pressed(KeyCode::K) && fire_team.is_none() {
+                    combat_menu = false;
+                    fire_team = Some((side, "@thalnos".into()));
+                    fire_team_selected.clear();
+                    fire_team_cursor = 0;
+                }
+            }
+        }
         let yin_agent_input = battle.as_ref().is_some_and(|b| b.yin_agent().is_some());
         let courageous_target = battle.as_ref().and_then(|b| b.courageous_target_side());
         let courageous_offer = battle
@@ -1946,6 +1987,7 @@ async fn main() {
             }
         }
         let combat_input = combat_menu
+            || thalnos_offer.is_some()
             || fire_team.is_some()
             || skilled_retreat.is_some()
             || munitions_side.is_some()
@@ -2049,7 +2091,7 @@ async fn main() {
                         } else if is_skilled_retreat {
                             skilled_retreat = Some((*side, alias.clone()));
                             skilled_destination = 0;
-                        } else if is_fire_team {
+                        } else if is_fire_team || alias == "@thalnos" {
                             fire_team = Some((*side, alias.clone()));
                             fire_team_selected.clear();
                             fire_team_cursor = 0;
@@ -2099,7 +2141,13 @@ async fn main() {
         if let Some((side, alias)) = fire_team.clone() {
             let count = battle
                 .as_ref()
-                .and_then(|b| b.fire_team_dice(side))
+                .and_then(|b| {
+                    if alias == "@thalnos" {
+                        b.thalnos_dice(side)
+                    } else {
+                        b.fire_team_dice(side)
+                    }
+                })
                 .map_or(0, |d| d.len());
             if is_key_pressed(KeyCode::Escape) || count == 0 {
                 fire_team = None;
@@ -2115,10 +2163,15 @@ async fn main() {
                 }
                 if is_key_pressed(KeyCode::Enter) && !fire_team_selected.is_empty() {
                     if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
-                        match g.play_fire_team(b, side, &alias, &fire_team_selected) {
+                        let result = if alias == "@thalnos" {
+                            g.play_thalnos(b, side, &fire_team_selected)
+                        } else {
+                            g.play_fire_team(b, side, &alias, &fire_team_selected)
+                        };
+                        match result {
                             Ok(()) => {
                                 fire_team = None;
-                                notice = "Fire Team rerolls resolved".into();
+                                notice = "Combat rerolls resolved".into();
                             }
                             Err(e) => notice = e.into(),
                         }
@@ -2392,7 +2445,15 @@ async fn main() {
                 }
             }
         }
-        if let Some(b) = battle.as_mut().filter(|b| b.round_needs_finish()) {
+        if let Some(b) = battle.as_mut().filter(|b| {
+            b.round_needs_finish()
+                && !game.as_ref().is_some_and(|g| {
+                    (0..2).any(|s| {
+                        b.owner(s).is_some_and(|o| g.has_relic(o, "thalnos"))
+                            && b.thalnos_dice(s).is_some_and(|d| !d.is_empty())
+                    })
+                })
+        }) {
             match b.finish_space_round(&mut tactical, &board) {
                 Ok(Some((owner, destination))) => {
                     let result = if let Some(g) = game.as_mut() {
@@ -2879,7 +2940,7 @@ async fn main() {
             } else {
                 "1-6: seat | A: activate"
             },
-            "M: move | C: cancel | V: cards",
+            "M: move | C: cancel | V: cards | O: Dominus Orb",
             "L: land | P: production",
             "Enter: finish movement",
             "F: fit | I: public info",
@@ -3719,10 +3780,45 @@ async fn main() {
                 SKYBLUE,
             );
         }
-        if let Some((side, _)) = fire_team.as_ref() {
+        if let Some(side) = thalnos_offer {
+            draw_rectangle(
+                20.0,
+                size.y - 75.0,
+                size.x - 40.0,
+                55.0,
+                Color::from_rgba(8, 13, 23, 245),
+            );
+            draw_text(
+                &format!(
+                    "{}: Crown of Thalnos | K: select dice | D: decline",
+                    if side == 0 { "Attacker" } else { "Defender" }
+                ),
+                32.0,
+                size.y - 40.0,
+                20.0,
+                GOLD,
+            );
+        }
+        if let Some((side, alias)) = fire_team.as_ref() {
             draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
-            draw_text("FIRE TEAM", 32.0, 45.0, 28.0, SKYBLUE);
-            if let Some(dice) = battle.as_ref().and_then(|b| b.fire_team_dice(*side)) {
+            draw_text(
+                if alias == "@thalnos" {
+                    "CROWN OF THALNOS"
+                } else {
+                    "FIRE TEAM"
+                },
+                32.0,
+                45.0,
+                28.0,
+                SKYBLUE,
+            );
+            if let Some(dice) = battle.as_ref().and_then(|b| {
+                if alias == "@thalnos" {
+                    b.thalnos_dice(*side)
+                } else {
+                    b.fire_team_dice(*side)
+                }
+            }) {
                 for (i, die) in dice.iter().enumerate() {
                     draw_text(
                         &format!(

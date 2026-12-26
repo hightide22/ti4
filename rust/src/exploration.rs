@@ -383,6 +383,9 @@ pub fn apply(
                 *state.production.influence.entry(key.clone()).or_default() += influence;
                 let info = state.planet_info.entry(key).or_default();
                 info.attachments = info.attachments.saturating_add(1);
+                if id == "toe" {
+                    info.tomb_of_emphidia = true;
+                }
                 if id == "dmz" {
                     info.blocked = true;
                     info.blocked_by_exploration = true;

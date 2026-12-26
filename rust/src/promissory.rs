@@ -370,7 +370,25 @@ impl Game {
         planets: &[String],
         aida: bool,
     ) -> Result<(), &'static str> {
-        state.research(seat, alias, planets, aida)?;
+        use crate::relics::ProphetsTearsUse;
+        let tears = self.prophets_tears_use(seat);
+        if tears.is_some() && !self.relic_ready(seat, "prophetstears") {
+            return Err("Prophet's Tears unavailable");
+        }
+        state.research_with_ignore(
+            seat,
+            alias,
+            planets,
+            aida,
+            tears == Some(ProphetsTearsUse::IgnorePrerequisite),
+        )?;
+        if let Some(choice) = tears {
+            self.exhaust_relic(seat, "prophetstears")?;
+            self.prophets_tears_use.remove(&seat);
+            if choice == ProphetsTearsUse::DrawAction {
+                self.draw_actions(seat, 1);
+            }
+        }
         self.record_technology_gain(state, seat);
         self.queue_revolution_research(state, seat);
         if state.technology.catalog.cards[alias].faction.is_none() {

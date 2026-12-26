@@ -599,6 +599,17 @@ impl TacticalState {
         planets: &[String],
         use_aida: bool,
     ) -> Result<(), &'static str> {
+        self.research_with_ignore(seat, alias, planets, use_aida, false)
+    }
+
+    pub(crate) fn research_with_ignore(
+        &mut self,
+        seat: Seat,
+        alias: &str,
+        planets: &[String],
+        use_aida: bool,
+        ignore_one: bool,
+    ) -> Result<(), &'static str> {
         if !self.technology.available(seat, alias) {
             return Err("Technology unavailable");
         }
@@ -674,6 +685,9 @@ impl TacticalState {
                 return Err("AI Development Algorithm unavailable");
             }
             needed.pop();
+        }
+        if ignore_one {
+            needed.pop().ok_or("No prerequisite remains to ignore")?;
         }
         if !needed.is_empty() {
             return Err("Prerequisites not met");

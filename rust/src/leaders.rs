@@ -891,7 +891,7 @@ impl Game {
         };
         if seat == active
             || !self.can_use_faction_ability(seat)
-            || self.players[seat].strategic == 0
+            || !self.can_spend_strategy_token(state, seat)
             || !state.units.values().any(|u| {
                 u.owner == seat && u.kind.is_ship() && u.location == Location::Space(origin)
             })
@@ -917,14 +917,14 @@ impl Game {
             return Err("This Foresight belongs to another player");
         }
         if let Some(destination) = destination {
-            if self.players[seat].strategic == 0
+            if !self.can_spend_strategy_token(state, seat)
                 || !self
                     .foresight_destinations(state, board, seat, origin)
                     .contains(&destination)
             {
                 return Err("Invalid Foresight destination");
             }
-            self.spend_strategy_token(seat)?;
+            self.spend_strategy_token(state, seat)?;
             state.tokens.entry(destination).or_default().insert(seat);
             for unit in state.units.values_mut().filter(|u| {
                 u.owner == seat && u.kind.is_ship() && u.location == Location::Space(origin)
@@ -1278,7 +1278,18 @@ impl Game {
         }
     }
 
-    pub(crate) fn spend_strategy_token(&mut self, seat: Seat) -> Result<(), &'static str> {
+    pub(crate) fn spend_strategy_token(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> Result<(), &'static str> {
+        let requested = self.scepter_requested.remove(&seat);
+        if (requested || self.players[seat].strategic == 0)
+            && self.relic_ready(seat, "emelpar")
+            && self.reinforcements(state, seat) > 0
+        {
+            return self.exhaust_relic(seat, "emelpar");
+        }
         let tokens = &mut self.players[seat].strategic;
         *tokens = tokens.checked_sub(1).ok_or("No strategy token")?;
         self.queue_commander_trade_good(seat, "muaat");

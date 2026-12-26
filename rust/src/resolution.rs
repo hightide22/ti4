@@ -127,6 +127,22 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    RelicPrototypeTarget {
+        seat: Seat,
+    },
+    RelicPrototypePlace {
+        seat: Seat,
+    },
+    RelicExplore {
+        seat: Seat,
+    },
+    RelicEmphidiaPoint {
+        seat: Seat,
+    },
+    RelicMaw {
+        seat: Seat,
+        remaining: Vec<Seat>,
+    },
     RelicPlanet {
         seat: Seat,
         alias: String,
@@ -493,7 +509,12 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::RelicPlanet { seat, .. }
+            Self::RelicPrototypeTarget { seat }
+            | Self::RelicPrototypePlace { seat }
+            | Self::RelicExplore { seat }
+            | Self::RelicEmphidiaPoint { seat }
+            | Self::RelicMaw { seat, .. }
+            | Self::RelicPlanet { seat, .. }
             | Self::RelicCodex { seat, .. }
             | Self::ExperimentalBattlestation { seat, .. }
             | Self::MasterPlan { seat }
@@ -585,6 +606,7 @@ impl ResolutionChoice {
 }
 
 pub enum ResolutionDecision {
+    RelicStructure(Hex, String, Kind, crate::game::Payment),
     Prototype {
         alias: Option<String>,
         specialties: Vec<String>,
@@ -1022,6 +1044,87 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::RelicPrototypeTarget { .. }, ResolutionDecision::Player(target)) => {
+                if target >= game.players.len() {
+                    return Err("Choose a player");
+                }
+                game.resolutions.pop_front();
+                game.resolutions
+                    .push_front(ResolutionChoice::RelicPrototypePlace { seat: target });
+            }
+            (
+                ResolutionChoice::RelicPrototypePlace { .. },
+                ResolutionDecision::RelicStructure(system, planet, kind, payment),
+            ) => {
+                if !game
+                    .prototype_targets(&next, seat)
+                    .contains(&(system, planet.clone(), kind))
+                {
+                    return Err("Choose a legal structure placement");
+                }
+                game.pay(&mut next, seat, &payment, 3, false)?;
+                Self::place_unit(&mut next, seat, kind, Location::Planet { system, planet })?;
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::RelicPrototypePlace { .. },
+                ResolutionDecision::Place(false) | ResolutionDecision::Decline,
+            ) => {
+                next.production.gain_trade_goods(seat, 1);
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RelicExplore { .. }, ResolutionDecision::Planet(system, planet)) => {
+                game.explore_emphidia(&next, seat, system, planet)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RelicExplore { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::RelicEmphidiaPoint { .. },
+                decision @ (ResolutionDecision::Place(_) | ResolutionDecision::Decline),
+            ) => {
+                if matches!(decision, ResolutionDecision::Place(true)) {
+                    if !game.controls_emphidia_tomb(&next, seat) {
+                        return Err("Tomb of Emphidia is not controlled");
+                    }
+                    game.purge_relic(seat, "emphidia")?;
+                    game.players[seat].points = game.players[seat].points.saturating_add(1);
+                    if game.players[seat].points >= 10 {
+                        game.winner = Some(seat);
+                    }
+                }
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::RelicMaw { remaining, .. },
+                decision @ (ResolutionDecision::Grant(_) | ResolutionDecision::Decline),
+            ) => {
+                if let ResolutionDecision::Grant(alias) = decision {
+                    if !game.has_relic(seat, "mawofworlds")
+                        || !next.technology.can_gain(seat, &alias)
+                    {
+                        return Err("Choose an available technology");
+                    }
+                    next.gain_technology(seat, &alias)?;
+                    for ((_, planet), &owner) in &next.planet_owners {
+                        if owner == seat {
+                            next.production.exhausted.insert((seat, planet.clone()));
+                        }
+                    }
+                    game.purge_relic(seat, "mawofworlds")?;
+                    game.record_technology_gain(&next, seat);
+                }
+                game.resolutions.pop_front();
+                if let Some((&next_seat, rest)) = remaining.split_first() {
+                    game.resolutions.push_front(ResolutionChoice::RelicMaw {
+                        seat: next_seat,
+                        remaining: rest.to_vec(),
+                    });
+                } else {
+                    game.open_agenda(board, &next, 1)?;
+                }
+            }
             (
                 ResolutionChoice::RelicPlanet { alias, .. },
                 ResolutionDecision::Planet(system, planet),
@@ -2729,9 +2832,8 @@ impl Game {
                     aida,
                 },
             ) => {
-                next.research(seat, &alias, &specialties, aida)?;
-                game.record_technology_gain(&next, seat);
                 game.resolutions.pop_front();
+                game.research_technology(&mut next, seat, &alias, &specialties, aida)?;
                 if remaining > 1 {
                     game.resolutions.push_front(ResolutionChoice::FreeResearch {
                         seat,

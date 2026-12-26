@@ -329,6 +329,322 @@ fn relics_apply_draw_effects_and_shard_changes_control() {
 }
 
 #[test]
+fn relic_prototype_places_a_paid_structure_or_grants_a_trade_good() {
+    use ti4_core::{
+        game::Component,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::Kind,
+    };
+    let Some((board, initial, original)) = setup() else {
+        return;
+    };
+    for place in [false, true] {
+        let mut state = initial.clone();
+        let mut game = original.clone();
+        draft(&mut game);
+        let seat = game.turns.active();
+        game.players[seat]
+            .relics
+            .push(action_test_card("titanprototype"));
+        state.production.trade_goods.insert(seat, 3);
+        game.component(
+            &mut state,
+            &board,
+            Component::RelicAction {
+                alias: "titanprototype".into(),
+            },
+        )
+        .unwrap();
+        assert!(!game.relic_ready(seat, "titanprototype"));
+        assert!(matches!(
+            game.pending_resolution(),
+            Some(ResolutionChoice::RelicPrototypeTarget { .. })
+        ));
+        game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Player(seat))
+            .unwrap();
+        if place {
+            let (h, p, kind) = game
+                .prototype_targets(&state, seat)
+                .into_iter()
+                .find(|(_, _, k)| *k == Kind::Pds)
+                .unwrap();
+            let payment = ti4_core::game::Payment {
+                goods: 3,
+                ..Default::default()
+            };
+            game.resolve_choice(
+                &mut state,
+                &board,
+                seat,
+                ResolutionDecision::RelicStructure(h, p.clone(), kind, payment),
+            )
+            .unwrap();
+            assert_eq!(state.production.trade_goods[&seat], 0);
+            assert!(state.units.values().any(|u| u.owner == seat
+                && u.kind == kind
+                && u.location
+                    == ti4_core::tactical::Location::Planet {
+                        system: h,
+                        planet: p.clone()
+                    }));
+        } else {
+            game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(false))
+                .unwrap();
+            assert_eq!(state.production.trade_goods[&seat], 4);
+        }
+    }
+}
+
+#[test]
+fn relics_resolve_at_status_end_and_before_agenda_reveal() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&mut state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    let seat = 0;
+    game.players[seat].relics.push(action_test_card("emphidia"));
+    game.players[seat]
+        .relics
+        .push(action_test_card("mawofworlds"));
+    let key = state
+        .planet_owners
+        .iter()
+        .find(|(_, &s)| s == seat)
+        .map(|(k, _)| k.clone())
+        .unwrap();
+    state.planet_info.get_mut(&key).unwrap().tomb_of_emphidia = true;
+    game.custodians_removed = true;
+    game.finish_status(&mut state).unwrap();
+    while let Some((s, count)) = game.pending_allocation() {
+        game.allocate_status(
+            &mut state,
+            s,
+            Allocation {
+                tactical: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    game.next_round(&board, &mut state).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::RelicEmphidiaPoint { .. })
+    ));
+    let points = game.players[seat].points;
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
+        .unwrap();
+    assert_eq!(game.players[seat].points, points + 1);
+    assert!(!game.has_relic(seat, "emphidia"));
+    game.next_round(&board, &mut state).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::RelicMaw { .. })
+    ));
+    assert!(game.agenda.session.is_none());
+    let tech = state
+        .technology
+        .catalog
+        .cards
+        .keys()
+        .find(|a| state.technology.can_gain(seat, a))
+        .unwrap()
+        .clone();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        seat,
+        ResolutionDecision::Grant(tech.clone()),
+    )
+    .unwrap();
+    assert!(state.technology.has(seat, &tech));
+    assert!(!game.has_relic(seat, "mawofworlds"));
+    assert!(game.agenda.session.is_some());
+    assert!(state
+        .planet_owners
+        .iter()
+        .filter(|(_, &s)| s == seat)
+        .all(|((_, p), _)| state.production.exhausted.contains(&(seat, p.clone()))));
+}
+
+#[test]
+fn dominus_orb_allows_departure_from_activated_systems() {
+    use ti4_core::tactical::{Abilities, Kind, Location};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let (ship, origin) = state
+        .units
+        .values()
+        .find_map(|u| match u.location {
+            Location::Space(h) if u.owner == seat && u.kind == Kind::Carrier => Some((u.id, h)),
+            _ => None,
+        })
+        .unwrap();
+    let target = board
+        .tiles()
+        .map(|t| t.position)
+        .find(|&h| {
+            state
+                .route(
+                    &board,
+                    ship,
+                    h,
+                    &Abilities {
+                        exit_activated: true,
+                        ..Default::default()
+                    },
+                    false,
+                )
+                .is_some()
+        })
+        .unwrap();
+    state.tokens.entry(origin).or_default().insert(seat);
+    assert!(state
+        .route(&board, ship, target, &Abilities::default(), false)
+        .is_none());
+    game.players[seat]
+        .relics
+        .push(action_test_card("dominusorb"));
+    let mut activation = game.activate(&mut state, &board, target).unwrap();
+    game.use_dominus_orb(&mut state, &mut activation).unwrap();
+    assert!(!game.has_relic(seat, "dominusorb"));
+    assert!(state
+        .route(&board, ship, target, &Abilities::default(), false)
+        .is_some());
+    game.move_tactical_ship(
+        &mut state,
+        &board,
+        &mut activation,
+        ship,
+        &[],
+        &Abilities::default(),
+        false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn prophets_tears_can_ignore_a_prerequisite_or_draw_after_research() {
+    use ti4_core::{game::Component, relics::ProphetsTearsUse};
+    let Some((board, initial, original)) = setup() else {
+        return;
+    };
+    for choice in [
+        ProphetsTearsUse::IgnorePrerequisite,
+        ProphetsTearsUse::DrawAction,
+    ] {
+        let mut state = initial.clone();
+        let mut game = original.clone();
+        draft(&mut game);
+        let seat = game.turns.active();
+        state.technology.factions.insert(seat, "sol".into());
+        state.technology.owned.insert(seat, Default::default());
+        game.players[seat]
+            .relics
+            .push(action_test_card("prophetstears"));
+        let tech = state
+            .technology
+            .catalog
+            .cards
+            .values()
+            .find(|c| {
+                c.faction.is_none()
+                    && state.technology.available(seat, &c.alias)
+                    && c.requirements.as_deref().unwrap_or("").len()
+                        == usize::from(choice == ProphetsTearsUse::IgnorePrerequisite)
+            })
+            .unwrap()
+            .alias
+            .clone();
+        game.players[seat].actions.push(action_test_card("focused"));
+        game.players[seat].actions.last_mut().unwrap().name = "Focused Research".into();
+        state.production.trade_goods.insert(seat, 4);
+        game.request_prophets_tears(seat, Some(choice)).unwrap();
+        let before = game.players[seat].actions.len();
+        game.component(
+            &mut state,
+            &board,
+            Component::FocusedResearch {
+                card: "focused".into(),
+                technology: tech.clone(),
+                specialties: vec![],
+                aida: false,
+                xander: 0,
+            },
+        )
+        .unwrap();
+        assert!(state.technology.has(seat, &tech));
+        assert!(!game.relic_ready(seat, "prophetstears"));
+        assert_eq!(
+            game.players[seat].actions.len(),
+            before - usize::from(choice == ProphetsTearsUse::IgnorePrerequisite)
+        );
+    }
+}
+
+#[test]
+fn scepter_spends_reinforcements_only_once() {
+    use ti4_core::{
+        game::Component,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    game.players[seat].faction = "muaat".into();
+    state.technology.factions.insert(seat, "muaat".into());
+    game.players[seat].relics.push(action_test_card("emelpar"));
+    let ship = state
+        .units
+        .values_mut()
+        .find(|u| u.owner == seat && u.kind == Kind::Carrier)
+        .unwrap();
+    ship.kind = Kind::WarSun;
+    let Location::Space(system) = ship.location else {
+        panic!("Expected ship in space")
+    };
+    game.players[seat].strategic = 1;
+    game.request_scepter(seat, true).unwrap();
+    game.component(
+        &mut state,
+        &board,
+        Component::StarForge {
+            system,
+            kind: Kind::Fighter,
+        },
+    )
+    .unwrap();
+    assert_eq!(game.players[seat].strategic, 1);
+    assert!(!game.relic_ready(seat, "emelpar"));
+    assert!(!game.scepter_requested(seat));
+    game.players[seat].strategic = 0;
+    assert!(!game.can_spend_strategy_token(&state, seat));
+}
+
+#[test]
 fn relic_component_actions_validate_targets_and_apply_effects() {
     use ti4_core::{
         game::Component,

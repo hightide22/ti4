@@ -6,8 +6,147 @@ use crate::{
     resolution::ResolutionChoice,
     tactical::{Location, Seat, TacticalState},
 };
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProphetsTearsUse {
+    IgnorePrerequisite,
+    DrawAction,
+}
 
 impl Game {
+    pub fn play_thalnos(
+        &mut self,
+        battle: &mut crate::combat::Battle,
+        side: usize,
+        selected: &std::collections::BTreeSet<usize>,
+    ) -> Result<(), &'static str> {
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        if !self.has_relic(seat, "thalnos") {
+            return Err("Crown of Thalnos unavailable");
+        }
+        battle.validate_thalnos(side, selected)?;
+        let rolls: Vec<_> = selected.iter().map(|_| self.roll_d10()).collect();
+        battle.reroll_thalnos(side, selected, &rolls)?;
+        Ok(())
+    }
+
+    pub fn can_use_dominus_orb(
+        &self,
+        state: &TacticalState,
+        activation: &crate::tactical::Activation,
+    ) -> bool {
+        let seat = activation.owner();
+        self.turns.active() == seat
+            && state.active_at(seat, activation.target())
+            && activation.can_play_activation_card()
+            && !state.effects.dominus_orb
+            && self.relic_ready(seat, "dominusorb")
+    }
+
+    pub fn use_dominus_orb(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &mut crate::tactical::Activation,
+    ) -> Result<(), &'static str> {
+        if !self.can_use_dominus_orb(state, activation) {
+            return Err("Dominus Orb unavailable before movement");
+        }
+        self.purge_relic(activation.owner(), "dominusorb")?;
+        state.effects.dominus_orb = true;
+        activation.lock_cancel();
+        Ok(())
+    }
+
+    pub fn emphidia_planets(&self, state: &TacticalState, seat: Seat) -> Vec<(Hex, String)> {
+        state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && state
+                        .planet_info
+                        .get(key)
+                        .is_some_and(|i| !i.blocked && i.trait_name.is_some()))
+                .then(|| key.clone())
+            })
+            .collect()
+    }
+
+    pub fn controls_emphidia_tomb(&self, state: &TacticalState, seat: Seat) -> bool {
+        state.planet_owners.iter().any(|(key, &owner)| {
+            owner == seat
+                && state
+                    .planet_info
+                    .get(key)
+                    .is_some_and(|i| i.tomb_of_emphidia)
+        })
+    }
+
+    pub(crate) fn explore_emphidia(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    ) -> Result<(), &'static str> {
+        if !self
+            .emphidia_planets(state, seat)
+            .contains(&(system, planet.clone()))
+        {
+            return Err("Choose a controlled planet with a trait");
+        }
+        let traits = state.planet_info[&(system, planet.clone())]
+            .trait_name
+            .as_ref()
+            .unwrap();
+        self.exhaust_relic(seat, "emphidia")?;
+        self.exploration
+            .explore_planet(seat, system, planet, traits, &mut self.rng);
+        Ok(())
+    }
+
+    pub fn prophets_tears_use(&self, seat: Seat) -> Option<ProphetsTearsUse> {
+        self.prophets_tears_use.get(&seat).copied()
+    }
+
+    pub fn request_prophets_tears(
+        &mut self,
+        seat: Seat,
+        choice: Option<ProphetsTearsUse>,
+    ) -> Result<(), &'static str> {
+        if !self.relic_ready(seat, "prophetstears") {
+            return Err("Prophet's Tears unavailable");
+        }
+        if let Some(choice) = choice {
+            self.prophets_tears_use.insert(seat, choice);
+        } else {
+            self.prophets_tears_use.remove(&seat);
+        }
+        Ok(())
+    }
+
+    pub fn can_spend_strategy_token(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.strategic > 0)
+            || (self.relic_ready(seat, "emelpar") && self.reinforcements(state, seat) > 0)
+    }
+
+    pub fn scepter_requested(&self, seat: Seat) -> bool {
+        self.scepter_requested.contains(&seat)
+    }
+
+    pub fn request_scepter(&mut self, seat: Seat, use_scepter: bool) -> Result<(), &'static str> {
+        if !self.relic_ready(seat, "emelpar") {
+            return Err("Scepter of Emelpar unavailable");
+        }
+        if use_scepter {
+            self.scepter_requested.insert(seat);
+        } else {
+            self.scepter_requested.remove(&seat);
+        }
+        Ok(())
+    }
+
     pub fn relic_planets(
         &self,
         state: &TacticalState,
@@ -49,18 +188,24 @@ impl Game {
     }
 
     pub fn relic_actions(&self, state: &TacticalState, board: &Board, seat: Seat) -> Vec<String> {
-        ["dynamiscore", "codex", "nanoforge", "stellarconverter"]
-            .into_iter()
-            .filter(|alias| self.relic_ready(seat, alias))
-            .filter(|alias| match *alias {
-                "codex" => !self.action_discard.is_empty(),
-                "nanoforge" | "stellarconverter" => {
-                    !self.relic_planets(state, board, seat, alias).is_empty()
-                }
-                _ => true,
-            })
-            .map(str::to_owned)
-            .collect()
+        [
+            "dynamiscore",
+            "codex",
+            "nanoforge",
+            "stellarconverter",
+            "titanprototype",
+        ]
+        .into_iter()
+        .filter(|alias| self.relic_ready(seat, alias))
+        .filter(|alias| match *alias {
+            "codex" => !self.action_discard.is_empty(),
+            "nanoforge" | "stellarconverter" => {
+                !self.relic_planets(state, board, seat, alias).is_empty()
+            }
+            _ => true,
+        })
+        .map(str::to_owned)
+        .collect()
     }
 
     pub(crate) fn start_relic_action(
@@ -79,6 +224,11 @@ impl Game {
             return Err("Relic unavailable");
         }
         match alias {
+            "titanprototype" => {
+                self.exhaust_relic(seat, alias)?;
+                self.resolutions
+                    .push_back(ResolutionChoice::RelicPrototypeTarget { seat });
+            }
             "dynamiscore" => {
                 state
                     .production
@@ -99,6 +249,48 @@ impl Game {
             _ => return Err("Relic action unavailable"),
         }
         Ok(())
+    }
+
+    pub fn prototype_targets(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+    ) -> Vec<(Hex, String, crate::tactical::Kind)> {
+        use crate::tactical::{Kind, Location};
+        let mut targets = Vec::new();
+        for ((system, planet), &owner) in &state.planet_owners {
+            if owner != seat {
+                continue;
+            }
+            for kind in [Kind::Pds, Kind::SpaceDock] {
+                if crate::production::limit(kind).is_some_and(|max| {
+                    state
+                        .units
+                        .values()
+                        .filter(|u| u.owner == seat && u.kind == kind)
+                        .count()
+                        >= max
+                }) {
+                    continue;
+                }
+                let loc = Location::Planet {
+                    system: *system,
+                    planet: planet.clone(),
+                };
+                let count = state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == seat && u.kind == kind && u.location == loc)
+                    .count();
+                if (kind == Kind::Pds && !state.unlimited_pds && count >= 2)
+                    || (kind == Kind::SpaceDock && count > 0)
+                {
+                    continue;
+                }
+                targets.push((*system, planet.clone(), kind));
+            }
+        }
+        targets
     }
 
     pub(crate) fn resolve_relic_planet(

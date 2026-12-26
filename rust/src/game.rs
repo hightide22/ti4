@@ -351,6 +351,7 @@ pub struct ResearchOrder {
     pub technology: String,
     pub specialties: Vec<String>,
     pub aida: bool,
+    pub tears: Option<crate::relics::ProphetsTearsUse>,
     pub payment: Payment,
 }
 
@@ -699,6 +700,12 @@ pub struct Game {
     pub(crate) courageous_results: Vec<(usize, u8)>,
     #[serde(default)]
     pub(crate) exhausted_relics: BTreeSet<(Seat, String)>,
+    #[serde(default)]
+    pub(crate) scepter_requested: BTreeSet<Seat>,
+    #[serde(default)]
+    pub(crate) prophets_tears_use: BTreeMap<Seat, crate::relics::ProphetsTearsUse>,
+    #[serde(default)]
+    pub(crate) emphidia_status_offered: bool,
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
@@ -869,6 +876,9 @@ impl Game {
             experimental_battlestations: Vec::new(),
             courageous_results: Vec::new(),
             exhausted_relics: BTreeSet::new(),
+            scepter_requested: BTreeSet::new(),
+            prophets_tears_use: BTreeMap::new(),
+            emphidia_status_offered: false,
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
             tactical_notes_at_start: BTreeSet::new(),
@@ -2572,6 +2582,10 @@ impl Game {
         self.refresh_commanders(state);
         self.collect_pillage(state);
         self.queue_sardakk_agent(state, seat, activation_target);
+        if self.relic_ready(seat, "emphidia") && !self.emphidia_planets(state, seat).is_empty() {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::RelicExplore { seat });
+        }
         Ok(())
     }
 
@@ -3700,7 +3714,7 @@ impl Game {
             Component::OrbitalDrop { system, planet } => {
                 if !game.can_use_faction_ability(seat)
                     || game.players[seat].faction != "sol"
-                    || game.players[seat].strategic == 0
+                    || !game.can_spend_strategy_token(&next, seat)
                     || next.planet_owners.get(&(system, planet.clone())) != Some(&seat)
                     || next
                         .planet_info
@@ -3709,7 +3723,7 @@ impl Game {
                 {
                     return Err("Orbital Drop unavailable");
                 }
-                game.spend_strategy_token(seat)?;
+                game.spend_strategy_token(&next, seat)?;
                 for _ in 0..2 {
                     Self::place_unit(
                         &mut next,
@@ -3726,7 +3740,7 @@ impl Game {
                 if !game.can_use_faction_ability(seat)
                     || game.players[seat].faction != "muaat"
                     || !matches!(kind, Kind::Destroyer | Kind::Fighter)
-                    || game.players[seat].strategic == 0
+                    || !game.can_spend_strategy_token(&next, seat)
                     || !next.units.values().any(|u| {
                         u.owner == seat
                             && u.kind == Kind::WarSun
@@ -3735,7 +3749,7 @@ impl Game {
                 {
                     return Err("Star Forge unavailable");
                 }
-                game.spend_strategy_token(seat)?;
+                game.spend_strategy_token(&next, seat)?;
                 for _ in 0..if kind == Kind::Fighter { 2 } else { 1 } {
                     Self::place_unit(&mut next, seat, kind, Location::Space(system))?;
                 }
@@ -4486,10 +4500,10 @@ impl Game {
                 && (self.players[seat].faction == "hacan" || s.free_trade.contains(&seat)));
         // Construction and Warfare spend their token at placement/production.
         if !s.primary && !free && !matches!(s.card, 4 | 6) {
-            if self.players[seat].strategic == 0 {
+            if !self.can_spend_strategy_token(state, seat) {
                 return Err("No strategy token");
             }
-            self.spend_strategy_token(seat)?;
+            self.spend_strategy_token(state, seat)?;
         }
         match (s.card, choice) {
             (
@@ -4574,7 +4588,7 @@ impl Game {
                 if placements.len() == 2 && placements[1].0 != Kind::Pds {
                     return Err("Second structure must be a PDS");
                 }
-                if !s.primary && s.crisis.is_none() && self.players[seat].strategic == 0 {
+                if !s.primary && s.crisis.is_none() && !self.can_spend_strategy_token(state, seat) {
                     return Err("No strategy token");
                 }
                 let mut placed_dock = None;
@@ -4653,7 +4667,7 @@ impl Game {
                         if s.crisis.is_some() {
                             self.place_crisis_token(state, seat, h)?;
                         } else {
-                            self.spend_strategy_token(seat)?;
+                            self.spend_strategy_token(state, seat)?;
                             state.tokens.entry(h).or_default().insert(seat);
                         }
                     }
@@ -4702,7 +4716,7 @@ impl Game {
                 self.allocate(state, seat, allocation)?;
             }
             (6, Choice::WarfareProduction { system, order }) if !s.primary => {
-                if s.crisis.is_none() && self.players[seat].strategic == 0 {
+                if s.crisis.is_none() && !self.can_spend_strategy_token(state, seat) {
                     return Err("No strategy token");
                 }
                 if self.players[seat].faction == "arborec" {
@@ -4766,7 +4780,7 @@ impl Game {
                 state.active = None;
                 self.record_production(state, seat, system, &units, true);
                 if s.crisis.is_none() {
-                    self.spend_strategy_token(seat)?;
+                    self.spend_strategy_token(state, seat)?;
                 }
             }
             (7, Choice::Technology { research }) => {
@@ -4789,6 +4803,9 @@ impl Game {
                         0
                     };
                     self.pay(state, seat, &r.payment, cost, false)?;
+                    if let Some(choice) = r.tears {
+                        self.request_prophets_tears(seat, Some(choice))?;
+                    }
                     self.research_technology(state, seat, &r.technology, &r.specialties, r.aida)?;
                 }
             }
@@ -5638,7 +5655,7 @@ impl Game {
         self.spend_xander(seat, payment.xander)?;
         *state.reserves.entry(seat).or_default() -= payment.tactical;
         for _ in 0..payment.strategic {
-            self.spend_strategy_token(seat)?;
+            self.spend_strategy_token(state, seat)?;
         }
         Ok(())
     }
@@ -5807,10 +5824,13 @@ impl Game {
             return Err("Status is not available");
         }
         state.tokens.clear();
+        self.emphidia_status_offered = false;
         self.refresh_commanders(state);
         self.refresh_heroes(state);
         self.exhausted_agents.clear();
         self.exhausted_relics.clear();
+        self.scepter_requested.clear();
+        self.prophets_tears_use.clear();
         self.purged_heroes
             .extend(state.nomad_hero_active.iter().copied());
         state.nomad_hero_active.clear();
@@ -5918,12 +5938,45 @@ impl Game {
         {
             return Err("Allocate command tokens first");
         }
+        if !self.emphidia_status_offered {
+            self.emphidia_status_offered = true;
+            if let Some(seat) = (0..self.players.len())
+                .find(|&s| self.has_relic(s, "emphidia") && self.controls_emphidia_tomb(state, s))
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::RelicEmphidiaPoint { seat });
+                return Ok(());
+            }
+        }
+        if self.winner.is_some() {
+            return Ok(());
+        }
         if self.custodians_removed
             && (!self.agenda.deck.is_empty() || !self.agenda.discard.is_empty())
         {
             self.turns.begin_agenda()?;
             self.status_pending = None;
-            self.open_agenda(board, state, 1)?;
+            let maws: Vec<_> = (0..self.players.len())
+                .map(|i| (self.speaker + i) % self.players.len())
+                .filter(|&s| {
+                    self.has_relic(s, "mawofworlds")
+                        && state
+                            .technology
+                            .catalog
+                            .cards
+                            .keys()
+                            .any(|a| state.technology.can_gain(s, a))
+                })
+                .collect();
+            if let Some((&seat, remaining)) = maws.split_first() {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::RelicMaw {
+                        seat,
+                        remaining: remaining.to_vec(),
+                    });
+            } else {
+                self.open_agenda(board, state, 1)?;
+            }
             return Ok(());
         }
         self.begin_draft(state)

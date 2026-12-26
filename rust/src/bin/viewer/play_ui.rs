@@ -88,6 +88,7 @@ struct Form {
     tech: Option<String>,
     specialties: Vec<String>,
     aida: bool,
+    tears: Option<ti4_core::relics::ProphetsTearsUse>,
     research: Vec<ResearchOrder>,
     production: ti4_core::production::Order,
     discard: Vec<String>,
@@ -103,6 +104,10 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    PrototypeTarget(Hex, String, Kind),
+    RelicStructure,
+    Tears(ti4_core::relics::ProphetsTearsUse),
+    Scepter(Seat, bool),
     TogglePrivateAgenda,
     StageLandingPayment,
     UndoLandingPayment,
@@ -538,6 +543,25 @@ impl PlayUi {
         }
     }
 
+    fn tears_rows(&self, rows: &mut Vec<Row>, game: &Game, seat: Seat) {
+        use ti4_core::relics::ProphetsTearsUse::*;
+        if !game.relic_ready(seat, "prophetstears") {
+            return;
+        }
+        for (choice, label) in [
+            (IgnorePrerequisite, "Ignore one prerequisite"),
+            (DrawAction, "Draw one action card"),
+        ] {
+            rows.push(row(
+                format!(
+                    "{} Prophet's Tears | {label}",
+                    mark(self.form.tears == Some(choice))
+                ),
+                Op::Tears(choice),
+            ));
+        }
+    }
+
     fn score_discard_rows(&self, rows: &mut Vec<Row>, game: &Game, seat: Seat, alias: &str) {
         if alias == "leak:fsn" {
             for card in &game.players[seat].actions {
@@ -926,6 +950,64 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::RelicPrototypeTarget { .. } => {
+                            for (s, player) in game.players.iter().enumerate() {
+                                rows.push(row(
+                                    format!("Choose {}", player.faction),
+                                    Op::DirectivePlayer(s),
+                                ));
+                            }
+                            format!("Seat {} | JR-XS455-O", seat + 1)
+                        }
+                        ResolutionChoice::RelicPrototypePlace { .. } => {
+                            for (h, p, kind) in game.prototype_targets(state, seat) {
+                                let selected = self.form.system == Some(h)
+                                    && self.form.production.planet.as_ref() == Some(&p)
+                                    && self.form.unit == Some(kind);
+                                rows.push(row(
+                                    format!("{} {kind:?} on {p}", mark(selected)),
+                                    Op::PrototypeTarget(h, p, kind),
+                                ));
+                            }
+                            self.payment_rows(&mut rows, game, state, seat, 0);
+                            rows.push(row(
+                                "Pay 3 resources and place structure",
+                                Op::RelicStructure,
+                            ));
+                            rows.push(row("Gain 1 trade good", Op::DirectivePlace(false)));
+                            format!("Seat {} | JR-XS455-O", seat + 1)
+                        }
+                        ResolutionChoice::RelicExplore { .. } => {
+                            for (h, p) in game.emphidia_planets(state, seat) {
+                                rows.push(row(format!("Explore {p}"), Op::DirectivePlanet(h, p)));
+                            }
+                            rows.push(row("Keep Crown ready", Op::DirectiveDecline));
+                            format!("Seat {} | Crown of Emphidia", seat + 1)
+                        }
+                        ResolutionChoice::RelicEmphidiaPoint { .. } => {
+                            rows.push(row(
+                                "Purge Crown for 1 victory point",
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Keep Crown", Op::DirectiveDecline));
+                            format!("Seat {} | Crown of Emphidia", seat + 1)
+                        }
+                        ResolutionChoice::RelicMaw { .. } => {
+                            for card in state
+                                .technology
+                                .catalog
+                                .cards
+                                .values()
+                                .filter(|c| state.technology.can_gain(seat, &c.alias))
+                            {
+                                rows.push(row(
+                                    format!("Gain {}", card.name),
+                                    Op::DirectiveGrant(card.alias.clone()),
+                                ));
+                            }
+                            rows.push(row("Keep Maw of Worlds", Op::DirectiveDecline));
+                            format!("Seat {} | Maw of Worlds", seat + 1)
+                        }
                         ResolutionChoice::RelicPlanet { alias, .. } => {
                             for (system, planet) in game.relic_planets(state, board, seat, alias) {
                                 rows.push(row(
@@ -933,7 +1015,10 @@ impl PlayUi {
                                     Op::DirectivePlanet(system, planet),
                                 ));
                             }
-                            let name = game.players[seat].relics.iter().find(|c| c.alias == *alias)
+                            let name = game.players[seat]
+                                .relics
+                                .iter()
+                                .find(|c| c.alias == *alias)
                                 .map_or(alias.as_str(), |c| c.name.as_str());
                             format!("Seat {} | {name}", seat + 1)
                         }
@@ -1981,6 +2066,7 @@ impl PlayUi {
                             format!("Seat {} | Research Grant Reallocation", seat + 1)
                         }
                         ResolutionChoice::FreeResearch { remaining, .. } => {
+                            self.tears_rows(&mut rows, game, seat);
                             if let Some(tech) = &self.form.tech {
                                 rows.push(row(format!("Research {tech}",), Op::DirectiveResearch));
                                 rows.push(row(
@@ -2458,6 +2544,19 @@ impl PlayUi {
             }
             Mode::Components => {
                 let seat = game.turns.active();
+                if game.relic_ready(seat, "emelpar") && game.reinforcements(state, seat) > 0 {
+                    rows.push(row(
+                        format!(
+                            "Use Scepter of Emelpar for next strategy token: {}",
+                            if game.scepter_requested(seat) {
+                                "On"
+                            } else {
+                                "Off"
+                            }
+                        ),
+                        Op::Scepter(seat, !game.scepter_requested(seat)),
+                    ));
+                }
                 for (index, note) in game.notes.iter().enumerate() {
                     if game.can_play_promise_of_protection(state, index) {
                         rows.push(row(
@@ -2481,7 +2580,8 @@ impl PlayUi {
                         ));
                     }
                 }
-                if game.players[seat].faction == "sol" {
+                if game.players[seat].faction == "sol" && game.can_spend_strategy_token(state, seat)
+                {
                     rows.push(row("Orbital Drop", Op::Component("orbital".into())));
                 }
                 if game.can_use_titans_hero(state, seat) {
@@ -2551,7 +2651,7 @@ impl PlayUi {
                     ));
                 }
                 if game.players[seat].faction == "muaat"
-                    && game.players[seat].strategic > 0
+                    && game.can_spend_strategy_token(state, seat)
                     && game.can_use_faction_ability(seat)
                 {
                     rows.push(row("Star Forge", Op::Component("forge".into())));
@@ -2605,6 +2705,12 @@ impl PlayUi {
             }
             Mode::Component(id) => {
                 let seat = game.turns.active();
+                if game.players[seat].actions.iter().any(|c| {
+                    c.alias == *id
+                        && matches!(c.name.as_str(), "Focused Research" | "Divert Funding")
+                }) {
+                    self.tears_rows(&mut rows, game, seat);
+                }
                 match id.as_str() {
                     "titans_hero" => {
                         rows.push(row("Attach Ul to Elysium and ready it", Op::Submit))
@@ -3529,6 +3635,19 @@ impl PlayUi {
                             Op::Foresight(Some(h)),
                         ));
                     }
+                    if game.relic_ready(seat, "emelpar") && game.reinforcements(state, seat) > 0 {
+                        rows.push(row(
+                            format!(
+                                "Use Scepter of Emelpar: {}",
+                                if game.scepter_requested(seat) {
+                                    "On"
+                                } else {
+                                    "Off"
+                                }
+                            ),
+                            Op::Scepter(seat, !game.scepter_requested(seat)),
+                        ));
+                    }
                     rows.push(row("Decline Foresight", Op::Foresight(None)));
                     format!("Seat {} | Foresight", seat + 1)
                 } else {
@@ -3552,6 +3671,19 @@ impl PlayUi {
                     return (format!("Seat {} | Veto", seat + 1), rows);
                 }
                 let seat = game.pending_quash().unwrap_or(0);
+                if game.relic_ready(seat, "emelpar") && game.reinforcements(state, seat) > 0 {
+                    rows.push(row(
+                        format!(
+                            "Use Scepter of Emelpar: {}",
+                            if game.scepter_requested(seat) {
+                                "On"
+                            } else {
+                                "Off"
+                            }
+                        ),
+                        Op::Scepter(seat, !game.scepter_requested(seat)),
+                    ));
+                }
                 let name = game
                     .agenda
                     .session
@@ -3819,6 +3951,19 @@ impl PlayUi {
                     return (String::new(), rows);
                 };
                 let seat = s.actor;
+                if game.relic_ready(seat, "emelpar") && game.reinforcements(state, seat) > 0 {
+                    rows.push(row(
+                        format!(
+                            "Use Scepter of Emelpar for next strategy token: {}",
+                            if game.scepter_requested(seat) {
+                                "On"
+                            } else {
+                                "Off"
+                            }
+                        ),
+                        Op::Scepter(seat, !game.scepter_requested(seat)),
+                    ));
+                }
                 match s.card {
                     1 => {
                         rows.push(row(
@@ -3996,6 +4141,7 @@ impl PlayUi {
                         self.allocation_rows(&mut rows);
                     }
                     7 => {
+                        self.tears_rows(&mut rows, game, seat);
                         if let Some(tech) = &self.form.tech {
                             rows.push(row(format!("Research: {tech}"), Op::Tech(tech.clone())));
                             for (key, &owner) in &state.planet_owners {
@@ -4138,6 +4284,7 @@ impl PlayUi {
                         technology: technology.clone(),
                         specialties: f.specialties.clone(),
                         aida: f.aida,
+                        tears: f.tears,
                         payment: f.payment.clone(),
                     });
                 }
@@ -4509,9 +4656,17 @@ impl PlayUi {
                     }
                     _ => None,
                 };
-                choice
-                    .ok_or("Choose a target")
-                    .and_then(|c| game.component(state, board, c))
+                choice.ok_or("Choose a target").and_then(|c| {
+                    let seat = game.turns.active();
+                    if let Some(choice) = self.form.tears {
+                        game.request_prophets_tears(seat, Some(choice))?;
+                    }
+                    let result = game.component(state, board, c);
+                    if result.is_err() && game.relic_ready(seat, "prophetstears") {
+                        let _ = game.request_prophets_tears(seat, None);
+                    }
+                    result
+                })
             }
             _ => return,
         };
@@ -4884,6 +5039,12 @@ impl PlayUi {
                     game.pending_resolution().map(|c| c.seat()),
                     self.form.tech.clone(),
                 ) {
+                    if let Some(choice) = self.form.tears {
+                        if let Err(e) = game.request_prophets_tears(seat, Some(choice)) {
+                            self.error = e.into();
+                            return;
+                        }
+                    }
                     let decision = ti4_core::resolution::ResolutionDecision::Research {
                         alias,
                         specialties: self.form.specialties.clone(),
@@ -4891,7 +5052,12 @@ impl PlayUi {
                     };
                     match game.resolve_choice(state, board, seat, decision) {
                         Ok(()) => self.mode(Mode::Idle),
-                        Err(e) => self.error = e.into(),
+                        Err(e) => {
+                            if game.relic_ready(seat, "prophetstears") {
+                                let _ = game.request_prophets_tears(seat, None);
+                            }
+                            self.error = e.into();
+                        }
                     }
                 }
             }
@@ -5287,6 +5453,39 @@ impl PlayUi {
                     Err(e) => self.error = e.into(),
                 }
             }
+            Op::PrototypeTarget(h, p, kind) => {
+                self.form.system = Some(h);
+                self.form.production.planet = Some(p);
+                self.form.unit = Some(kind);
+            }
+            Op::RelicStructure => {
+                if let (Some(seat), Some(h), Some(p), Some(kind)) = (
+                    game.pending_resolution().map(|c| c.seat()),
+                    self.form.system,
+                    self.form.production.planet.clone(),
+                    self.form.unit,
+                ) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::RelicStructure(
+                            h,
+                            p,
+                            kind,
+                            self.form.payment.clone(),
+                        ),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::Scepter(seat, requested) => {
+                if let Err(e) = game.request_scepter(seat, requested) {
+                    self.error = e.into();
+                }
+            }
             Op::Component(id) => {
                 let fabrication = id == "fabrication";
                 self.mode(Mode::Component(id));
@@ -5419,12 +5618,20 @@ impl PlayUi {
             }
             Op::Specialty(p) => toggle(&mut self.form.specialties, p),
             Op::Aida => self.form.aida = !self.form.aida,
+            Op::Tears(choice) => {
+                self.form.tears = if self.form.tears == Some(choice) {
+                    None
+                } else {
+                    Some(choice)
+                };
+            }
             Op::AddTech => {
                 if let Some(technology) = self.form.tech.take() {
                     self.form.research.push(ResearchOrder {
                         technology,
                         specialties: std::mem::take(&mut self.form.specialties),
                         aida: self.form.aida,
+                        tears: self.form.tears.take(),
                         payment: std::mem::take(&mut self.form.payment),
                     });
                     self.form.aida = false;
