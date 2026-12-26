@@ -116,6 +116,9 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    MinisterPeace {
+        seat: Seat,
+    },
     CrisisComplete {
         seat: Seat,
     },
@@ -458,7 +461,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::CrisisComplete { seat }
+            Self::MinisterPeace { seat }
+            | Self::CrisisComplete { seat }
             | Self::RevealPrototype { seat, .. }
             | Self::PrototypeResearch { seat, .. }
             | Self::ReverseEngineer { seat, .. }
@@ -972,6 +976,16 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::MinisterPeace { .. }, ResolutionDecision::Place(play)) => {
+                if !game.agenda.owned_by("minister_peace", seat) {
+                    return Err("Minister of Peace is unavailable");
+                }
+                if play {
+                    game.repeal_law(&mut next, "minister_peace")?;
+                }
+                game.minister_peace_decision = Some(play);
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::CrisisComplete { .. }, ResolutionDecision::Place(true)) => {
                 game.resolutions.pop_front();
             }

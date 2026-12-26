@@ -688,6 +688,8 @@ pub struct Game {
     pub agenda: agenda::State,
     #[serde(default)]
     pub resolutions: crate::resolution::ResolutionQueue,
+    #[serde(default)]
+    pub(crate) minister_peace_decision: Option<bool>,
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
@@ -848,6 +850,7 @@ impl Game {
             custodians_landing: None,
             agenda: agenda::State::new(decks.agendas),
             resolutions: Default::default(),
+            minister_peace_decision: None,
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
             public_deck: decks.public,
@@ -1602,8 +1605,67 @@ impl Game {
             return Err("Tactical action unavailable");
         }
         let seat = self.turns.active();
-        let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
         let mut activation = state.activate(board, seat, target)?;
+        let peace_owner =
+            (0..self.players.len()).find(|&owner| self.agenda.owned_by("minister_peace", owner));
+        if let Some(owner) = peace_owner {
+            let foreign_units = state.units.values().any(|unit| {
+                unit.owner != seat
+                    && matches!(unit.location, Location::Space(h) | Location::Planet { system: h, .. } if h == target)
+            });
+            if foreign_units {
+                activation.lock_cancel();
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::MinisterPeace { seat: owner });
+                return Ok(activation);
+            }
+        }
+        self.complete_activation_setup(state, activation)
+    }
+
+    /// Resume activation after the Minister of Peace has made a decision.
+    /// An accepted interruption immediately ends the active player's turn.
+    pub fn resume_minister_peace(
+        &mut self,
+        state: &mut TacticalState,
+        activation: Activation,
+    ) -> Result<Option<Activation>, &'static str> {
+        let play = self
+            .minister_peace_decision
+            .take()
+            .ok_or("No peace decision")?;
+        if play {
+            let seat = activation.owner();
+            activation.finish(state);
+            self.turns
+                .complete_action(state.technology.has(seat, "fl"))?;
+            self.finish_end_turn(state)?;
+            Ok(None)
+        } else {
+            self.complete_activation_setup(state, activation).map(Some)
+        }
+    }
+
+    pub fn minister_peace_decided(&self) -> bool {
+        self.minister_peace_decision.is_some()
+    }
+
+    pub(crate) fn peace_interrupt_pending(&self) -> bool {
+        self.minister_peace_decided()
+            || matches!(
+                self.pending_resolution(),
+                Some(crate::resolution::ResolutionChoice::MinisterPeace { .. })
+            )
+    }
+
+    fn complete_activation_setup(
+        &mut self,
+        state: &mut TacticalState,
+        mut activation: Activation,
+    ) -> Result<Activation, &'static str> {
+        let seat = activation.owner();
+        let target = activation.target();
+        let ignore_shield = self.can_use_commander(state, seat, "l1z1x");
         self.parley_blocked.clear();
         state.effects.ignore_planetary_shield = ignore_shield.then_some(seat);
         let (triggered, fleet_check) = match self.activation_technologies(state, seat, target) {
@@ -1722,7 +1784,8 @@ impl Game {
     pub fn activation_cards(&self, state: &TacticalState, activation: &Activation) -> Vec<Card> {
         let seat = self.turns.active();
         let target = activation.target();
-        if !self.can_play_actions(seat)
+        if self.peace_interrupt_pending()
+            || !self.can_play_actions(seat)
             || !activation.can_play_activation_card()
             || !state.active_at(seat, target)
         {
@@ -1965,6 +2028,9 @@ impl Game {
         order: &Order,
         war_machine: Option<&str>,
     ) -> Result<Vec<u64>, &'static str> {
+        if self.peace_interrupt_pending() {
+            return Err("Resolve Minister of Peace first");
+        }
         let seat = self.turns.active();
         if !state.active_at(seat, activation.target()) {
             return Err("No active tactical action");
@@ -2190,6 +2256,9 @@ impl Game {
         planet: &str,
         units: &[UnitId],
     ) -> Result<bool, &'static str> {
+        if self.peace_interrupt_pending() {
+            return Err("Resolve Minister of Peace first");
+        }
         let seat = self.turns.active();
         if self
             .parley_blocked
@@ -2399,6 +2468,9 @@ impl Game {
         state: &mut TacticalState,
         mut activation: Activation,
     ) -> Result<(), &'static str> {
+        if self.peace_interrupt_pending() {
+            return Err("Resolve Minister of Peace first");
+        }
         if state.fleet_violation().is_some() {
             return Err("Return excess ships before finishing the tactical action");
         }

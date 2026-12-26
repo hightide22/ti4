@@ -1,7 +1,102 @@
 mod common;
 
 #[test]
+fn minister_of_peace_interrupts_before_activation_effects() {
+    use ti4_core::{
+        agenda::Law,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::Location,
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for player in &mut game.players {
+        player.actions.clear();
+    }
+    let active = game.turns.active();
+    let owner = (active + 1) % game.players.len();
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "minister_peace")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card,
+        target: format!("player:{owner}"),
+    });
+    state
+        .technology
+        .owned
+        .entry(active)
+        .or_default()
+        .insert("fl".into());
+    let target = *state
+        .planets
+        .keys()
+        .find(|h| !state.tokens.get(h).is_some_and(|t| t.contains(&active)))
+        .unwrap();
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind.is_ship())
+        .unwrap()
+        .clone();
+    unit.id = 10000;
+    unit.owner = owner;
+    unit.location = Location::Space(target);
+    state.units.insert(unit.id, unit);
+    let mut kept = game.clone();
+    let mut kept_state = state.clone();
+    let kept_activation = kept.activate(&mut kept_state, &board, target).unwrap();
+    let activation = game.activate(&mut state, &board, target).unwrap();
+    assert!(!activation.can_cancel());
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::MinisterPeace { seat }) if *seat == owner)
+    );
+    kept.resolve_choice(
+        &mut kept_state,
+        &board,
+        owner,
+        ResolutionDecision::Place(false),
+    )
+    .unwrap();
+    let kept_activation = kept
+        .resume_minister_peace(&mut kept_state, kept_activation)
+        .unwrap()
+        .unwrap();
+    assert!(kept.agenda.owned_by("minister_peace", owner));
+    kept.finish_tactical(&mut kept_state, kept_activation)
+        .unwrap();
+    assert_eq!(kept.turns.active(), active);
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(game
+        .resume_minister_peace(&mut state, activation)
+        .unwrap()
+        .is_none());
+    assert!(!game.agenda.has_law("minister_peace"));
+    assert_ne!(game.turns.active(), active);
+    assert!(state
+        .tokens
+        .get(&target)
+        .is_some_and(|tokens| tokens.contains(&active)));
+}
+
+#[test]
 fn computer_invades_and_claims_a_defended_planet() {
+    check_computer_invasion_with_peace(None);
+}
+
+#[test]
+fn computer_invasion_can_be_interrupted_or_resumed_by_minister() {
+    check_computer_invasion_with_peace(Some(false));
+    check_computer_invasion_with_peace(Some(true));
+}
+
+fn check_computer_invasion_with_peace(peace: Option<bool>) {
     use ti4_core::{
         bot::Bot,
         combat::Outcome,
@@ -16,6 +111,19 @@ fn computer_invades_and_claims_a_defended_planet() {
     }
     let seat = game.turns.active();
     let enemy = (seat + 1) % game.players.len();
+    if peace.is_some() {
+        let card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == "minister_peace")
+            .unwrap()
+            .clone();
+        game.agenda.laws.push(ti4_core::agenda::Law {
+            card,
+            target: format!("player:{enemy}"),
+        });
+    }
     let (target, planet) = state
         .planet_owners
         .keys()
@@ -66,8 +174,31 @@ fn computer_invades_and_claims_a_defended_planet() {
     state.units.insert(3, unit);
     let mut bot = Bot::default();
     let mut saw_ground = false;
+    let mut saw_peace = false;
     for _ in 0..500 {
         bot.step(&mut game, &mut state, &board, usize::MAX).unwrap();
+        if matches!(
+            game.pending_resolution(),
+            Some(ti4_core::resolution::ResolutionChoice::MinisterPeace { .. })
+        ) {
+            saw_peace = true;
+            let play = peace.unwrap();
+            assert!(!bot.step(&mut game, &mut state, &board, enemy).unwrap());
+            game.resolve_choice(
+                &mut state,
+                &board,
+                enemy,
+                ti4_core::resolution::ResolutionDecision::Place(play),
+            )
+            .unwrap();
+            if play {
+                bot.step(&mut game, &mut state, &board, usize::MAX).unwrap();
+                assert!(!bot.has_pending_attack());
+                assert_eq!(state.planet_owners.get(&(target, planet)), Some(&enemy));
+                assert_ne!(game.turns.active(), seat);
+                return;
+            }
+        }
         if let Some(mut battle) = bot.take_battle() {
             saw_ground |= !battle.is_space();
             for _ in 0..500 {
@@ -96,6 +227,7 @@ fn computer_invades_and_claims_a_defended_planet() {
         }
     }
     assert!(saw_ground);
+    assert_eq!(saw_peace, peace.is_some());
     assert_eq!(state.planet_owners.get(&(target, planet)), Some(&seat));
 }
 

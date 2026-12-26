@@ -277,6 +277,7 @@ async fn main() {
     let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
     let arbiter_smoke = args.iter().any(|a| a == "--arbiter-smoke-test");
     let minister_war_smoke = args.iter().any(|a| a == "--minister-war-smoke-test");
+    let minister_peace_smoke = args.iter().any(|a| a == "--minister-peace-smoke-test");
     let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -444,6 +445,7 @@ async fn main() {
         || wormhole_research_smoke
         || arbiter_smoke
         || minister_war_smoke
+        || minister_peace_smoke
         || minister_industry_smoke
         || invasion_smoke
         || component_smoke
@@ -912,6 +914,32 @@ async fn main() {
             play = play_ui::PlayUi::default();
             play.human = human;
         }
+        if game.as_ref().is_some_and(|g| g.minister_peace_decided()) && activation.is_some() {
+            let a = activation.take().unwrap();
+            match game
+                .as_mut()
+                .unwrap()
+                .resume_minister_peace(&mut tactical, a)
+            {
+                Ok(Some(mut a)) => {
+                    let g = game.as_ref().unwrap();
+                    if let Some((_, holder)) = g.ceasefire_window(&a) {
+                        if human.is_some_and(|h| h != holder) {
+                            activation_locked = g.play_ceasefire(&mut a, holder).is_ok();
+                        } else {
+                            ceasefire_prompt = Some(holder);
+                        }
+                    }
+                    activation = Some(a);
+                    notice = "Activation resumed".into();
+                }
+                Ok(None) => {
+                    activation_locked = false;
+                    notice = "Minister of Peace ended the turn".into();
+                }
+                Err(e) => notice = e.into(),
+            }
+        }
         let ceasefire_input = ceasefire_prompt.is_some();
         if let Some(holder) = ceasefire_prompt {
             if macroquad::prelude::is_key_pressed(KeyCode::Enter) {
@@ -1045,7 +1073,14 @@ async fn main() {
                     match result {
                         Ok(mut a) => {
                             activation_locked = false;
-                            if let Some(g) = game.as_ref() {
+                            if let Some(g) = game.as_ref().filter(|g| {
+                                !matches!(
+                                    g.pending_resolution(),
+                                    Some(
+                                        ti4_core::resolution::ResolutionChoice::MinisterPeace { .. }
+                                    )
+                                )
+                            }) {
                                 if let Some((_, holder)) = g.ceasefire_window(&a) {
                                     if human.is_some_and(|h| h != holder) {
                                         if g.play_ceasefire(&mut a, holder).is_ok() {
@@ -1260,6 +1295,12 @@ async fn main() {
             && !landing
             && battle.is_none()
             && !production_open
+            && !game.as_ref().is_some_and(|g| {
+                matches!(
+                    g.pending_resolution(),
+                    Some(ti4_core::resolution::ResolutionChoice::MinisterPeace { .. })
+                )
+            })
         {
             if let Some(a) = activation.take() {
                 if let Some(g) = game.as_mut() {
@@ -5377,6 +5418,60 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-minister-industry-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if minister_peace_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Minister of Peace smoke test needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let card = g
+                    .agenda
+                    .deck
+                    .iter()
+                    .find(|c| c.alias == "minister_peace")
+                    .unwrap()
+                    .clone();
+                g.agenda.laws.push(ti4_core::agenda::Law {
+                    card,
+                    target: "player:1".into(),
+                });
+                let active = g.turns.active();
+                let target = *tactical
+                    .planets
+                    .keys()
+                    .find(|h| !tactical.tokens.get(h).is_some_and(|t| t.contains(&active)))
+                    .unwrap();
+                let mut unit = tactical.units.values().next().unwrap().clone();
+                unit.id = 10000;
+                unit.owner = 1;
+                unit.location = Location::Space(target);
+                tactical.units.insert(unit.id, unit);
+                activation = Some(g.activate(&mut tactical, &board, target).unwrap());
+                assert!(matches!(
+                    g.pending_resolution(),
+                    Some(ti4_core::resolution::ResolutionChoice::MinisterPeace { .. })
+                ));
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-minister-peace-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

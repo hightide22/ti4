@@ -44,6 +44,7 @@ pub struct Bot {
 
 struct BotAttack {
     activation: crate::tactical::Activation,
+    pending_move: Option<(u64, Vec<u64>)>,
     space_started: bool,
     planet: Option<String>,
     landing_started: bool,
@@ -392,6 +393,33 @@ impl Bot {
             return Ok(false);
         };
         let seat = attack.activation.owner();
+        if game.minister_peace_decided() {
+            if let Some(activation) = game.resume_minister_peace(state, attack.activation)? {
+                attack.activation = activation;
+                self.attack = Some(attack);
+            }
+            return Ok(true);
+        }
+        if let Some((ship, pickup)) = attack.pending_move.take() {
+            let abilities = state.technology.movement(seat);
+            if game
+                .move_tactical_ship(
+                    state,
+                    board,
+                    &mut attack.activation,
+                    ship,
+                    &pickup,
+                    &abilities,
+                    false,
+                )
+                .is_err()
+            {
+                game.finish_tactical(state, attack.activation)?;
+                return Ok(true);
+            }
+            self.attack = Some(attack);
+            return Ok(true);
+        }
         if !attack.space_started {
             if game.open_empyrean_agent(state, &mut attack.activation)
                 || game.open_foresight(state, board, &mut attack.activation)
@@ -648,6 +676,22 @@ impl Bot {
             else {
                 continue;
             };
+            if matches!(
+                next_game.pending_resolution(),
+                Some(ResolutionChoice::MinisterPeace { .. })
+            ) {
+                *state = next;
+                *game = next_game;
+                self.attack = Some(BotAttack {
+                    activation,
+                    pending_move: Some((ship, pickup)),
+                    space_started: false,
+                    planet,
+                    landing_started: false,
+                    ground_planet: None,
+                });
+                return Ok(true);
+            }
             if activation.movement_blocked() || next_game.pending_resolution().is_some() {
                 continue;
             }
@@ -671,6 +715,7 @@ impl Bot {
             *game = next_game;
             self.attack = Some(BotAttack {
                 activation,
+                pending_move: None,
                 space_started: false,
                 planet,
                 landing_started: false,
@@ -717,6 +762,9 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::MinisterPeace { .. } => {
+                    ResolutionDecision::Place(seat != game.turns.active())
+                }
                 ResolutionChoice::CrisisComplete { .. } | ResolutionChoice::DeadlyPlot { .. } => {
                     ResolutionDecision::Place(true)
                 }

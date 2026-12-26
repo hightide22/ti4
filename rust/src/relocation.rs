@@ -93,7 +93,8 @@ impl Game {
         abilities: &Abilities,
         gravity_drive: bool,
     ) -> Result<TacticalMove, &'static str> {
-        if self.pending_resolution().is_some()
+        if self.peace_interrupt_pending()
+            || self.pending_resolution().is_some()
             || !self.exploration.pending.is_empty()
             || !self.exploration.trait_choices.is_empty()
         {

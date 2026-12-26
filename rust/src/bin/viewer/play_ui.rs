@@ -922,6 +922,11 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::MinisterPeace { .. } => {
+                            rows.push(row("Discard Minister of Peace", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Minister of Peace", Op::DirectivePlace(false)));
+                            format!("Seat {} | End the active player's turn?", seat + 1)
+                        }
                         ResolutionChoice::DeadlyPlot { .. } => {
                             rows.push(row("Play Deadly Plot", Op::DirectivePlace(true)));
                             rows.push(row("Keep Deadly Plot", Op::DirectivePlace(false)));

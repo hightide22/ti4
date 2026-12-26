@@ -80,6 +80,7 @@ const SUPPORTED: &[&str] = &[
     "wormhole_research",
     "arbiter",
     "minister_war",
+    "minister_peace",
     "minister_industry",
     "nexus",
     "miscount",
@@ -2761,6 +2762,7 @@ impl Game {
             }
             "arbiter"
             | "minister_war"
+            | "minister_peace"
             | "minister_industry"
             | "minister_policy"
             | "minister_sciences"
