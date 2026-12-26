@@ -77,6 +77,98 @@ fn keleres_neighbors_include_players_near_mecatol_in_both_directions() {
 }
 
 #[test]
+fn keleres_mechs_require_separate_influence_payments_before_landing() {
+    use ti4_core::{
+        game::Payment,
+        hex::Hex,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let keleres = (seat + 1) % game.players.len();
+    game.players[keleres].faction = "keleresm".into();
+    let (system, planet) = state
+        .planets
+        .iter()
+        .find_map(|(&h, p)| {
+            p.iter()
+                .find(|p| p.as_str() != "mr")
+                .map(|p| (h, p.clone()))
+        })
+        .unwrap();
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    for (id, owner, kind, location) in [
+        (1, seat, Kind::Carrier, Location::Space(system)),
+        (2, seat, Kind::Infantry, Location::Cargo { carrier: 1 }),
+        (
+            3,
+            keleres,
+            Kind::Mech,
+            Location::Planet {
+                system,
+                planet: planet.clone(),
+            },
+        ),
+        (
+            4,
+            keleres,
+            Kind::Mech,
+            Location::Planet {
+                system,
+                planet: planet.clone(),
+            },
+        ),
+    ] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.kind = kind;
+        unit.location = location;
+        state.units.insert(id, unit.clone());
+    }
+    let payment_system = Hex { q: 30, r: 0 };
+    for name in ["pay-a", "pay-b"] {
+        let key = (payment_system, name.to_owned());
+        state.planet_owners.insert(key.clone(), seat);
+        state.production.influence.insert(key, 3);
+    }
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    let mut blanked_state = state.clone();
+    blanked_state.articles_of_war = true;
+    let mut blanked_game = game.clone();
+    assert!(blanked_game
+        .land(&mut blanked_state, &activation, &planet, &[2])
+        .unwrap());
+    assert!(!game.land(&mut state, &activation, &planet, &[2]).unwrap());
+    assert_eq!(game.keleres_landing.as_ref().unwrap().cost, 2);
+    let a = Payment {
+        planets: ["pay-a".to_owned()].into(),
+        ..Default::default()
+    };
+    let b = Payment {
+        planets: ["pay-b".to_owned()].into(),
+        ..Default::default()
+    };
+    assert!(game
+        .resolve_keleres_landing(&mut state, Some(&[a.clone(), a.clone()]))
+        .is_err());
+    assert!(!state.production.exhausted.contains(&(seat, "pay-a".into())));
+    assert_eq!(state.units[&2].location, Location::Cargo { carrier: 1 });
+    game.resolve_keleres_landing(&mut state, Some(&[a, b]))
+        .unwrap();
+    assert_eq!(
+        state.units[&2].location,
+        Location::Planet { system, planet }
+    );
+    assert!(state.production.exhausted.contains(&(seat, "pay-a".into())));
+    assert!(state.production.exhausted.contains(&(seat, "pay-b".into())));
+    assert!(game.take_custodians_landing().is_some());
+}
+
+#[test]
 fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
     use ti4_core::{
         agenda::Law,

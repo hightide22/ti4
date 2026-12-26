@@ -223,6 +223,7 @@ async fn main() {
     let munitions_smoke = args.iter().any(|a| a == "--munitions-smoke-test");
     let blood_ties_smoke = args.iter().any(|a| a == "--blood-ties-smoke-test");
     let custodians_smoke = args.iter().any(|a| a == "--custodians-smoke-test");
+    let keleres_landing_smoke = args.iter().any(|a| a == "--keleres-landing-smoke-test");
     let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
@@ -395,6 +396,7 @@ async fn main() {
         || munitions_smoke
         || blood_ties_smoke
         || custodians_smoke
+        || keleres_landing_smoke
         || indoctrination_smoke
         || research_card_smoke
         || scuttle_smoke
@@ -1356,7 +1358,7 @@ async fn main() {
                         landing_planet = None;
                     }
                     Ok(false) => {
-                        notice = "Resolve custodians before landing".into();
+                        notice = "Resolve the landing payment first".into();
                         landing = false;
                         landing_units.clear();
                         landing_planet = None;
@@ -4517,6 +4519,33 @@ async fn main() {
                         } else {
                             "rust-agent-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if keleres_landing_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Keleres landing smoke test needs a game");
+                g.keleres_landing = Some(ti4_core::game::KeleresLanding {
+                    seat: 0,
+                    system: ti4_core::hex::Hex { q: 0, r: 0 },
+                    planet: "mr".into(),
+                    units: vec![],
+                    cost: 2,
+                });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-keleres-landing-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

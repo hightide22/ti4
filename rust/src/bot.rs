@@ -1754,6 +1754,38 @@ impl Bot {
                     let landed = match next_game.land(&mut next, &activation, planet, &[*unit]) {
                         Ok(true) => true,
                         Ok(false) => {
+                            if let Some(landing) = next_game.keleres_landing.clone() {
+                                let mut trial = next.clone();
+                                let mut payments = Vec::new();
+                                for _ in 0..landing.cost {
+                                    let pay = payment(&trial, seat, 1, true, &BTreeSet::new());
+                                    for p in &pay.planets {
+                                        trial.production.exhausted.insert((seat, p.clone()));
+                                    }
+                                    if let Some(goods) = trial.production.trade_goods.get_mut(&seat)
+                                    {
+                                        *goods = goods.saturating_sub(pay.goods);
+                                    }
+                                    payments.push(pay);
+                                }
+                                if next_game
+                                    .resolve_keleres_landing(&mut next, Some(&payments))
+                                    .is_err()
+                                {
+                                    next_game.resolve_keleres_landing(&mut next, None)?;
+                                    continue;
+                                }
+                                if next_game.custodians.is_none() {
+                                    next_game.take_custodians_landing();
+                                    if let Some(window) =
+                                        FireWindow::defense(&next, target, planet, seat)
+                                    {
+                                        resolve_cannon(&mut next_game, &mut next, window)?;
+                                    }
+                                    let _ = next.claim(&activation, planet);
+                                    continue;
+                                }
+                            }
                             let pay = payment(
                                 &next,
                                 seat,

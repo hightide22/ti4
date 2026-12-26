@@ -25,6 +25,7 @@ enum Mode {
     Explore,
     ExploreTrait,
     Custodians,
+    KeleresLanding,
     HacanAgent(Seat),
     ArborecAgent(Seat),
     NekroAgent(Seat),
@@ -78,6 +79,7 @@ struct Form {
     allocation: Allocation,
     extra: u8,
     payment: Payment,
+    landing_payments: Vec<Payment>,
     score: ScorePayment,
     public: Option<String>,
     tech: Option<String>,
@@ -98,6 +100,8 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    StageLandingPayment,
+    UndoLandingPayment,
     RelocationTarget(Hex),
     RelocationShip(u64),
     RelocationPassenger(u64),
@@ -695,6 +699,32 @@ impl PlayUi {
                     }
                 } else {
                     "Custodians".into()
+                }
+            }
+            Mode::KeleresLanding => {
+                if let Some(landing) = &game.keleres_landing {
+                    let count = self.form.landing_payments.len();
+                    if count < landing.cost {
+                        self.payment_rows(&mut rows, game, state, landing.seat, 5);
+                        rows.push(row(
+                            "Record this influence payment",
+                            Op::StageLandingPayment,
+                        ));
+                    } else {
+                        rows.push(row("Confirm landing", Op::Submit));
+                    }
+                    if count > 0 {
+                        rows.push(row("Undo last payment", Op::UndoLandingPayment));
+                    }
+                    rows.push(row("Cancel landing", Op::Skip));
+                    format!(
+                        "Seat {} | Omniopiares: {count}/{} payments for {}",
+                        landing.seat + 1,
+                        landing.cost,
+                        landing.planet
+                    )
+                } else {
+                    "Keleres landing".into()
                 }
             }
             Mode::XxchaAgent(owner) => {
@@ -3496,6 +3526,9 @@ impl PlayUi {
                 .and_then(|target| game.play_terraform(state, board, index, target)),
             Mode::Explore => game.resolve_exploration(state, None),
             Mode::Custodians => game.resolve_custodians(state, Some(&self.form.payment)),
+            Mode::KeleresLanding => {
+                game.resolve_keleres_landing(state, Some(&self.form.landing_payments))
+            }
             Mode::HacanAgent(owner) => self
                 .form
                 .agent_target
@@ -3780,9 +3813,11 @@ impl PlayUi {
             Mode::Score(seat, _) => self.advance_status(game, state, seat),
             Mode::SecretScore(seat, _) => self.advance_status(game, state, seat),
             Mode::Allocate(_, _) => self.mode(Mode::Idle),
-            Mode::Explore | Mode::Custodians | Mode::HacanAgent(_) | Mode::Agenda => {
-                self.mode(Mode::Idle)
-            }
+            Mode::Explore
+            | Mode::Custodians
+            | Mode::KeleresLanding
+            | Mode::HacanAgent(_)
+            | Mode::Agenda => self.mode(Mode::Idle),
             Mode::Freelancers
             | Mode::Fragments
             | Mode::Component(_)
@@ -3794,6 +3829,27 @@ impl PlayUi {
 
     fn operate(&mut self, op: Op, game: &mut Game, state: &mut TacticalState, board: &Board) {
         match op {
+            Op::StageLandingPayment => {
+                if let Some(landing) = &game.keleres_landing {
+                    let mut payments = self.form.landing_payments.clone();
+                    payments.push(self.form.payment.clone());
+                    match game.validate_influence_payments(state, landing.seat, &payments) {
+                        Ok(()) if payments.len() <= landing.cost => {
+                            self.form.landing_payments = payments;
+                            self.form.payment = Payment::default();
+                            self.error.clear();
+                        }
+                        Ok(()) => self.error = "All payments are recorded".into(),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::UndoLandingPayment => {
+                if let Some(payment) = self.form.landing_payments.pop() {
+                    self.form.payment = payment;
+                    self.error.clear();
+                }
+            }
             Op::RelocationTarget(h) => {
                 self.form.system = Some(h);
                 self.form.relocation_ship = None;
@@ -4644,6 +4700,10 @@ impl PlayUi {
             Op::Ground(p) => self.form.production.planet = Some(p),
             Op::Submit => self.submit(game, state, board),
             Op::Skip => match self.mode.clone() {
+                Mode::KeleresLanding => match game.resolve_keleres_landing(state, None) {
+                    Ok(()) => self.mode(Mode::Idle),
+                    Err(e) => self.error = e.into(),
+                },
                 Mode::Custodians => match game.resolve_custodians(state, None) {
                     Ok(()) => self.mode(Mode::Idle),
                     Err(e) => self.error = e.into(),
@@ -4792,6 +4852,8 @@ impl PlayUi {
                 self.mode(Mode::StartingSecret);
             } else if game.custodians.is_some() {
                 self.mode(Mode::Custodians);
+            } else if game.keleres_landing.is_some() {
+                self.mode(Mode::KeleresLanding);
             } else if !game.exploration.pending.is_empty() {
                 self.mode(Mode::Explore);
             } else if game.strategy.is_some() {

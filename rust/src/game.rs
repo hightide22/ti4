@@ -245,6 +245,15 @@ pub struct Payment {
     pub xander: u16,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KeleresLanding {
+    pub seat: Seat,
+    pub system: Hex,
+    pub planet: String,
+    pub units: Vec<UnitId>,
+    pub cost: usize,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ScorePayment {
     pub resources: Payment,
@@ -581,6 +590,8 @@ pub struct Game {
     pub custodians: Option<(Seat, Hex, String)>,
     pub custodians_removed: bool,
     #[serde(default)]
+    pub keleres_landing: Option<KeleresLanding>,
+    #[serde(default)]
     pub(crate) unlocked_commanders: BTreeSet<Seat>,
     #[serde(default)]
     pub(crate) exhausted_agents: BTreeSet<Seat>,
@@ -750,6 +761,7 @@ impl Game {
             exploration: decks.exploration,
             custodians: None,
             custodians_removed: false,
+            keleres_landing: None,
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
             purged_heroes: BTreeSet::new(),
@@ -1187,6 +1199,7 @@ impl Game {
             && self.exploration.pending.is_empty()
             && self.exploration.trait_choices.is_empty()
             && self.custodians.is_none()
+            && self.keleres_landing.is_none()
             && self.status_pending.is_none()
             && self
                 .turns
@@ -1813,6 +1826,39 @@ impl Game {
         units: &[UnitId],
     ) -> Result<bool, &'static str> {
         let seat = self.turns.active();
+        let cost = if state.articles_of_war {
+            0
+        } else {
+            state
+                .units
+                .values()
+                .filter(|u| {
+                    u.owner != seat
+                        && u.kind == Kind::Mech
+                        && self
+                            .players
+                            .get(u.owner)
+                            .is_some_and(|p| p.faction.starts_with("keleres"))
+                        && matches!(&u.location, Location::Planet { system, planet: p }
+                    if *system == activation.target() && p == planet)
+                })
+                .count()
+        };
+        if cost > 0 {
+            if units.is_empty() || self.keleres_landing.is_some() || self.custodians.is_some() {
+                return Err("Choose ground forces for landing");
+            }
+            let mut trial = state.clone();
+            trial.land_at(seat, activation.target(), planet, units, true)?;
+            self.keleres_landing = Some(KeleresLanding {
+                seat,
+                system: activation.target(),
+                planet: planet.into(),
+                units: units.to_vec(),
+                cost,
+            });
+            return Ok(false);
+        }
         if planet == "mr" && !self.custodians_removed {
             if units.is_empty() || self.custodians.is_some() {
                 return Err("Choose ground forces for Mecatol Rex");
@@ -1838,6 +1884,60 @@ impl Game {
         self.custodians_landing.take()
     }
 
+    pub fn validate_influence_payments(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        payments: &[Payment],
+    ) -> Result<(), &'static str> {
+        let mut game = self.clone();
+        let mut next = state.clone();
+        for payment in payments {
+            game.pay(&mut next, seat, payment, 1, true)?;
+        }
+        Ok(())
+    }
+
+    pub fn resolve_keleres_landing(
+        &mut self,
+        state: &mut TacticalState,
+        payments: Option<&[Payment]>,
+    ) -> Result<(), &'static str> {
+        let landing = self
+            .keleres_landing
+            .clone()
+            .ok_or("No Keleres landing payment")?;
+        let Some(payments) = payments else {
+            self.keleres_landing = None;
+            return Ok(());
+        };
+        if payments.len() != landing.cost {
+            return Err("Make one influence payment per Keleres mech");
+        }
+        let mut game = self.clone();
+        let mut next = state.clone();
+        for payment in payments {
+            game.pay(&mut next, landing.seat, payment, 1, true)?;
+        }
+        if landing.planet == "mr" && !game.custodians_removed {
+            game.custodians = Some((landing.seat, landing.system, landing.planet));
+            game.custodians_units = landing.units;
+        } else {
+            next.land_at(
+                landing.seat,
+                landing.system,
+                &landing.planet,
+                &landing.units,
+                game.custodians_removed,
+            )?;
+            game.custodians_landing = Some((landing.seat, landing.system, landing.planet));
+        }
+        game.keleres_landing = None;
+        *self = game;
+        *state = next;
+        Ok(())
+    }
+
     pub fn finish_tactical(
         &mut self,
         state: &mut TacticalState,
@@ -1847,6 +1947,7 @@ impl Game {
             return Err("Return excess ships before finishing the tactical action");
         }
         if self.pending_foresight.is_some()
+            || self.keleres_landing.is_some()
             || self.pending_resolution().is_some()
             || self.pending_trade_agreement().is_some()
             || self.pending_research_agreement().is_some()
@@ -4069,6 +4170,7 @@ impl Game {
             || self.winner.is_some()
             || !self.exploration.pending.is_empty()
             || self.custodians.is_some()
+            || self.keleres_landing.is_some()
         {
             return Err("Finish the current action first");
         }
