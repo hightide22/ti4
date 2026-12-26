@@ -822,7 +822,8 @@ impl PlayUi {
                                 system.r
                             )
                         }
-                        ResolutionChoice::ArborecHero { system, .. } => {
+                        ResolutionChoice::ArborecHero { system, .. }
+                        | ResolutionChoice::MuaatProduction { system, .. } => {
                             rows.push(row(
                                 format!(
                                     "{} Ground in space",
@@ -870,6 +871,15 @@ impl PlayUi {
                                 Kind::Flagship,
                                 Kind::WarSun,
                             ] {
+                                if matches!(choice, ResolutionChoice::MuaatProduction { .. })
+                                    && state
+                                        .production
+                                        .profiles
+                                        .get(&(seat, kind))
+                                        .is_none_or(|p| p.cost_halves > 8)
+                                {
+                                    continue;
+                                }
                                 let n = self.form.production.units.get(&kind).copied().unwrap_or(0);
                                 rows.push(row(format!("{kind:?} + ({n})"), Op::Build(kind, 1)));
                                 rows.push(row(format!("{kind:?} - ({n})"), Op::Build(kind, -1)));
@@ -893,8 +903,13 @@ impl PlayUi {
                             rows.push(row("Confirm production", Op::DirectiveProduce));
                             rows.push(row("Skip this system", Op::DirectiveGain(None)));
                             format!(
-                                "Seat {} | Ultrasonic Emitter | {},{}",
+                                "Seat {} | {} | {},{}",
                                 seat + 1,
+                                if matches!(choice, ResolutionChoice::MuaatProduction { .. }) {
+                                    "Umbat: up to 2 units, cost 4 or less"
+                                } else {
+                                    "Ultrasonic Emitter"
+                                },
                                 system.q,
                                 system.r
                             )
@@ -1084,6 +1099,28 @@ impl PlayUi {
                             ));
                             rows.push(row("Keep agent ready", Op::DirectivePlace(false)));
                             format!("Seat {} | Suffi An", seat + 1)
+                        }
+                        ResolutionChoice::MuaatTarget { .. } => {
+                            for target in 0..game.players.len() {
+                                if !game.muaat_agent_systems(state, target).is_empty() {
+                                    rows.push(row(
+                                        format!("Choose seat {}", target + 1),
+                                        Op::DirectivePlayer(target),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Decline production", Op::DirectiveGain(None)));
+                            format!("Seat {} | Umbat", seat + 1)
+                        }
+                        ResolutionChoice::MuaatSystem { .. } => {
+                            for h in game.muaat_agent_systems(state, seat) {
+                                rows.push(row(
+                                    format!("System {},{}", h.q, h.r),
+                                    Op::DirectiveSystem(h),
+                                ));
+                            }
+                            rows.push(row("Decline production", Op::DirectiveGain(None)));
+                            format!("Seat {} | Umbat | Choose system", seat + 1)
                         }
                         ResolutionChoice::SardakkInfantry { system, .. } => {
                             for (h, p) in game.sardakk_agent_planets(state, seat, *system) {
@@ -1659,6 +1696,9 @@ impl PlayUi {
                         Op::Component("arborec_hero".into()),
                     ));
                 }
+                if game.can_use_muaat_agent(state, seat) {
+                    rows.push(row("Umbat", Op::Component("muaat_agent".into())));
+                }
                 if game.can_use_sol_hero(state, seat) {
                     rows.push(row("Federation Hero", Op::Component("sol_hero".into())));
                 }
@@ -1962,6 +2002,9 @@ impl PlayUi {
                             "Remove your command tokens and purge Jace X",
                             Op::Submit,
                         ));
+                    }
+                    "muaat_agent" => {
+                        rows.push(row("Exhaust Umbat and choose a player", Op::Submit))
                     }
                     "fabrication" => {
                         if let Some(fragments) = game.exploration.fragments.get(&seat) {
@@ -2547,6 +2590,7 @@ impl PlayUi {
                         "fabrication" => "Fabrication",
                         "sol_hero" => "Federation Hero",
                         "arborec_hero" => "Ultrasonic Emitter",
+                        "muaat_agent" => "Umbat",
                         "titans_hero" => "Ul the Progenitor",
                         "l1z1x_hero" => "The Helmsman",
                         "argent_hero" => "Helix Protocol",
@@ -3248,6 +3292,7 @@ impl PlayUi {
                     }),
                     "sol_hero" => Some(Component::SolHero),
                     "arborec_hero" => Some(Component::ArborecHero),
+                    "muaat_agent" => Some(Component::MuaatAgent),
                     "titans_hero" => Some(Component::TitansHero),
                     "l1z1x_hero" => self.form.system.map(|destination| Component::L1z1xHero {
                         destination,

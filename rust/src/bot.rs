@@ -186,6 +186,63 @@ impl Bot {
             let decision = match choice {
                 ResolutionChoice::ArborecCommander { .. }
                 | ResolutionChoice::ArborecHero { .. } => ResolutionDecision::Decline,
+                ResolutionChoice::MuaatProduction { system, .. } => {
+                    let mut result = ResolutionDecision::Decline;
+                    for kind in [Kind::Destroyer, Kind::Cruiser, Kind::Infantry] {
+                        let Some(profile) = state.production.profiles.get(&(seat, kind)) else {
+                            continue;
+                        };
+                        let cost = (profile.cost_halves + 1) / 2;
+                        let pay = payment(state, seat, cost, false, &BTreeSet::new());
+                        let planet = if kind == Kind::Infantry {
+                            state.planet_owners.iter().find_map(|((h, p), &owner)| {
+                                (*h == *system && owner == seat).then(|| p.clone())
+                            })
+                        } else {
+                            None
+                        };
+                        if kind == Kind::Infantry && planet.is_none() {
+                            continue;
+                        }
+                        let order = crate::production::Order {
+                            units: [(kind, 1)].into(),
+                            planet,
+                            pay_planets: pay.planets,
+                            trade_goods: pay.goods,
+                            ..Default::default()
+                        };
+                        let mut trial_game = game.clone();
+                        let mut trial_state = state.clone();
+                        if trial_game
+                            .resolve_choice(
+                                &mut trial_state,
+                                board,
+                                seat,
+                                ResolutionDecision::Produce(order.clone()),
+                            )
+                            .is_ok()
+                        {
+                            result = ResolutionDecision::Produce(order);
+                            break;
+                        }
+                    }
+                    result
+                }
+                ResolutionChoice::MuaatTarget { .. } => {
+                    match std::iter::once(seat)
+                        .chain(0..game.players.len())
+                        .find(|&s| !game.muaat_agent_systems(state, s).is_empty())
+                    {
+                        Some(target) => ResolutionDecision::Player(target),
+                        None => ResolutionDecision::Decline,
+                    }
+                }
+                ResolutionChoice::MuaatSystem { .. } => {
+                    match game.muaat_agent_systems(state, seat).into_iter().next() {
+                        Some(system) => ResolutionDecision::System(system),
+                        None => ResolutionDecision::Decline,
+                    }
+                }
                 ResolutionChoice::RemoveExcessCargo { .. } => {
                     let id = state
                         .capacity_violation(seat)
@@ -719,6 +776,12 @@ impl Bot {
                     && game.players[seat].commodities < game.players[seat].commodity_limit
                 {
                     game.use_hacan_agent(state, seat, None)?;
+                    return Ok(true);
+                }
+                if game.can_use_muaat_agent(state, seat)
+                    && !game.muaat_agent_systems(state, seat).is_empty()
+                {
+                    game.component(state, board, Component::MuaatAgent)?;
                     return Ok(true);
                 }
                 if game.turns.actions_taken() == 0 && game.can_use_arborec_agent(state, seat) {

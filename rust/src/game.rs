@@ -331,6 +331,7 @@ pub enum Choice {
 pub enum Component {
     TitansHero,
     ArborecHero,
+    MuaatAgent,
     L1z1xHero {
         destination: Hex,
         moves: Vec<crate::relocation::ShipMove>,
@@ -2042,6 +2043,14 @@ impl Game {
                         });
                 }
                 game.purged_heroes.insert(seat);
+            }
+            Component::MuaatAgent => {
+                if !game.can_use_muaat_agent(&next, seat) {
+                    return Err("Umbat unavailable");
+                }
+                game.exhausted_agents.insert(seat);
+                game.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::MuaatTarget { seat });
             }
             Component::KeleresHarkaHero => {
                 if !game.can_use_keleres_harka_hero(&next, seat) {

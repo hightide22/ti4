@@ -154,6 +154,16 @@ pub enum ResolutionChoice {
         seat: Seat,
         victim: Seat,
     },
+    MuaatTarget {
+        seat: Seat,
+    },
+    MuaatSystem {
+        seat: Seat,
+    },
+    MuaatProduction {
+        seat: Seat,
+        system: Hex,
+    },
     NaaluNote {
         seat: Seat,
         hero: Seat,
@@ -203,6 +213,9 @@ impl ResolutionChoice {
             | Self::KeleresUnlock { seat }
             | Self::KeleresAdditionalAction { seat }
             | Self::MentakAgent { seat, .. }
+            | Self::MuaatTarget { seat }
+            | Self::MuaatSystem { seat }
+            | Self::MuaatProduction { seat, .. }
             | Self::NaaluNote { seat, .. }
             | Self::GainTechnology { seat, .. } => seat,
         }
@@ -392,6 +405,53 @@ impl Game {
                 }
                 game.resolutions.pop_front();
             }
+            (ResolutionChoice::MuaatTarget { .. }, ResolutionDecision::Player(target)) => {
+                if target >= game.players.len()
+                    || game.muaat_agent_systems(&next, target).is_empty()
+                {
+                    return Err("Choose a player with a war sun or flagship");
+                }
+                game.resolutions.pop_front();
+                game.resolutions
+                    .push_front(ResolutionChoice::MuaatSystem { seat: target });
+            }
+            (ResolutionChoice::MuaatSystem { .. }, ResolutionDecision::System(system)) => {
+                if !game.muaat_agent_systems(&next, seat).contains(&system) {
+                    return Err("Choose a system with your war sun or flagship");
+                }
+                game.resolutions.pop_front();
+                game.resolutions
+                    .push_front(ResolutionChoice::MuaatProduction { seat, system });
+            }
+            (
+                ResolutionChoice::MuaatProduction { system, .. },
+                ResolutionDecision::Produce(order),
+            ) => {
+                let count: u32 = order.units.values().map(|&n| u32::from(n)).sum();
+                if count == 0
+                    || count > 2
+                    || order.units.iter().any(|(&kind, &n)| {
+                        n > 0
+                            && next
+                                .production
+                                .profiles
+                                .get(&(seat, kind))
+                                .is_none_or(|p| p.cost_halves > 8)
+                    })
+                {
+                    return Err("Produce up to two units costing four or less each");
+                }
+                game.produce_special(&mut next, seat, system, &order)?;
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::MuaatTarget { .. }
+                | ResolutionChoice::MuaatSystem { .. }
+                | ResolutionChoice::MuaatProduction { .. },
+                ResolutionDecision::Decline,
+            ) => {
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::KeleresAdditionalAction { .. },
                 ResolutionDecision::Place(use_ability),
@@ -545,14 +605,14 @@ impl Game {
                 if order.units.values().map(|&n| u32::from(n)).sum::<u32>() != 1 {
                     return Err("Produce exactly one unit");
                 }
-                game.produce_arborec_special(&mut next, seat, system, &order)?;
+                game.produce_special(&mut next, seat, system, &order)?;
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::ArborecCommander { .. }, ResolutionDecision::Decline) => {
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::ArborecHero { system, .. }, ResolutionDecision::Produce(order)) => {
-                game.produce_arborec_special(&mut next, seat, system, &order)?;
+                game.produce_special(&mut next, seat, system, &order)?;
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::ArborecHero { .. }, ResolutionDecision::Decline) => {

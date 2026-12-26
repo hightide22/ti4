@@ -3930,6 +3930,79 @@ fn xander_authorizes_one_commodity_payment_without_creating_trade_goods() {
 }
 
 #[test]
+fn umbat_allows_a_chosen_player_to_produce_two_eligible_units() {
+    use ti4_core::{
+        game::Component,
+        production::Order,
+        resolution::ResolutionDecision,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let owner = game.turns.active();
+    let target = (owner + 1) % game.players.len();
+    game.players[owner].faction = "muaat".into();
+    let system = board
+        .tiles()
+        .find(|t| !board.is_home_system(t.position))
+        .unwrap()
+        .position;
+    let mut flagship = state
+        .units
+        .values()
+        .find(|u| u.owner == target && u.kind.is_ship())
+        .unwrap()
+        .clone();
+    flagship.id = 10000;
+    flagship.kind = Kind::Flagship;
+    flagship.location = Location::Space(system);
+    state.units.insert(flagship.id, flagship);
+    state.production.trade_goods.insert(target, 5);
+    game.component(&mut state, &board, Component::MuaatAgent)
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        owner,
+        ResolutionDecision::Player(target),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        target,
+        ResolutionDecision::System(system),
+    )
+    .unwrap();
+    let order = |n| Order {
+        units: [(Kind::Destroyer, n)].into(),
+        trade_goods: 2,
+        ..Default::default()
+    };
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            target,
+            ResolutionDecision::Produce(order(3))
+        )
+        .is_err());
+    let before = state.units.len();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        target,
+        ResolutionDecision::Produce(order(2)),
+    )
+    .unwrap();
+    assert_eq!(state.units.len(), before + 2);
+    assert_eq!(state.production.trade_goods[&target], 3);
+    assert!(game.pending_resolution().is_none());
+}
+
+#[test]
 fn scuttle_returns_ships_together_and_preserves_available_cargo() {
     use ti4_core::{
         game::{Card, Component},

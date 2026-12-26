@@ -10,6 +10,32 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    pub fn muaat_agent_systems(&self, state: &TacticalState, seat: Seat) -> Vec<crate::hex::Hex> {
+        state
+            .units
+            .values()
+            .filter_map(|u| match u.location {
+                Location::Space(h)
+                    if u.owner == seat && matches!(u.kind, Kind::WarSun | Kind::Flagship) =>
+                {
+                    Some(h)
+                }
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    pub fn can_use_muaat_agent(&self, state: &TacticalState, seat: Seat) -> bool {
+        self.players.get(seat).is_some_and(|p| p.faction == "muaat")
+            && self.turns.active() == seat
+            && self.can_act(state)
+            && state.active.is_none()
+            && !self.exhausted_agents.contains(&seat)
+            && (0..self.players.len()).any(|s| !self.muaat_agent_systems(state, s).is_empty())
+    }
+
     /// Xander can authorize one instance of spending another player's commodities.
     pub fn xander_owner(&self, beneficiary: Seat, amount: u16) -> Option<Seat> {
         if amount == 0 || self.players.get(beneficiary)?.commodities < u8::try_from(amount).ok()? {
@@ -86,7 +112,7 @@ impl Game {
     }
 
     /// A commander may produce without using a unit's PRODUCTION ability.
-    pub(crate) fn produce_arborec_special(
+    pub(crate) fn produce_special(
         &mut self,
         state: &mut TacticalState,
         seat: Seat,

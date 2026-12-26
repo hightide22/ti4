@@ -196,6 +196,7 @@ async fn main() {
     let peace_accords_smoke = args.iter().any(|a| a == "--peace-accords-smoke-test");
     let pillage_smoke = args.iter().any(|a| a == "--pillage-smoke-test");
     let mentak_agent_smoke = args.iter().any(|a| a == "--mentak-agent-smoke-test");
+    let umbat_smoke = args.iter().any(|a| a == "--umbat-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
@@ -348,6 +349,7 @@ async fn main() {
         || peace_accords_smoke
         || pillage_smoke
         || mentak_agent_smoke
+        || umbat_smoke
         || secret_smoke
         || card_smoke
         || invasion_smoke
@@ -3556,6 +3558,61 @@ async fn main() {
                         .join("rust-indoctrination-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if umbat_smoke {
+            frames += 1;
+            if frames == 1 {
+                use ti4_core::{game::Component, resolution::ResolutionDecision};
+                let g = game.as_mut().expect("Umbat smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                g.players[seat].faction = "muaat".into();
+                let system = board
+                    .tiles()
+                    .find(|t| !board.is_home_system(t.position))
+                    .unwrap()
+                    .position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.owner == seat && u.kind.is_ship())
+                    .unwrap()
+                    .clone();
+                ship.id = 10000;
+                ship.kind = Kind::WarSun;
+                ship.location = Location::Space(system);
+                tactical.units.insert(ship.id, ship);
+                g.component(&mut tactical, &board, Component::MuaatAgent)
+                    .unwrap();
+                g.resolve_choice(
+                    &mut tactical,
+                    &board,
+                    seat,
+                    ResolutionDecision::Player(seat),
+                )
+                .unwrap();
+                g.resolve_choice(
+                    &mut tactical,
+                    &board,
+                    seat,
+                    ResolutionDecision::System(system),
+                )
+                .unwrap();
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-umbat-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }
