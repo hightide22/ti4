@@ -550,6 +550,10 @@ impl Bot {
                 ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Summit { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::PoliticalStability { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::StrategyTradeGoods { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::Investments { .. } => {
+                    ResolutionDecision::StrategyGoods(vec![(1, 2), (2, 2), (3, 1)])
+                }
                 ResolutionChoice::EmpyreanAgent { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::WormholeCleanup { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::InsiderInformation { .. } => ResolutionDecision::Place(true),

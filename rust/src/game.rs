@@ -200,6 +200,7 @@ const ACTION_DECK: &[&str] = &[
     "f_researched",
     "divert_funding",
     "stability",
+    "investments",
     "impersonation",
     "scuttle",
     "lucky",
@@ -665,6 +666,8 @@ pub struct Game {
     #[serde(default)]
     mitosis: Vec<Seat>,
     pub(crate) status_pending: Option<BTreeMap<Seat, u8>>,
+    #[serde(default)]
+    strategy_trade_goods: BTreeMap<u8, u16>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
     pub(crate) rng: u64,
@@ -810,6 +813,7 @@ impl Game {
             action_card_discards: Vec::new(),
             mitosis: Vec::new(),
             status_pending: None,
+            strategy_trade_goods: BTreeMap::new(),
             scored_status: BTreeSet::new(),
             scored_secret_status: BTreeSet::new(),
             rng: seed.max(1),
@@ -1162,6 +1166,15 @@ impl Game {
         vec![active]
     }
 
+    pub fn strategy_trade_goods(&self, card: u8) -> u16 {
+        self.strategy_trade_goods.get(&card).copied().unwrap_or(0)
+    }
+
+    pub(crate) fn place_strategy_trade_goods(&mut self, card: u8, amount: u16) {
+        let goods = self.strategy_trade_goods.entry(card).or_default();
+        *goods = goods.saturating_add(amount);
+    }
+
     pub fn pick_for(&mut self, card: u8, recipient: Seat) -> Result<(), &'static str> {
         if self.pending_resolution().is_some() {
             return Err("Resolve agenda directives first");
@@ -1176,6 +1189,13 @@ impl Game {
             return Err("Choose an eligible strategy card recipient");
         }
         self.turns.pick_for(card, recipient)?;
+        if let Some(amount) = self.strategy_trade_goods.remove(&card).filter(|&n| n > 0) {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::StrategyTradeGoods {
+                    seat: recipient,
+                    amount,
+                });
+        }
         if self.turns.phase() == &Phase::Action {
             if let Some(seat) =
                 (0..self.players.len()).find(|&s| self.agenda.owned_by("arbiter", s))
@@ -1190,6 +1210,15 @@ impl Game {
     }
 
     pub(crate) fn finish_strategy_phase(&mut self) {
+        for card in 1..=8 {
+            if !(0..self.players.len()).any(|seat| {
+                self.turns
+                    .cards(seat)
+                    .is_some_and(|cards| cards.contains(&card))
+            }) {
+                self.place_strategy_trade_goods(card, 1);
+            }
+        }
         if let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") {
             self.turns.prioritize(seat);
         }
@@ -5060,6 +5089,15 @@ impl Game {
             {
                 self.resolutions
                     .push_back(crate::resolution::ResolutionChoice::Summit { seat });
+            }
+            if self.can_play_actions(seat)
+                && self.players[seat]
+                    .actions
+                    .iter()
+                    .any(|c| c.alias == "investments")
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::Investments { seat });
             }
         }
         if !self.public_deck.is_empty() {

@@ -18,12 +18,14 @@ pub enum TokenPool {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
     PoliticalStability { seat: Seat },
+    Investments { placements: Vec<(u8, u8)> },
 }
 
 impl ReactionEffect {
     pub fn name(&self) -> &'static str {
         match self {
             Self::PoliticalStability { .. } => "Political Stability",
+            Self::Investments { .. } => "Manipulate Investments",
         }
     }
 }
@@ -104,6 +106,13 @@ pub enum ResolutionChoice {
     },
     PoliticalStability {
         seat: Seat,
+    },
+    Investments {
+        seat: Seat,
+    },
+    StrategyTradeGoods {
+        seat: Seat,
+        amount: u16,
     },
     ReactionSabotage {
         seat: Seat,
@@ -285,6 +294,8 @@ impl ResolutionChoice {
             | Self::CommanderActionCard { seat }
             | Self::Summit { seat }
             | Self::PoliticalStability { seat }
+            | Self::Investments { seat }
+            | Self::StrategyTradeGoods { seat, .. }
             | Self::ReactionSabotage { seat, .. }
             | Self::InsiderInformation { seat, .. }
             | Self::FreeResearch { seat, .. }
@@ -340,6 +351,7 @@ pub enum ResolutionDecision {
     Note(usize),
     LawPayment(Option<bool>),
     Sabotage(Option<String>),
+    StrategyGoods(Vec<(u8, u8)>),
     ReplaceShip(Kind),
     Planet(Hex, String),
     Unit(u64),
@@ -396,6 +408,12 @@ impl Game {
     fn apply_reaction(&mut self, effect: ReactionEffect) -> Result<(), &'static str> {
         match effect {
             ReactionEffect::PoliticalStability { seat } => self.turns.retain_strategy_cards(seat),
+            ReactionEffect::Investments { placements } => {
+                for (card, amount) in placements {
+                    self.place_strategy_trade_goods(card, u16::from(amount));
+                }
+                Ok(())
+            }
         }
     }
 
@@ -628,6 +646,47 @@ impl Game {
             }
             (ResolutionChoice::InsiderInformation { .. }, ResolutionDecision::Place(true)) => {
                 game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::StrategyTradeGoods { amount, .. },
+                ResolutionDecision::Place(true),
+            ) => {
+                next.production.gain_trade_goods(seat, amount);
+                game.resolutions.pop_front();
+                game.collect_pillage(&mut next);
+            }
+            (
+                ResolutionChoice::Investments { .. },
+                ResolutionDecision::StrategyGoods(placements),
+            ) => {
+                if placements.is_empty() {
+                    game.resolutions.pop_front();
+                } else {
+                    if placements.len() > 8 {
+                        return Err("Choose at most eight strategy cards");
+                    }
+                    let distinct: std::collections::BTreeSet<_> =
+                        placements.iter().map(|(card, _)| *card).collect();
+                    let total: u16 = placements
+                        .iter()
+                        .map(|(_, amount)| u16::from(*amount))
+                        .sum();
+                    if !game.can_play_actions(seat)
+                        || distinct.len() < 3
+                        || distinct.len() != placements.len()
+                        || total != 5
+                        || placements
+                            .iter()
+                            .any(|(card, amount)| !(1..=8).contains(card) || *amount == 0)
+                    {
+                        return Err(
+                            "Place five trade goods on at least three different strategy cards",
+                        );
+                    }
+                    game.discard_played_action(seat, "investments")?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(seat, ReactionEffect::Investments { placements })?;
+                }
             }
             (ResolutionChoice::PoliticalStability { .. }, ResolutionDecision::Place(play)) => {
                 if play && !game.can_play_actions(seat) {

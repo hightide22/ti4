@@ -43,6 +43,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - When drawing a secret objective above the three-objective limit, choose an unscored objective to return to the deck before play continues.
 - Action cards are drawn before applying the hand limit. Choose cards to discard when the limit is exceeded. Executive Sanctions changes the limit to three while its law is in play. The Yssaril ignore hand limits and draw an extra card followed by a mandatory discard.
 - Political Stability can retain all of a player's strategy cards during the status phase. The next draft skips that player, and the retained cards become available again for the action phase. Other players may play Sabotage.
+- Unchosen strategy cards accumulate one trade good per strategy phase. Choosing a card collects its accumulated goods. At the start of the strategy phase, Manipulate Investments can place five goods on at least three strategy cards.
 - Yssaril Stall Tactics discards an action card to take a component action. You may also deploy a mech on a controlled planet.
 - Naaz-Rokha Fabrication exchanges one fragment for a command token or two matching fragments for a relic. Choose the command pool when exchanging one fragment.
 - Arborec Mitosis places an infantry at the start of the status phase. You may deploy a mech instead. Arborec ground units contribute production, and infantry requires ground production.

@@ -32,7 +32,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
     for card in &mut decks.actions {
         if matches!(
             card.alias.as_str(),
-            "assassin" | "hack" | "insider" | "veto" | "summit" | "stability"
+            "assassin" | "hack" | "insider" | "veto" | "summit" | "stability" | "investments"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -682,6 +682,103 @@ fn draft(game: &mut Game) {
         game.pick(card).unwrap();
     }
     assert_eq!(game.turns.phase(), &Phase::Action);
+}
+
+#[test]
+fn investments_and_unpicked_strategy_cards_accumulate_trade_goods() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&mut state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    game.finish_status(&mut state).unwrap();
+    while let Some((seat, count)) = game.pending_allocation() {
+        game.allocate_status(
+            &mut state,
+            seat,
+            Allocation {
+                tactical: count,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[0].actions.push(Card {
+        alias: "investments".into(),
+        name: "Manipulate Investments".into(),
+        text: String::new(),
+        points: 0,
+        phase: "Strategy".into(),
+        source: "pok".into(),
+    });
+    game.next_round(&board, &mut state).unwrap();
+    assert_eq!(game.strategy_trade_goods(7), 1);
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::Investments { seat: 0 })
+    ));
+    assert!(game.pick(1).is_err());
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            0,
+            ResolutionDecision::StrategyGoods(vec![(1, 3), (7, 2)])
+        )
+        .is_err());
+    game.resolve_choice(
+        &mut state,
+        &board,
+        0,
+        ResolutionDecision::StrategyGoods(vec![(1, 2), (7, 2), (8, 1)]),
+    )
+    .unwrap();
+    assert_eq!(game.strategy_trade_goods(1), 2);
+    assert_eq!(game.strategy_trade_goods(7), 3);
+    let before = state.production.trade_goods.get(&0).copied().unwrap_or(0);
+    game.pick(1).unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::StrategyTradeGoods { seat: 0, amount: 2 })
+    ));
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    assert_eq!(state.production.trade_goods[&0], before + 2);
+    for card in [2, 3, 4, 5, 7] {
+        game.pick(card).unwrap();
+        if let Some(ResolutionChoice::StrategyTradeGoods { seat, .. }) =
+            game.pending_resolution().cloned()
+        {
+            game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
+                .unwrap();
+        }
+    }
+    assert_eq!(game.turns.phase(), &Phase::Action);
+    assert_eq!(game.strategy_trade_goods(7), 0);
+    assert_eq!(game.strategy_trade_goods(8), 3);
 }
 
 #[test]

@@ -68,6 +68,7 @@ enum Mode {
 
 #[derive(Default)]
 struct Form {
+    investments: [u8; 8],
     odlynn_votes: u8,
     relocations: Vec<ti4_core::relocation::ShipMove>,
     relocation_ship: Option<u64>,
@@ -156,6 +157,8 @@ enum Op {
     DirectiveGrant(String),
     DirectiveResearch,
     DirectivePlace(bool),
+    Investment(u8, i8),
+    InvestmentSubmit(bool),
     DirectivePlayer(Seat),
     DirectiveSystem(Hex),
     DirectiveCommands,
@@ -680,7 +683,13 @@ impl PlayUi {
                     if !(0..game.players.len())
                         .any(|s| game.turns.cards(s).is_some_and(|c| c.contains(&card)))
                     {
-                        rows.push(row(strategy_name(card), Op::Pick(card)));
+                        let goods = game.strategy_trade_goods(card);
+                        let label = if goods > 0 {
+                            format!("{} | {goods} trade goods", strategy_name(card))
+                        } else {
+                            strategy_name(card).to_owned()
+                        };
+                        rows.push(row(label, Op::Pick(card)));
                     }
                 }
                 format!("Seat {} | Choose strategy", game.turns.active() + 1)
@@ -1715,6 +1724,42 @@ impl PlayUi {
                             rows.push(row("Draw 1 action card", Op::DirectivePlace(true)));
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | Nekro commander", seat + 1)
+                        }
+                        ResolutionChoice::StrategyTradeGoods { amount, .. } => {
+                            rows.push(row(
+                                format!("Collect {amount} trade goods"),
+                                Op::DirectivePlace(true),
+                            ));
+                            format!("Seat {} | Strategy card trade goods", seat + 1)
+                        }
+                        ResolutionChoice::Investments { .. } => {
+                            let total: u8 = self.form.investments.iter().sum();
+                            for card in 1..=8 {
+                                let count = self.form.investments[usize::from(card - 1)];
+                                rows.push(row(
+                                    format!("{} + ({count})", strategy_name(card)),
+                                    Op::Investment(card, 1),
+                                ));
+                                if count > 0 {
+                                    rows.push(row(
+                                        format!("{} - ({count})", strategy_name(card)),
+                                        Op::Investment(card, -1),
+                                    ));
+                                }
+                            }
+                            if total == 5
+                                && self.form.investments.iter().filter(|&&n| n > 0).count() >= 3
+                            {
+                                rows.push(row(
+                                    "Play Manipulate Investments",
+                                    Op::InvestmentSubmit(true),
+                                ));
+                            }
+                            rows.push(row(
+                                "Keep Manipulate Investments",
+                                Op::InvestmentSubmit(false),
+                            ));
+                            format!("Seat {} | Place trade goods ({total}/5)", seat + 1)
                         }
                         ResolutionChoice::PoliticalStability { .. } => {
                             rows.push(row(
@@ -4581,6 +4626,38 @@ impl PlayUi {
                         board,
                         seat,
                         ti4_core::resolution::ResolutionDecision::Player(recipient),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::Investment(card, delta) => {
+                let index = usize::from(card - 1);
+                let total: u8 = self.form.investments.iter().sum();
+                if delta > 0 && total < 5 {
+                    self.form.investments[index] += 1;
+                } else if delta < 0 {
+                    self.form.investments[index] = self.form.investments[index].saturating_sub(1);
+                }
+            }
+            Op::InvestmentSubmit(play) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    let placements = if play {
+                        self.form
+                            .investments
+                            .iter()
+                            .enumerate()
+                            .filter_map(|(i, &n)| (n > 0).then_some((i as u8 + 1, n)))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::StrategyGoods(placements),
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
