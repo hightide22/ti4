@@ -6,6 +6,46 @@ use ti4_core::{
     tactical::{Kind, Location, TacticalState, Unit},
 };
 
+#[test]
+fn nexus_sovereignty_applies_to_retreats_except_for_creuss() {
+    use ti4_core::tactical::Terrain;
+    let board =
+        Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"82"},{"q":3,"r":0,"id":"26"}]}"#).unwrap();
+    let nexus = Hex { q: 0, r: 0 };
+    let destination = Hex { q: 3, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    for h in [nexus, destination] {
+        state.terrain.insert(
+            h,
+            Terrain {
+                wormholes: ["ALPHA".into()].into(),
+                ..Default::default()
+            },
+        );
+    }
+    state
+        .units
+        .insert(1, ship(1, 0, Kind::Cruiser, Location::Space(nexus), 0));
+    state
+        .units
+        .insert(2, ship(2, 1, Kind::Cruiser, Location::Space(nexus), 0));
+    state
+        .planet_owners
+        .insert((destination, "planet".into()), 1);
+    let battle = Battle::space(&state, nexus, 0).unwrap().unwrap();
+    assert!(battle
+        .retreat_destinations(&state, &board, 1)
+        .contains(&destination));
+    state.nexus_sovereignty = true;
+    assert!(!battle
+        .retreat_destinations(&state, &board, 1)
+        .contains(&destination));
+    state.technology.factions.insert(1, "creuss".into());
+    assert!(battle
+        .retreat_destinations(&state, &board, 1)
+        .contains(&destination));
+}
+
 fn ship(id: u64, owner: usize, kind: Kind, location: Location, capacity: u8) -> Unit {
     Unit {
         id,

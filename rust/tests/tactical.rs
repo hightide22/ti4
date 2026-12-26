@@ -45,6 +45,11 @@ fn nexus_sovereignty_only_suppresses_alpha_and_beta_during_movement() {
     assert!(state
         .route(&board, 1, hex(3), &Abilities::default(), false)
         .is_none());
+    state.technology.factions.insert(0, "creuss".into());
+    assert!(state
+        .route(&board, 1, hex(3), &Abilities::default(), false)
+        .is_some());
+    state.technology.factions.remove(&0);
     assert!(state
         .route(&board, 1, hex(6), &Abilities::default(), false)
         .is_some());

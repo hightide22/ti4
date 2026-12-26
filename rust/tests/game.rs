@@ -1,6 +1,183 @@
 mod common;
 
 #[test]
+fn computer_invades_and_claims_a_defended_planet() {
+    use ti4_core::{
+        bot::Bot,
+        combat::Outcome,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for player in &mut game.players {
+        player.actions.clear();
+    }
+    let seat = game.turns.active();
+    let enemy = (seat + 1) % game.players.len();
+    let (target, planet) = state
+        .planet_owners
+        .keys()
+        .find(|(h, p)| {
+            p != "mr"
+                && board.neighbors(*h).next().is_some()
+                && !state
+                    .planet_info
+                    .get(&(*h, p.clone()))
+                    .is_some_and(|i| i.blocked)
+        })
+        .unwrap()
+        .clone();
+    let origin = board.neighbors(target).next().unwrap().position;
+    for (&system, planets) in &state.planets {
+        for planet in planets {
+            state.planet_owners.insert((system, planet.clone()), seat);
+        }
+    }
+    state.planet_owners.insert((target, planet.clone()), enemy);
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    state.tokens.clear();
+    unit.id = 1;
+    unit.owner = seat;
+    unit.kind = Kind::Carrier;
+    unit.location = Location::Space(origin);
+    unit.move_value = 2;
+    unit.capacity = 4;
+    unit.combat_hits_on = 9;
+    unit.combat_dice = 1;
+    unit.sustain = false;
+    state.units.insert(1, unit.clone());
+    unit.id = 2;
+    unit.kind = Kind::Infantry;
+    unit.capacity = 0;
+    unit.capacity_used = 1;
+    unit.combat_hits_on = 4;
+    unit.location = Location::Cargo { carrier: 1 };
+    state.units.insert(2, unit.clone());
+    unit.id = 3;
+    unit.owner = enemy;
+    unit.combat_hits_on = 10;
+    unit.location = Location::Planet {
+        system: target,
+        planet: planet.clone(),
+    };
+    state.units.insert(3, unit);
+    let mut bot = Bot::default();
+    let mut saw_ground = false;
+    for _ in 0..500 {
+        bot.step(&mut game, &mut state, &board, usize::MAX).unwrap();
+        if let Some(mut battle) = bot.take_battle() {
+            saw_ground |= !battle.is_space();
+            for _ in 0..500 {
+                if battle.round_needs_finish() {
+                    battle.finish_space_round(&mut state, &board).unwrap();
+                } else if battle.outcome() != Outcome::Ongoing {
+                    break;
+                } else {
+                    assert!(Bot::combat_step(
+                        &mut game,
+                        &mut state,
+                        &board,
+                        &mut battle,
+                        usize::MAX
+                    )
+                    .unwrap());
+                }
+            }
+            assert_ne!(battle.outcome(), Outcome::Ongoing);
+            game.record_combat_end(&state, &board, &battle);
+            battle.apply(&mut state).unwrap();
+            bot.complete_battle();
+        }
+        if saw_ground && !bot.has_pending_attack() {
+            break;
+        }
+    }
+    assert!(saw_ground);
+    assert_eq!(state.planet_owners.get(&(target, planet)), Some(&seat));
+}
+
+#[test]
+fn computer_attack_hands_off_combat_and_finishes_the_tactical_action() {
+    use ti4_core::{
+        bot::Bot,
+        combat::Outcome,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for player in &mut game.players {
+        player.actions.clear();
+    }
+    let seat = game.turns.active();
+    let enemy = (seat + 1) % game.players.len();
+    let origin = board
+        .tiles()
+        .find(|t| board.neighbors(t.position).next().is_some())
+        .unwrap()
+        .position;
+    let target = board.neighbors(origin).next().unwrap().position;
+    let mut ship = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    state.tokens.clear();
+    ship.id = 1;
+    ship.owner = seat;
+    ship.kind = Kind::Dreadnought;
+    ship.location = Location::Space(origin);
+    ship.move_value = 2;
+    ship.capacity = 0;
+    ship.combat_hits_on = 5;
+    ship.combat_dice = 1;
+    ship.sustain = true;
+    ship.damaged = false;
+    state.units.insert(1, ship.clone());
+    ship.id = 2;
+    ship.owner = enemy;
+    ship.kind = Kind::Cruiser;
+    ship.location = Location::Space(target);
+    ship.combat_hits_on = 8;
+    ship.sustain = false;
+    state.units.insert(2, ship);
+    let mut bot = Bot::default();
+    let mut battle = None;
+    for _ in 0..30 {
+        bot.step(&mut game, &mut state, &board, usize::MAX).unwrap();
+        if let Some(b) = bot.take_battle() {
+            battle = Some(b);
+            break;
+        }
+    }
+    let mut battle = battle.expect("computer should attack the weaker fleet");
+    assert!(bot.has_pending_attack());
+    for _ in 0..500 {
+        if battle.round_needs_finish() {
+            battle.finish_space_round(&mut state, &board).unwrap();
+        } else if battle.outcome() != Outcome::Ongoing {
+            break;
+        } else {
+            assert!(
+                Bot::combat_step(&mut game, &mut state, &board, &mut battle, usize::MAX).unwrap()
+            );
+        }
+    }
+    assert_ne!(battle.outcome(), Outcome::Ongoing);
+    game.record_combat_end(&state, &board, &battle);
+    battle.apply(&mut state).unwrap();
+    bot.complete_battle();
+    for _ in 0..10 {
+        if !bot.has_pending_attack() {
+            break;
+        }
+        bot.step(&mut game, &mut state, &board, usize::MAX).unwrap();
+    }
+    assert!(!bot.has_pending_attack());
+}
+
+#[test]
 fn plowshares_cannot_place_infantry_on_a_demilitarized_planet() {
     use ti4_core::tactical::Location;
     let Some((board, mut state, mut game)) = setup() else {

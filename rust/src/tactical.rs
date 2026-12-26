@@ -455,12 +455,18 @@ impl TacticalState {
                 && (second.contains("ALPHA") || second.contains("BETA")))
     }
 
-    fn movement_adjacent(&self, board: &Board, hex: Hex, quantum_entanglement: bool) -> Vec<Hex> {
-        let mut result = self.base_movement_adjacent(board, hex);
-        let holes = self.movement_wormholes(board, hex);
+    pub(crate) fn movement_adjacent(
+        &self,
+        board: &Board,
+        hex: Hex,
+        owner: Seat,
+        quantum_entanglement: bool,
+    ) -> Vec<Hex> {
+        let mut result = self.base_movement_adjacent(board, hex, owner);
+        let holes = self.movement_wormholes(board, hex, owner);
         if quantum_entanglement && (holes.contains("ALPHA") || holes.contains("BETA")) {
             for tile in board.tiles() {
-                let other = self.movement_wormholes(board, tile.position);
+                let other = self.movement_wormholes(board, tile.position, owner);
                 if tile.position != hex
                     && !result.contains(&tile.position)
                     && (other.contains("ALPHA") || other.contains("BETA"))
@@ -472,14 +478,14 @@ impl TacticalState {
         result
     }
 
-    fn base_movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
+    fn base_movement_adjacent(&self, board: &Board, hex: Hex, owner: Seat) -> Vec<Hex> {
         let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();
-        let holes = self.movement_wormholes(board, hex);
+        let holes = self.movement_wormholes(board, hex, owner);
         for tile in board.tiles() {
             if tile.position == hex || result.contains(&tile.position) {
                 continue;
             }
-            let other = self.movement_wormholes(board, tile.position);
+            let other = self.movement_wormholes(board, tile.position, owner);
             let travel_ban = self.enforced_travel_ban
                 && !self.wormhole_reconstruction
                 && !self.effects.lost_star_chart;
@@ -497,9 +503,14 @@ impl TacticalState {
         result
     }
 
-    fn movement_wormholes(&self, board: &Board, hex: Hex) -> BTreeSet<String> {
+    fn movement_wormholes(&self, board: &Board, hex: Hex, owner: Seat) -> BTreeSet<String> {
         let mut holes = self.terrain_at(hex).wormholes;
         if self.nexus_sovereignty
+            && !self
+                .technology
+                .factions
+                .get(&owner)
+                .is_some_and(|f| f == "creuss")
             && board
                 .get(hex)
                 .is_some_and(|t| matches!(t.id.as_str(), "82" | "82a" | "82b"))
@@ -547,7 +558,7 @@ impl TacticalState {
         } else {
             unit.move_value as usize
         };
-        let start_holes = self.movement_wormholes(board, origin);
+        let start_holes = self.movement_wormholes(board, origin, unit.owner);
         let slipstream = abilities.slipstream
             && (board.get(origin).is_some_and(|t| t.id == "51")
                 || start_holes.contains("ALPHA")
@@ -564,7 +575,9 @@ impl TacticalState {
                 continue;
             }
             let current = *path.last()?;
-            for next in self.movement_adjacent(board, current, abilities.quantum_entanglement) {
+            for next in
+                self.movement_adjacent(board, current, unit.owner, abilities.quantum_entanglement)
+            {
                 let terrain = self.terrain_at(next);
                 if !ignore_anomalies
                     && ((terrain.supernova

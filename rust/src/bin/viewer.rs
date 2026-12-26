@@ -138,6 +138,7 @@ async fn main() {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let smoke = args.iter().any(|a| a == "--smoke-test");
     let game_smoke = args.iter().any(|a| a == "--game-smoke-test");
+    let bot_combat_smoke = args.iter().any(|a| a == "--bot-combat-smoke-test");
     let hacan_hero_smoke = args.iter().any(|a| a == "--hacan-hero-smoke-test");
     let sardakk_agent_smoke = args.iter().any(|a| a == "--sardakk-agent-smoke-test");
     let yssaril_hero_smoke = args.iter().any(|a| a == "--yssaril-hero-smoke-test");
@@ -515,6 +516,7 @@ async fn main() {
     let mut chosen_ship: Option<u64> = None;
     let mut cargo: Vec<u64> = Vec::new();
     let mut battle: Option<Battle> = None;
+    let mut bot_combat = false;
     let mut battle_choice: Option<(usize, u64)> = None;
     let mut ambush_selection = BTreeSet::new();
     let mut kuuasi_selection = BTreeSet::new();
@@ -635,7 +637,7 @@ async fn main() {
         if feedback_frames > 0 {
             feedback_frames -= 1;
         }
-        if activation.is_none() && battle.is_none() && game.is_some() {
+        if activation.is_none() && battle.is_none() && !bot.has_pending_attack() && game.is_some() {
             if is_key_pressed(KeyCode::F5) {
                 save_feedback = if !play.is_idle() {
                     "Close the current form before saving".into()
@@ -798,7 +800,9 @@ async fn main() {
                 seat = g.turns.active();
             }
         }
-        let completed_landing = if let Some(g) = game.as_mut() {
+        let completed_landing = if bot.has_pending_attack() {
+            None
+        } else if let Some(g) = game.as_mut() {
             if let Some(landing) = g.take_custodians_landing() {
                 Some(landing)
             } else {
@@ -868,6 +872,18 @@ async fn main() {
                 }
             }
         }
+        let combat_auto =
+            if let (Some(g), Some(b), Some(h)) = (game.as_mut(), battle.as_mut(), human) {
+                match ti4_core::bot::Bot::combat_step(g, &mut tactical, &board, b, h) {
+                    Ok(acted) => acted,
+                    Err(e) => {
+                        notice = format!("Computer combat decision failed: {e}");
+                        false
+                    }
+                }
+            } else {
+                false
+            };
         let bot_acted = if let (Some(g), Some(h)) = (game.as_mut(), human) {
             match bot.step(g, &mut tactical, &board, h) {
                 Ok(acted) => acted,
@@ -881,6 +897,13 @@ async fn main() {
         } else {
             false
         };
+        if battle.is_none() {
+            if let Some(b) = bot.take_battle() {
+                battle = Some(b);
+                bot_combat = true;
+                notice = "Computer tactical action: space combat".into();
+            }
+        }
         if bot_acted {
             play = play_ui::PlayUi::default();
             play.human = human;
@@ -912,6 +935,7 @@ async fn main() {
         }
         let modal = ceasefire_input
             || bot_acted
+            || combat_auto
             || cannon.is_some()
             || bombard_form
             || activation_cards_open
@@ -2274,7 +2298,12 @@ async fn main() {
                 Err(e) => notice = e.into(),
             }
         }
-        if is_key_pressed(KeyCode::Enter)
+        let computer_battle_finished = human.is_some_and(|h| {
+            battle.as_ref().is_some_and(|b| {
+                b.owner(0) != Some(h) && b.owner(1) != Some(h) && b.outcome() != Outcome::Ongoing
+            })
+        });
+        if (is_key_pressed(KeyCode::Enter) || computer_battle_finished)
             && !combat_input
             && battle
                 .as_ref()
@@ -2287,7 +2316,10 @@ async fn main() {
                 }
                 if b.apply(&mut tactical).is_ok() {
                     notice = "Combat resolved".into();
-                    if let Some(planet) = ground_battle.take() {
+                    if bot_combat {
+                        bot_combat = false;
+                        bot.complete_battle();
+                    } else if let Some(planet) = ground_battle.take() {
                         if outcome == Outcome::Winner(0) {
                             if let Some(a) = activation.as_ref() {
                                 if let Err(e) =
@@ -8050,6 +8082,70 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-checks-balances-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if bot_combat_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Computer combat smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let owner = g.turns.active();
+                let enemy = (owner + 1) % g.players.len();
+                for p in &mut g.players {
+                    p.actions.clear();
+                }
+                let origin = board
+                    .tiles()
+                    .find(|t| board.neighbors(t.position).next().is_some())
+                    .unwrap()
+                    .position;
+                let target = board.neighbors(origin).next().unwrap().position;
+                let mut ship = tactical.units.values().next().unwrap().clone();
+                tactical.units.clear();
+                tactical.tokens.clear();
+                tactical.terrain.clear();
+                ship.id = 10000;
+                ship.owner = owner;
+                ship.kind = Kind::Dreadnought;
+                ship.location = Location::Space(origin);
+                ship.move_value = 2;
+                ship.capacity = 0;
+                ship.combat_hits_on = 5;
+                ship.combat_dice = 1;
+                ship.sustain = true;
+                ship.damaged = false;
+                tactical.units.insert(ship.id, ship.clone());
+                ship.id += 1;
+                ship.owner = enemy;
+                ship.kind = Kind::Cruiser;
+                ship.location = Location::Space(target);
+                ship.combat_hits_on = 8;
+                ship.sustain = false;
+                tactical.units.insert(ship.id, ship);
+                human = Some(enemy);
+                play.human = human;
+            }
+            if frames == 12 {
+                assert!(
+                    bot_combat && battle.is_some(),
+                    "Computer combat was not handed to the viewer"
+                );
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-bot-combat-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

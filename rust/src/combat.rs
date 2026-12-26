@@ -1131,7 +1131,9 @@ impl Battle {
         else {
             return Vec::new();
         };
-        let mut destinations = state.adjacent(board, system);
+        let abilities = state.technology.movement(owner);
+        let mut destinations =
+            state.movement_adjacent(board, system, owner, abilities.quantum_entanglement);
         destinations.retain(|h| {
             let friendly = state
                 .planet_owners
@@ -1179,7 +1181,8 @@ impl Battle {
             return Vec::new();
         };
         let abilities = state.technology.movement(owner);
-        let mut destinations = state.adjacent(board, system);
+        let mut destinations =
+            state.movement_adjacent(board, system, owner, abilities.quantum_entanglement);
         destinations.retain(|h| {
             let terrain = state.terrain.get(h).cloned().unwrap_or_default();
             !terrain.nebula

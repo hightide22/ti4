@@ -2,6 +2,7 @@
 //! same game commands used by the window.
 use crate::{
     board::Board,
+    combat::Battle,
     fire::FireWindow,
     game::{Allocation, Choice, Component, Game, Payment, ResearchOrder, ScorePayment},
     hex::Hex,
@@ -36,6 +37,17 @@ fn claim_for_bot(
 #[derive(Default)]
 pub struct Bot {
     scored_round: Option<u32>,
+    attack: Option<BotAttack>,
+    offered_battle: Option<Battle>,
+    waiting_for_battle: bool,
+}
+
+struct BotAttack {
+    activation: crate::tactical::Activation,
+    space_started: bool,
+    planet: Option<String>,
+    landing_started: bool,
+    ground_planet: Option<String>,
 }
 
 fn resolve_cannon(
@@ -178,6 +190,497 @@ fn fabrication(game: &Game, state: &TacticalState, seat: Seat) -> Option<Compone
 }
 
 impl Bot {
+    /// The viewer owns the interactive battle until it has been applied.
+    pub fn take_battle(&mut self) -> Option<Battle> {
+        let battle = self.offered_battle.take()?;
+        self.waiting_for_battle = true;
+        Some(battle)
+    }
+
+    pub fn complete_battle(&mut self) {
+        self.waiting_for_battle = false;
+    }
+
+    pub fn has_pending_attack(&self) -> bool {
+        self.attack.is_some()
+    }
+
+    /// Resolve one combat decision belonging to a computer player.
+    pub fn combat_step(
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        battle: &mut Battle,
+        human: Seat,
+    ) -> Result<bool, &'static str> {
+        if game.pending_resolution().is_some() {
+            return Ok(false);
+        }
+        let computer = |side| battle.owner(side).is_some_and(|s| s != human);
+        let cheapest = |ids: Vec<u64>| {
+            ids.into_iter().min_by_key(|id| {
+                let cost = state
+                    .units
+                    .get(id)
+                    .and_then(|u| state.production.profiles.get(&(u.owner, u.kind)))
+                    .map_or(0, |p| p.cost_halves);
+                (cost, *id)
+            })
+        };
+        if let Some((owner, _, _, _)) = battle.yin_agent() {
+            if *owner != human {
+                game.resolve_yin_agent(state, battle, game.yin_agent_capacity(state, battle))?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(side) = battle.kuuasi_pending() {
+            if computer(side) {
+                game.resolve_kuuasi(state, battle, &[], &[])?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(side) = battle.assault_side() {
+            if computer(side) {
+                let target = cheapest(battle.assault_targets()).ok_or("No assault target")?;
+                battle.resolve_assault(target)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(side) = battle.magen_pending() {
+            if computer(1 - side) {
+                if battle.magen_target().is_none() {
+                    let target = cheapest(battle.magen_targets()).ok_or("No Magen target")?;
+                    battle.select_magen_target(target)?;
+                }
+                battle.resolve_magen_hit(battle.magen_can_sustain())?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some((side, units)) = battle.duranium_pending() {
+            if computer(side) {
+                battle.resolve_duranium(side, units[0])?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some((side, _, _)) = game.indoctrination_options(state, battle) {
+            if computer(side) {
+                game.resolve_indoctrination(state, battle, None)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some((side, _, _)) = battle.sol_reinforcement() {
+            if computer(*side) {
+                game.resolve_sol_reinforcement(state, battle, true)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(side) = battle.devotion_side() {
+            if computer(side) {
+                battle.use_devotion(state, None)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some((side, id)) = battle.devotion_target() {
+            if computer(side) {
+                let sustain = state.units.get(&id).is_some_and(|u| state.can_sustain(u));
+                battle.resolve_devotion_hit(sustain)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some((side, _)) = battle.sustain_reaction() {
+            let human_can_react = game.can_play_actions(human)
+                && (0..2).any(|s| {
+                    battle.owner(s) == Some(human)
+                        && game.players[human]
+                            .actions
+                            .iter()
+                            .any(|c| battle.clone().card_effect(s, &c.name).is_ok())
+                });
+            if computer(side) && human_can_react {
+                return Ok(false);
+            }
+            battle.close_sustain_reaction();
+            return Ok(true);
+        }
+        if let Some(side) = battle.ambush_side() {
+            if computer(side) {
+                let ships: Vec<_> = battle.ambush_candidates().into_iter().take(2).collect();
+                let dice: Vec<_> = ships.iter().map(|_| game.roll_d10()).collect();
+                battle.roll_ambush(&ships, &dice)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some(side) = battle.retreat_stage() {
+            if computer(side) {
+                if battle.retreat_is_forced() {
+                    let destination = battle
+                        .retreat_destinations(state, board, side)
+                        .into_iter()
+                        .next()
+                        .ok_or("No forced retreat destination")?;
+                    battle.announce_retreat(state, board, side, destination)?;
+                } else {
+                    battle.decline_retreat(side)?;
+                }
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        for side in 0..2 {
+            if computer(side) && battle.pending(side).unwrap_or(0) > 0 {
+                let ids: Vec<_> = battle
+                    .side(side)
+                    .into_iter()
+                    .flat_map(|s| s.keys().copied())
+                    .collect();
+                let id = cheapest(ids).ok_or("No combat casualty")?;
+                let sustain = battle.clone().assign_hit(side, id, true).is_ok();
+                battle.assign_hit(side, id, sustain)?;
+                return Ok(true);
+            }
+        }
+        if battle.harrow_ready() && computer(0) {
+            let ships: Vec<_> = battle.harrow_weapons().keys().copied().collect();
+            let dice: Vec<_> = (0..battle.harrow_dice(&ships))
+                .map(|_| game.roll_d10())
+                .collect();
+            battle.roll_harrow(state, &ships, &dice)?;
+            return Ok(true);
+        }
+        if (0..2).all(computer)
+            && battle.outcome() == crate::combat::Outcome::Ongoing
+            && !battle.round_needs_finish()
+            && !battle.has_barrage_scramble()
+            && !battle.harrow_ready()
+        {
+            let counts = if battle.barrage_pending() {
+                [battle.barrage_dice(0), battle.barrage_dice(1)]
+            } else {
+                [battle.dice_count(0), battle.dice_count(1)]
+            };
+            let rolls = counts.map(|n| (0..n).map(|_| game.roll_d10()).collect::<Vec<_>>());
+            if battle.barrage_pending() {
+                game.roll_barrage(battle, [&rolls[0], &rolls[1]])?;
+            } else {
+                battle.roll([&rolls[0], &rolls[1]], [0, 0])?;
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    fn advance_attack(
+        &mut self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+    ) -> Result<bool, &'static str> {
+        if self.waiting_for_battle || self.offered_battle.is_some() {
+            return Ok(false);
+        }
+        let Some(mut attack) = self.attack.take() else {
+            return Ok(false);
+        };
+        let seat = attack.activation.owner();
+        if !attack.space_started {
+            if game.open_empyrean_agent(state, &mut attack.activation)
+                || game.open_foresight(state, board, &mut attack.activation)
+            {
+                self.attack = Some(attack);
+                return Ok(true);
+            }
+            attack.activation.begin_resolution();
+            let target = attack.activation.target();
+            if let Some(window) =
+                FireWindow::offense(state, board, target, seat, game.players.len())
+            {
+                resolve_cannon(game, state, window)?;
+            }
+            if let Some(mut battle) = Battle::space(state, target, seat)? {
+                game.prepare_battle(state, board, &mut battle);
+                self.offered_battle = Some(battle);
+            }
+            attack.space_started = true;
+            self.attack = Some(attack);
+            return Ok(true);
+        }
+        let target = attack.activation.target();
+        if let Some(planet) = attack.ground_planet.take() {
+            let forces: Vec<_> = state
+                .units
+                .values()
+                .filter(|u| {
+                    state.is_ground_force(u)
+                        && u.location
+                            == (Location::Planet {
+                                system: target,
+                                planet: planet.clone(),
+                            })
+                })
+                .map(|u| u.owner)
+                .collect();
+            if forces.contains(&seat) && forces.iter().all(|&owner| owner == seat) {
+                claim_for_bot(game, state, board, &attack.activation, &planet)?;
+            }
+            self.attack = Some(attack);
+            return Ok(true);
+        }
+        if let Some(planet) = attack.planet.clone() {
+            if !attack.landing_started {
+                let cargo: Vec<_> = state.units.values().filter(|u| {
+                    u.owner == seat && matches!(u.kind, Kind::Infantry | Kind::Mech)
+                        && matches!(u.location, Location::Cargo { carrier }
+                            if state.units.get(&carrier).is_some_and(|s| s.location == Location::Space(target)))
+                }).map(|u| u.id).collect();
+                let space_clear = !state.units.values().any(|u| {
+                    u.owner != seat && u.kind.is_ship() && u.location == Location::Space(target)
+                });
+                if cargo.is_empty() || !space_clear {
+                    attack.planet = None;
+                    self.attack = Some(attack);
+                    return Ok(true);
+                }
+                let assignments = FireWindow::bombard_ships(state, target, seat)
+                    .into_iter()
+                    .filter(|_| FireWindow::bombard_targets(state, target, seat).contains(&planet))
+                    .map(|id| (id, planet.clone()))
+                    .collect();
+                if let Some(window) = FireWindow::bombardment(state, target, seat, &assignments)? {
+                    resolve_cannon(game, state, window)?;
+                }
+                match game.land(state, &attack.activation, &planet, &cargo) {
+                    Ok(true) => (),
+                    Ok(false) if game.custodians.is_some() => {
+                        let pay = payment(
+                            state,
+                            seat,
+                            game.custodians_cost(seat),
+                            true,
+                            &BTreeSet::new(),
+                        );
+                        if game.resolve_custodians(state, Some(&pay)).is_ok() {
+                            game.take_custodians_landing();
+                        } else {
+                            game.resolve_custodians(state, None)?;
+                            attack.planet = None;
+                        }
+                    }
+                    Ok(false) if game.keleres_landing.is_some() => {
+                        game.resolve_keleres_landing(state, None)?;
+                        attack.planet = None;
+                    }
+                    Ok(false) => (),
+                    Err(_) => attack.planet = None,
+                }
+                attack.landing_started = true;
+                self.attack = Some(attack);
+                return Ok(true);
+            }
+            game.resume_invasion_landing(state)?;
+            let landed = state.units.values().any(|u| {
+                u.owner == seat
+                    && state.is_ground_force(u)
+                    && u.location
+                        == (Location::Planet {
+                            system: target,
+                            planet: planet.clone(),
+                        })
+            });
+            if landed {
+                if let Some(window) = FireWindow::defense(state, target, &planet, seat) {
+                    resolve_cannon(game, state, window)?;
+                }
+                if let Some(mut battle) = Battle::ground(state, target, &planet, seat)? {
+                    game.prepare_battle(state, board, &mut battle);
+                    self.offered_battle = Some(battle);
+                }
+                attack.ground_planet = Some(planet);
+            }
+            attack.planet = None;
+            self.attack = Some(attack);
+            return Ok(true);
+        }
+        game.finish_tactical(state, attack.activation)?;
+        Ok(true)
+    }
+
+    fn start_attack(
+        &mut self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Result<bool, &'static str> {
+        let abilities = state.technology.movement(seat);
+        let mut targets = Vec::new();
+        let systems: BTreeSet<_> = state
+            .units
+            .values()
+            .filter_map(|u| match u.location {
+                Location::Space(h) if u.owner != seat && u.kind.is_ship() => Some(h),
+                _ => None,
+            })
+            .chain(
+                state
+                    .planet_owners
+                    .iter()
+                    .filter_map(|(&(h, _), &owner)| (owner != seat).then_some(h)),
+            )
+            .collect();
+        for ship in state
+            .units
+            .values()
+            .filter(|u| u.owner == seat && u.kind.is_ship() && u.kind != Kind::Fighter)
+        {
+            let strength = |u: &crate::tactical::Unit| {
+                i32::from(11u8.saturating_sub(u.combat_hits_on)) * i32::from(u.combat_dice)
+                    + if state.can_sustain(u) { 4 } else { 0 }
+            };
+            for &target in &systems {
+                let defenders: Vec<_> = state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner != seat && u.kind.is_ship() && u.location == Location::Space(target)
+                    })
+                    .collect();
+                let defense: i32 = defenders.iter().map(|u| strength(u)).sum();
+                let Some(path) = state.route(board, ship.id, target, &abilities, false) else {
+                    continue;
+                };
+                if path.len() < 2 || strength(ship) * 2 < defense * 3 {
+                    continue;
+                }
+                if defense > 0 {
+                    targets.push((strength(ship) - defense, target, ship.id, None, Vec::new()));
+                }
+                let occupied: u16 = state
+                    .units
+                    .values()
+                    .filter(|u| u.location == (Location::Cargo { carrier: ship.id }))
+                    .map(|u| u16::from(u.capacity_used))
+                    .sum();
+                let mut free = u16::from(ship.capacity).saturating_sub(occupied);
+                let mut pickup = Vec::new();
+                for unit in state
+                    .units
+                    .values()
+                    .filter(|u| u.owner == seat && matches!(u.kind, Kind::Infantry | Kind::Mech))
+                {
+                    if let Location::Planet { system, .. } = unit.location {
+                        if path.contains(&system)
+                            && !state.tokens.get(&system).is_some_and(|t| t.contains(&seat))
+                            && u16::from(unit.capacity_used) <= free
+                        {
+                            free -= u16::from(unit.capacity_used);
+                            pickup.push(unit.id);
+                        }
+                    }
+                }
+                let ground_strength: i32 = state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner == seat
+                            && (pickup.contains(&u.id)
+                                || u.location == (Location::Cargo { carrier: ship.id }))
+                    })
+                    .map(|u| strength(u))
+                    .sum();
+                if ground_strength == 0 {
+                    continue;
+                }
+                for ((_, planet), _) in state
+                    .planet_owners
+                    .iter()
+                    .filter(|((h, _), owner)| *h == target && **owner != seat)
+                {
+                    if state
+                        .planet_info
+                        .get(&(target, planet.clone()))
+                        .is_some_and(|p| p.blocked)
+                    {
+                        continue;
+                    }
+                    let defense: i32 = state
+                        .units
+                        .values()
+                        .filter(|u| {
+                            u.owner != seat
+                                && state.is_ground_force(u)
+                                && u.location
+                                    == (Location::Planet {
+                                        system: target,
+                                        planet: planet.clone(),
+                                    })
+                        })
+                        .map(|u| strength(u))
+                        .sum();
+                    if ground_strength * 2 >= defense {
+                        targets.push((
+                            ground_strength - defense + 20,
+                            target,
+                            ship.id,
+                            Some(planet.clone()),
+                            pickup.clone(),
+                        ));
+                    }
+                }
+            }
+        }
+        targets.sort_by_key(|(score, target, ship, planet, _)| {
+            (std::cmp::Reverse(*score), *target, *ship, planet.clone())
+        });
+        for (_, target, ship, planet, pickup) in targets {
+            let mut next = state.clone();
+            let mut next_game = game.clone();
+            let Ok(mut activation) = activate_system(&mut next_game, &mut next, board, target)
+            else {
+                continue;
+            };
+            if activation.movement_blocked() || next_game.pending_resolution().is_some() {
+                continue;
+            }
+            if next_game
+                .move_tactical_ship(
+                    &mut next,
+                    board,
+                    &mut activation,
+                    ship,
+                    &pickup,
+                    &abilities,
+                    false,
+                )
+                .is_err()
+                || next.fleet_violation().is_some()
+                || next_game.check_movement_capacity(&next, seat)
+            {
+                continue;
+            }
+            *state = next;
+            *game = next_game;
+            self.attack = Some(BotAttack {
+                activation,
+                space_started: false,
+                planet,
+                landing_started: false,
+                ground_planet: None,
+            });
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     /// Advance a single computer decision. Returns false when the human must act.
     pub fn step(
         &mut self,
@@ -1036,6 +1539,30 @@ impl Bot {
             game.resolve_exploration(state, choice)?;
             return Ok(true);
         }
+        if self.attack.is_some() {
+            if human == usize::MAX && self.offered_battle.is_some() {
+                let battle = self.offered_battle.as_mut().unwrap();
+                game.collect_technological_singularity(state, battle);
+                game.collect_yin_agent(state, battle);
+                if game.pending_resolution().is_some() {
+                    return Ok(true);
+                }
+                battle.refresh_unit_profiles(state);
+                if battle.round_needs_finish() {
+                    if let Some((owner, destination)) = battle.finish_space_round(state, board)? {
+                        game.place_retreat_token(state, owner, destination)?;
+                    }
+                } else if battle.outcome() != crate::combat::Outcome::Ongoing {
+                    game.record_combat_end(state, board, battle);
+                    battle.apply(state)?;
+                    self.offered_battle = None;
+                } else if !Self::combat_step(game, state, board, battle, human)? {
+                    return Err("Computer combat stalled");
+                }
+                return Ok(true);
+            }
+            return self.advance_attack(game, state, board);
+        }
         if let Some(s) = &game.strategy {
             if s.actor == human {
                 return Ok(false);
@@ -1219,6 +1746,9 @@ impl Bot {
                     return Ok(true);
                 }
                 if self.expand(game, state, board, seat)? {
+                    return Ok(true);
+                }
+                if self.start_attack(game, state, board, seat)? {
                     return Ok(true);
                 }
                 if game.can_use_keleres_harka_hero(state, seat) {
