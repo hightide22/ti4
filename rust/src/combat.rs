@@ -586,9 +586,7 @@ impl Battle {
         }
         if sustain {
             self.sides[side].get_mut(&id).unwrap().damaged = true;
-            if !self.direct_hit_immune.contains(&id) {
-                self.last_sustain = Some((side, id));
-            }
+            self.last_sustain = Some((side, id));
         } else {
             self.sides[side].remove(&id);
             self.record_destruction(side, id);
@@ -1462,7 +1460,7 @@ impl Battle {
         if self.played_cards.contains(&(side, name.to_owned())) {
             return Err("This card was already played this round");
         }
-        if self.last_sustain.is_some() && name != "Direct Hit" {
+        if self.last_sustain.is_some() && !matches!(name, "Direct Hit" | "Reflective Shielding") {
             return Err("Resolve the sustain reaction first");
         }
         match name {
@@ -1488,7 +1486,20 @@ impl Battle {
             {
                 self.retreat = None;
             }
-            "Direct Hit" if self.space && self.last_sustain.is_some_and(|(s, _)| s != side) => {
+            "Reflective Shielding"
+                if self.space && self.last_sustain.is_some_and(|(s, _)| s == side) =>
+            {
+                let opponent = 1 - side;
+                self.pending[opponent] = self.pending[opponent]
+                    .saturating_add(2)
+                    .min(self.hit_points(opponent));
+            }
+            "Direct Hit"
+                if self.space
+                    && self.last_sustain.is_some_and(|(s, id)| {
+                        s != side && !self.direct_hit_immune.contains(&id)
+                    }) =>
+            {
                 let (target_side, id) = self.last_sustain.take().unwrap();
                 self.sides[target_side].remove(&id);
                 self.record_destruction(target_side, id);
@@ -1864,7 +1875,7 @@ impl Battle {
             }
             self.sides[side].get_mut(&id).unwrap().damaged = true;
             self.sustained_round.insert(id);
-            if self.space && !self.direct_hit_immune.contains(&id) {
+            if self.space {
                 self.last_sustain = Some((side, id));
             }
         } else {

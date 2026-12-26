@@ -68,6 +68,27 @@ fn defender_announces_before_roll_and_relocates_after_hits() {
 }
 
 #[test]
+fn reflective_shielding_requires_a_ship_to_sustain_and_produces_two_hits() {
+    let (_, mut state, h, _) = setup();
+    state.units.get_mut(&2).unwrap().sustain = true;
+    state
+        .units
+        .insert(4, ship(4, 0, Kind::Cruiser, Location::Space(h), 0));
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    assert!(battle.card_effect(1, "Reflective Shielding").is_err());
+    battle.roll([&[10, 1], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 2, true).unwrap();
+    assert!(battle.card_effect(0, "Reflective Shielding").is_err());
+    battle.card_effect(1, "Reflective Shielding").unwrap();
+    assert_eq!(battle.pending(0), Some(2));
+    assert!(battle.card_effect(1, "Reflective Shielding").is_err());
+    battle.card_effect(0, "Direct Hit").unwrap();
+    assert!(!battle.side(1).unwrap().contains_key(&2));
+}
+
+#[test]
 fn skilled_retreat_can_enter_an_empty_system_and_ends_in_a_draw() {
     let (board, mut state, h, _) = setup();
     let empty = Hex { q: -1, r: 0 };
@@ -275,6 +296,7 @@ fn direct_hit_resolves_immediately_after_sustain_unless_immune() {
     immune.decline_retreat(0).unwrap();
     immune.roll([&[10], &[1]], [0, 0]).unwrap();
     immune.assign_hit(1, 2, true).unwrap();
-    assert_eq!(immune.sustain_reaction(), None);
+    assert_eq!(immune.sustain_reaction(), Some((1, 2)));
+    assert!(immune.clone().card_effect(0, "Direct Hit").is_err());
     assert!(immune.card_effect(0, "Direct Hit").is_err());
 }

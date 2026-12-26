@@ -223,6 +223,7 @@ async fn main() {
     let umbat_smoke = args.iter().any(|a| a == "--umbat-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let waylay_smoke = args.iter().any(|a| a == "--waylay-smoke-test");
+    let reflective_smoke = args.iter().any(|a| a == "--reflective-smoke-test");
     let rout_smoke = args.iter().any(|a| a == "--rout-smoke-test");
     let vote_card_smoke = args.iter().any(|a| a == "--vote-card-smoke-test");
     let infiltrate_smoke = args.iter().any(|a| a == "--infiltrate-smoke-test");
@@ -360,6 +361,7 @@ async fn main() {
         || decoy_smoke
         || disgrace_smoke
         || coup_smoke
+        || reflective_smoke
         || legal_text_smoke
         || invasion_reaction_smoke
         || deadly_plot_smoke
@@ -1983,13 +1985,18 @@ async fn main() {
                 let available = game
                     .as_ref()
                     .and_then(|g| b.owner(1 - side).map(|owner| (g, owner)))
-                    .is_some_and(|(g, owner)| {
-                        g.can_play_actions(owner)
-                            && g.players[owner]
-                                .actions
-                                .iter()
-                                .any(|c| c.name == "Direct Hit")
-                            && b.clone().card_effect(1 - side, "Direct Hit").is_ok()
+                    .is_some_and(|(g, _)| {
+                        (0..2).any(|candidate| {
+                            b.owner(candidate).is_some_and(|owner| {
+                                g.can_play_actions(owner)
+                                    && g.players[owner].actions.iter().any(|c| {
+                                        matches!(
+                                            c.name.as_str(),
+                                            "Direct Hit" | "Reflective Shielding"
+                                        ) && b.clone().card_effect(candidate, &c.name).is_ok()
+                                    })
+                            })
+                        })
                     });
                 if !available || is_key_pressed(KeyCode::D) {
                     b.close_sustain_reaction();
@@ -3015,7 +3022,7 @@ async fn main() {
             } else if b.barrage_pending() {
                 "R: roll anti-fighter barrage | K: cards"
             } else if b.sustain_reaction().is_some() {
-                "K: Direct Hit | D: continue"
+                "K: sustain reaction cards | D: continue"
             } else if b.retreat_is_forced() {
                 "Rout: T to choose mandatory retreat destination"
             } else if b.retreat_stage().is_some() {
@@ -5937,7 +5944,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if waylay_smoke || rout_smoke {
+        if waylay_smoke || rout_smoke || reflective_smoke {
             frames += 1;
             if frames == 1 {
                 let g = game.as_mut().expect("Waylay smoke test needs a game");
@@ -5951,7 +5958,7 @@ async fn main() {
                     .values()
                     .find(|u| {
                         u.kind
-                            == if rout_smoke {
+                            == if rout_smoke || reflective_smoke {
                                 Kind::Cruiser
                             } else {
                                 Kind::Destroyer
@@ -5966,9 +5973,14 @@ async fn main() {
                     ship.id = id;
                     ship.owner = owner;
                     ship.location = Location::Space(system);
+                    if reflective_smoke {
+                        ship.sustain = true;
+                    }
                     tactical.units.insert(id, ship.clone());
                 }
-                let (owner, alias, name) = if rout_smoke {
+                let (owner, alias, name) = if reflective_smoke {
+                    (0, "reflective", "Reflective Shielding")
+                } else if rout_smoke {
                     (1, "rout", "Rout")
                 } else {
                     (0, "waylay", "Waylay")
@@ -5981,8 +5993,15 @@ async fn main() {
                     phase: "Action".into(),
                     source: "pok".into(),
                 });
-                let b = Battle::space(&tactical, system, 0).unwrap().unwrap();
-                if rout_smoke {
+                let mut b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                if reflective_smoke {
+                    b.decline_retreat(1).unwrap();
+                    b.decline_retreat(0).unwrap();
+                    b.roll([&[1], &[10]], [0, 0]).unwrap();
+                    // The smoke fixture uses a ship with Sustain Damage.
+                    b.assign_hit(0, 10000, true).unwrap();
+                    assert!(b.clone().card_effect(0, "Reflective Shielding").is_ok());
+                } else if rout_smoke {
                     let destination = board
                         .neighbors(system)
                         .map(|tile| tile.position)
@@ -6017,7 +6036,9 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data().export_png(
                     &directory
-                        .join(if rout_smoke {
+                        .join(if reflective_smoke {
+                            "rust-reflective-smoke.png"
+                        } else if rout_smoke {
                             "rust-rout-smoke.png"
                         } else {
                             "rust-waylay-smoke.png"
