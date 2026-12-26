@@ -133,6 +133,49 @@ impl Game {
         id: UnitId,
         sustain: bool,
     ) -> Result<(), &'static str> {
+        let mut secret_events = Vec::new();
+        if !sustain {
+            if let (Some((shooter, _)), Some(unit)) = (window.participants(), state.units.get(&id))
+            {
+                if shooter != unit.owner {
+                    if matches!(unit.kind, Kind::Flagship | Kind::WarSun) {
+                        secret_events.push((shooter, "dtgs"));
+                    }
+                    if window.is_offense()
+                        && unit.kind.is_ship()
+                        && unit.kind != Kind::Fighter
+                        && state
+                            .units
+                            .values()
+                            .filter(|u| {
+                                u.owner == unit.owner
+                                    && u.location == unit.location
+                                    && u.kind.is_ship()
+                                    && u.kind != Kind::Fighter
+                            })
+                            .count()
+                            == 1
+                    {
+                        secret_events.push((shooter, "ttfd"));
+                    }
+                    if window.is_bombardment()
+                        && state.is_ground_force(unit)
+                        && state
+                            .units
+                            .values()
+                            .filter(|u| {
+                                u.owner == unit.owner
+                                    && u.location == unit.location
+                                    && state.is_ground_force(u)
+                            })
+                            .count()
+                            == 1
+                    {
+                        secret_events.push((shooter, "mew"));
+                    }
+                }
+            }
+        }
         let destroyed: Vec<_> = if sustain {
             Vec::new()
         } else {
@@ -146,6 +189,9 @@ impl Game {
         window.assign(state, id, sustain)?;
         for unit in destroyed {
             self.record_destroyed_unit(state, &unit);
+        }
+        for event in secret_events {
+            self.open_action_secrets(&[event]);
         }
         Ok(())
     }

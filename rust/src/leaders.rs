@@ -94,11 +94,28 @@ impl Game {
             return;
         }
         let owner = self.players.iter().position(|p| p.faction == "yin");
-        while let Some((side, id)) = battle.next_destroyed_unit() {
+        while let Some((side, id, barrage, by_opponent)) = battle.next_destroyed_unit() {
             let Some(unit) = state.units.get(&id).cloned() else {
                 continue;
             };
             self.record_destroyed_unit(state, &unit);
+            if by_opponent {
+                if let Some(shooter) = battle.owner(1 - side) {
+                    if matches!(unit.kind, Kind::Flagship | Kind::WarSun) {
+                        self.open_combat_destruction_secret(shooter, "dtgs");
+                    }
+                    if barrage
+                        && unit.kind == Kind::Fighter
+                        && !battle.side(side).is_some_and(|units| {
+                            units.keys().any(|id| {
+                                state.units.get(id).is_some_and(|u| u.kind == Kind::Fighter)
+                            })
+                        })
+                    {
+                        self.open_combat_destruction_secret(shooter, "fwp");
+                    }
+                }
+            }
             let Some(owner) = owner.filter(|s| !self.exhausted_agents.contains(s)) else {
                 continue;
             };
@@ -1365,6 +1382,8 @@ impl Game {
 
     /// Unlock Winnu when combat begins at Mecatol Rex and apply its combat bonus.
     pub fn prepare_battle(&mut self, state: &TacticalState, board: &Board, battle: &mut Battle) {
+        self.combat_secret_scored.clear();
+        self.combat_secret_pending.clear();
         self.nekro_singularity_used.clear();
         self.refresh_commanders(state);
         let Some(system) = battle.system() else {

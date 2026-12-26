@@ -214,7 +214,7 @@ impl Bot {
         battle: &mut Battle,
         human: Seat,
     ) -> Result<bool, &'static str> {
-        if game.pending_resolution().is_some() {
+        if game.pending_resolution().is_some() || game.action_secret_window().is_some() {
             return Ok(false);
         }
         let computer = |side| battle.owner(side).is_some_and(|s| s != human);

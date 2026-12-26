@@ -105,7 +105,9 @@ pub struct Battle {
     skilled_retreat: bool,
     retreat_draw: bool,
     destroyed_sides: BTreeSet<usize>,
-    destroyed_units: VecDeque<(usize, UnitId)>,
+    destroyed_units: VecDeque<(usize, UnitId, bool, bool)>,
+    barrage_resolving: bool,
+    barrage_casualties: bool,
     yin_agent: Option<(Seat, usize, crate::tactical::Kind, Location)>,
     sustain_hits: [u32; 2],
     duranium: [bool; 2],
@@ -368,6 +370,8 @@ impl Battle {
             retreat_draw: false,
             destroyed_sides: BTreeSet::new(),
             destroyed_units: VecDeque::new(),
+            barrage_resolving: false,
+            barrage_casualties: false,
             yin_agent: None,
             sustain_hits: [1; 2],
             duranium: [false; 2],
@@ -442,10 +446,15 @@ impl Battle {
 
     fn record_destruction(&mut self, side: usize, id: UnitId) {
         self.destroyed_sides.insert(side);
-        self.destroyed_units.push_back((side, id));
+        self.destroyed_units.push_back((
+            side,
+            id,
+            self.barrage_resolving || self.barrage_casualties,
+            true,
+        ));
     }
 
-    pub(crate) fn next_destroyed_unit(&mut self) -> Option<(usize, UnitId)> {
+    pub(crate) fn next_destroyed_unit(&mut self) -> Option<(usize, UnitId, bool, bool)> {
         self.destroyed_units.pop_front()
     }
 
@@ -563,7 +572,9 @@ impl Battle {
                 return Err("Invalid Devotion ships");
             }
             self.sides[side].remove(&sacrifice);
-            self.record_destruction(side, sacrifice);
+            self.destroyed_sides.insert(side);
+            self.destroyed_units
+                .push_back((side, sacrifice, false, false));
             self.devotion_target = Some((1 - side, target));
         }
         self.devotion_side = None;
@@ -1772,6 +1783,7 @@ impl Battle {
                 }
             }
         }
+        self.barrage_resolving = true;
         for side in 0..2 {
             if self.barrage_all_ships[1 - side] {
                 self.pending[side] = hits[1 - side].min(self.hit_points(side));
@@ -1788,6 +1800,8 @@ impl Battle {
                 self.record_destruction(side, id);
             }
         }
+        self.barrage_resolving = false;
+        self.barrage_casualties = self.pending != [0, 0];
         self.barrage_pending = false;
         self.barrage_resolved = true;
         Ok(hits)
@@ -1924,6 +1938,9 @@ impl Battle {
         }
         self.pending[side] =
             self.pending[side].saturating_sub(if sustain { self.sustain_hits[side] } else { 1 });
+        if self.pending == [0, 0] {
+            self.barrage_casualties = false;
+        }
         self.ground_rolls = None;
         Ok(())
     }

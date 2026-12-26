@@ -81,6 +81,7 @@ pub struct FireWindow {
     rolled: bool,
     plasma_used: BTreeSet<Seat>,
     bombardment: bool,
+    offense: bool,
     jets_used: bool,
     scramble: Option<Seat>,
 }
@@ -348,7 +349,10 @@ impl FireWindow {
                 })
             })
             .collect();
-        Self::from_groups(groups, state)
+        Self::from_groups(groups, state).map(|mut window| {
+            window.offense = true;
+            window
+        })
     }
 
     /// Defense targets only the invading ground forces on this planet.
@@ -454,6 +458,12 @@ impl FireWindow {
 
     pub fn finished(&self) -> bool {
         self.groups.is_empty()
+    }
+    pub(crate) fn is_offense(&self) -> bool {
+        self.offense
+    }
+    pub(crate) fn is_bombardment(&self) -> bool {
+        self.bombardment
     }
     pub fn participants(&self) -> Option<(Seat, Option<Seat>)> {
         self.groups.front().map(|g| (g.shooter, g.target.seat()))

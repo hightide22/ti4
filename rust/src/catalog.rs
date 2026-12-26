@@ -310,6 +310,11 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
     let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
     homes.sort_by_key(|t| t.position);
     let mut state = TacticalState::new((0..homes.len()).map(|s| (s, 3)).collect());
+    state.home_systems = board
+        .tiles()
+        .filter(|t| board.is_home_system(t.position))
+        .map(|t| t.position)
+        .collect();
     let mut systems = BTreeMap::new();
     for tile in board.tiles() {
         if !tile.id.chars().all(|c| c.is_ascii_alphanumeric()) {

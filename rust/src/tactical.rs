@@ -120,6 +120,8 @@ pub struct TacticalState {
     #[serde(with = "crate::serde_pairs")]
     pub terrain: BTreeMap<Hex, Terrain>,
     pub frontier: BTreeSet<Hex>,
+    #[serde(default)]
+    pub home_systems: BTreeSet<Hex>,
     #[serde(with = "crate::serde_pairs")]
     pub planets: BTreeMap<Hex, BTreeSet<String>>,
     #[serde(with = "crate::serde_pairs")]
@@ -213,6 +215,7 @@ impl TacticalState {
             reserves,
             terrain: BTreeMap::new(),
             frontier: BTreeSet::new(),
+            home_systems: BTreeSet::new(),
             planets: BTreeMap::new(),
             planet_info: BTreeMap::new(),
             planet_owners: BTreeMap::new(),

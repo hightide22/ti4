@@ -1,5 +1,223 @@
 mod common;
 
+fn action_test_card(alias: &str) -> ti4_core::game::Card {
+    ti4_core::game::Card {
+        alias: alias.into(),
+        name: alias.into(),
+        text: String::new(),
+        points: 1,
+        phase: "Action".into(),
+        source: "pok".into(),
+    }
+}
+
+#[test]
+fn fire_destruction_opens_the_matching_secret_objectives() {
+    use ti4_core::{
+        fire::FireWindow,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+        p.secrets.clear();
+    }
+    let (system, planet) = state.planet_owners.keys().next().unwrap().clone();
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    unit.id = 100;
+    unit.owner = 0;
+    unit.kind = Kind::Flagship;
+    unit.location = Location::Space(system);
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 101;
+    unit.owner = 1;
+    unit.kind = Kind::Pds;
+    unit.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.insert(unit.id, unit.clone());
+    game.players[1].secrets = vec![action_test_card("dtgs"), action_test_card("ttfd")];
+    let mut fire = FireWindow::offense(&state, &board, system, 0, game.players.len()).unwrap();
+    let dice = vec![10; fire.dice_count(&state)];
+    game.roll_fire(&mut state, &mut fire, &dice).unwrap();
+    game.assign_fire_hit(&mut state, &mut fire, 100, false)
+        .unwrap();
+    assert_eq!(game.action_secret_window().unwrap().1, &["dtgs"]);
+    game.score_action_secret(&mut state, &board, 1, "dtgs")
+        .unwrap();
+    assert_eq!(game.action_secret_window().unwrap().1, &["ttfd"]);
+    game.score_action_secret(&mut state, &board, 1, "ttfd")
+        .unwrap();
+    state.units.clear();
+    unit.id = 102;
+    unit.owner = 0;
+    unit.kind = Kind::Dreadnought;
+    unit.location = Location::Space(system);
+    state.units.insert(unit.id, unit.clone());
+    unit.id = 103;
+    unit.owner = 1;
+    unit.kind = Kind::Infantry;
+    unit.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.insert(unit.id, unit);
+    state.planet_owners.insert((system, planet.clone()), 1);
+    game.players[0].secrets = vec![action_test_card("mew")];
+    let mut fire = FireWindow::bombardment(&state, system, 0, &[(102, planet)].into())
+        .unwrap()
+        .unwrap();
+    let dice = vec![10; fire.dice_count(&state)];
+    game.roll_fire(&mut state, &mut fire, &dice).unwrap();
+    game.assign_fire_hit(&mut state, &mut fire, 103, false)
+        .unwrap();
+    assert_eq!(game.action_secret_window().unwrap().1, &["mew"]);
+}
+
+#[test]
+fn barrage_secret_prevents_a_second_secret_in_the_same_combat() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+        p.secrets.clear();
+    }
+    let system = *state.planets.keys().next().unwrap();
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    for (id, owner, kind) in [
+        (100, 0, Kind::Destroyer),
+        (101, 1, Kind::Fighter),
+        (102, 1, Kind::Flagship),
+    ] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.kind = kind;
+        unit.location = Location::Space(system);
+        state.units.insert(id, unit.clone());
+    }
+    game.players[0].secrets = vec![action_test_card("fwp"), action_test_card("dtgs")];
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    let dice = [
+        vec![10; battle.barrage_dice(0)],
+        vec![10; battle.barrage_dice(1)],
+    ];
+    game.roll_barrage(&mut battle, [&dice[0], &dice[1]])
+        .unwrap();
+    game.collect_yin_agent(&mut state, &mut battle);
+    assert_eq!(game.action_secret_window().unwrap().1, &["fwp"]);
+    game.score_action_secret(&mut state, &board, 0, "fwp")
+        .unwrap();
+    assert!(game.action_secret_window().is_none());
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    let rolls = [
+        vec![10; battle.dice_count(0)],
+        vec![1; battle.dice_count(1)],
+    ];
+    battle.roll([&rolls[0], &rolls[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 102, false).unwrap();
+    game.collect_yin_agent(&mut state, &mut battle);
+    assert!(game.action_secret_window().is_none());
+}
+
+#[test]
+fn home_planet_loss_and_starting_promissory_note_trigger_secrets() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+        p.secrets.clear();
+    }
+    let active = game.turns.active();
+    let enemy = (active + 1) % game.players.len();
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find(|((h, _), &owner)| {
+            owner == enemy
+                && state.home_systems.contains(h)
+                && !state.tokens.get(h).is_some_and(|t| t.contains(&active))
+        })
+        .map(|(k, _)| k.clone())
+        .unwrap();
+    let note = game
+        .notes
+        .iter_mut()
+        .find(|n| n.owner == enemy && n.kind.available())
+        .unwrap();
+    note.holder = active;
+    note.in_play = true;
+    let note_index = game
+        .notes
+        .iter()
+        .position(|n| n.owner == enemy && n.holder == active && n.in_play)
+        .unwrap();
+    game.players[active].secrets = vec![action_test_card("baf")];
+    game.players[enemy].secrets = vec![action_test_card("bam")];
+    let activation = game.activate(&mut state, &board, system).unwrap();
+    game.notes[note_index].in_play = false;
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.retain(|_, u| {
+        u.location
+            != (Location::Planet {
+                system,
+                planet: planet.clone(),
+            })
+    });
+    unit.id = 10000;
+    unit.owner = active;
+    unit.kind = Kind::Infantry;
+    unit.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.insert(unit.id, unit.clone());
+    game.claim_planet(&mut state, &activation, &planet).unwrap();
+    assert_eq!(game.action_secret_window().unwrap().1, &["bam"]);
+    game.score_action_secret(&mut state, &board, enemy, "bam")
+        .unwrap();
+    state
+        .units
+        .retain(|_, u| u.location != Location::Space(system));
+    for (id, owner) in [(10001, active), (10002, enemy)] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.kind = Kind::Cruiser;
+        unit.location = Location::Space(system);
+        unit.combat_dice = 1;
+        unit.combat_hits_on = 8;
+        unit.sustain = false;
+        state.units.insert(id, unit.clone());
+    }
+    let mut battle = Battle::space(&state, system, active).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 10002, false).unwrap();
+    battle.finish_space_round(&mut state, &board).unwrap();
+    game.record_combat_secrets(&state, &board, &battle);
+    assert_eq!(game.action_secret_window().unwrap().1, &["baf"]);
+}
+
 #[test]
 fn status_secrets_can_purge_fragments_or_use_a_promissory_note() {
     use ti4_core::{exploration, game::Card};

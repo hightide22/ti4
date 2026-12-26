@@ -693,6 +693,12 @@ pub struct Game {
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
+    #[serde(default)]
+    tactical_notes_at_start: BTreeSet<(Seat, Seat)>,
+    #[serde(default)]
+    pub(crate) combat_secret_scored: BTreeSet<Seat>,
+    #[serde(default)]
+    pub(crate) combat_secret_pending: BTreeSet<(Seat, String)>,
     public_deck: Vec<Card>,
     #[serde(default)]
     public_reserve: Vec<Card>,
@@ -853,6 +859,9 @@ impl Game {
             minister_peace_decision: None,
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
+            tactical_notes_at_start: BTreeSet::new(),
+            combat_secret_scored: BTreeSet::new(),
+            combat_secret_pending: BTreeSet::new(),
             public_deck: decks.public,
             public_reserve: Vec::new(),
             public_reserve_initialized: true,
@@ -1606,6 +1615,12 @@ impl Game {
         }
         let seat = self.turns.active();
         let mut activation = state.activate(board, seat, target)?;
+        self.tactical_notes_at_start = self
+            .notes
+            .iter()
+            .filter(|n| n.in_play && n.holder != n.owner)
+            .map(|n| (n.holder, n.owner))
+            .collect();
         let peace_owner =
             (0..self.players.len()).find(|&owner| self.agenda.owned_by("minister_peace", owner));
         if let Some(owner) = peace_owner {
@@ -2227,6 +2242,13 @@ impl Game {
             return;
         }
         if let Some(previous) = previous {
+            if state
+                .planet_owners
+                .keys()
+                .any(|(system, p)| p == planet && state.home_systems.contains(system))
+            {
+                self.open_action_secrets(&[(previous, "bam")]);
+            }
             state
                 .production
                 .exhausted
@@ -4832,11 +4854,15 @@ impl Game {
     }
 
     pub(crate) fn open_action_secrets(&mut self, events: &[(Seat, &str)]) {
-        if !self.action_secret_windows.is_empty() {
-            return;
-        }
         let mut by_seat = BTreeMap::<Seat, Vec<String>>::new();
         for &(seat, alias) in events {
+            if self
+                .action_secret_windows
+                .iter()
+                .any(|(s, aliases)| *s == seat && aliases.iter().any(|a| a == alias))
+            {
+                continue;
+            }
             if self.players.get(seat).is_some_and(|p| {
                 p.secrets.iter().any(|c| {
                     c.alias == alias
@@ -4865,7 +4891,20 @@ impl Game {
                 }
             }
         }
-        self.action_secret_windows = by_seat.into_iter().collect();
+        self.action_secret_windows.extend(by_seat);
+    }
+
+    pub(crate) fn open_combat_destruction_secret(&mut self, seat: Seat, alias: &str) {
+        if self.combat_secret_scored.contains(&seat)
+            || !self.players[seat]
+                .secrets
+                .iter()
+                .any(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+        {
+            return;
+        }
+        self.open_action_secrets(&[(seat, alias)]);
+        self.combat_secret_pending.insert((seat, alias.into()));
     }
 
     pub fn record_combat_secrets(
@@ -4902,6 +4941,11 @@ impl Game {
         }
         if let Outcome::Winner(side) = battle.outcome() {
             if let (Some(winner), Some(loser)) = (battle.owner(side), battle.owner(1 - side)) {
+                if state.active.is_some_and(|(actor, _)| actor == winner)
+                    && self.tactical_notes_at_start.contains(&(winner, loser))
+                {
+                    events.push((winner, "baf"));
+                }
                 if self
                     .players
                     .iter()
@@ -4934,6 +4978,7 @@ impl Game {
                 }
             }
         }
+        events.retain(|(seat, _)| !self.combat_secret_scored.contains(seat));
         self.open_action_secrets(&events);
     }
 
@@ -4950,7 +4995,10 @@ impl Game {
         if self.action_secret_windows.is_empty() {
             return Err("No action objective window");
         }
-        self.action_secret_windows.remove(0);
+        let (seat, aliases) = self.action_secret_windows.remove(0);
+        for alias in aliases {
+            self.combat_secret_pending.remove(&(seat, alias));
+        }
         Ok(())
     }
 
@@ -4970,6 +5018,9 @@ impl Game {
         if owner != seat || !aliases.iter().any(|a| a == alias) {
             return Err("Objective is not eligible");
         }
+        let combat_secret = self
+            .combat_secret_pending
+            .contains(&(seat, alias.to_owned()));
         if alias.starts_with("leak:") {
             if !self.can_score_public_home(state, board, seat)
                 || self.players[seat].scored_public.contains(alias)
@@ -5003,6 +5054,14 @@ impl Game {
             self.action_secret_windows[0].1.retain(|a| a != alias);
         } else {
             self.action_secret_windows.remove(0);
+        }
+        if combat_secret {
+            self.combat_secret_scored.insert(seat);
+            let pending = std::mem::take(&mut self.combat_secret_pending);
+            self.action_secret_windows.retain_mut(|(s, aliases)| {
+                aliases.retain(|a| !pending.contains(&(*s, a.clone())));
+                !aliases.is_empty()
+            });
         }
         if self.players[seat].points >= 10 {
             self.winner = Some(seat);
