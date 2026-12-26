@@ -592,6 +592,8 @@ pub struct Game {
     #[serde(default)]
     pub keleres_landing: Option<KeleresLanding>,
     #[serde(default)]
+    pub(crate) agency_supply_used: BTreeSet<Seat>,
+    #[serde(default)]
     pub(crate) unlocked_commanders: BTreeSet<Seat>,
     #[serde(default)]
     pub(crate) exhausted_agents: BTreeSet<Seat>,
@@ -762,6 +764,7 @@ impl Game {
             custodians: None,
             custodians_removed: false,
             keleres_landing: None,
+            agency_supply_used: BTreeSet::new(),
             unlocked_commanders: BTreeSet::new(),
             exhausted_agents: BTreeSet::new(),
             purged_heroes: BTreeSet::new(),
@@ -1437,6 +1440,7 @@ impl Game {
         if self.pending_resolution().is_some() {
             activation.lock_cancel();
         }
+        self.agency_supply_used.clear();
         Ok(activation)
     }
 
@@ -1751,7 +1755,7 @@ impl Game {
         next.effects.war_machine = card_index.is_some();
         let units = self.produce_order(&mut next, seat, activation.target(), order)?;
         self.resolve_prophecy_production(&mut next, seat, order)?;
-        self.record_production(&next, seat, activation.target(), &units);
+        self.record_production(&next, seat, activation.target(), &units, false);
         self.refresh_commanders(state);
         if let Some(index) = card_index {
             self.action_discard
@@ -1829,7 +1833,7 @@ impl Game {
         state.active = previous;
         let units = result?;
         self.resolve_prophecy_production(state, seat, order)?;
-        self.record_production(state, seat, system, &units);
+        self.record_production(state, seat, system, &units, false);
         self.queue_production_technologies(state, seat, system, false);
         self.refresh_commanders(state);
         Ok(())
@@ -2064,6 +2068,7 @@ impl Game {
         let owner = self.turns.active();
         self.turns
             .use_strategy(card, state.technology.has(owner, "fl"))?;
+        self.agency_supply_used.clear();
         let n = self.players.len();
         self.strategy = Some(Strategy {
             card,
@@ -2275,6 +2280,7 @@ impl Game {
         }
         let mut game = self.clone();
         let mut next = state.clone();
+        game.agency_supply_used.clear();
         game.refresh_commanders(&next);
         let seat = game.turns.active();
         let card = choice.action_card().map(str::to_owned);
@@ -3941,7 +3947,7 @@ impl Game {
                 let units = self.produce_order(state, seat, system, &order)?;
                 self.resolve_prophecy_production(state, seat, &order)?;
                 state.active = None;
-                self.record_production(state, seat, system, &units);
+                self.record_production(state, seat, system, &units, true);
                 self.spend_strategy_token(seat)?;
             }
             (7, Choice::Technology { research }) => {
@@ -4245,6 +4251,7 @@ impl Game {
     ) -> Result<(), &'static str> {
         let seat = self.turns.active();
         self.turns.end_turn()?;
+        self.agency_supply_used.clear();
         if state.technology.has(seat, "bs")
             && !state.technology.exhausted.contains(&(seat, "bs".into()))
         {

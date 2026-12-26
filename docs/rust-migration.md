@@ -135,6 +135,8 @@ Landing ground forces on a planet with Keleres mechs requires a separate influen
 
 Activating a system containing an opposing Keleres flagship requires 2 influence. The activation form and bots use the same payment validation.
 
+Agency Supply Network can resolve a different unit's production after a production step. The shared resolution validates the selected unit, its capacity and ground placement, and prevents a second use in the same action.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.

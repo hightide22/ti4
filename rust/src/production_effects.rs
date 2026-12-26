@@ -9,6 +9,112 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    /// A single unit's production value and placement area.
+    pub fn agency_source(
+        &self,
+        state: &TacticalState,
+        seat: Seat,
+        id: UnitId,
+    ) -> Option<(Hex, Option<String>, u16)> {
+        use crate::production::Production;
+        let unit = state.units.get(&id)?;
+        if unit.owner != seat {
+            return None;
+        }
+        let production = state
+            .production
+            .profiles
+            .get(&(seat, unit.kind))?
+            .production?;
+        let (system, planet) = match &unit.location {
+            Location::Space(h) if unit.kind == Kind::SpaceDock => (*h, None),
+            Location::Planet { system, planet }
+                if state.planet_owners.get(&(*system, planet.clone())) == Some(&seat) =>
+            {
+                (*system, Some(planet.clone()))
+            }
+            _ => return None,
+        };
+        if unit.kind == Kind::SpaceDock
+            && state.units.values().any(|u| {
+                u.owner != seat && u.kind.is_ship() && u.location == Location::Space(system)
+            })
+        {
+            return None;
+        }
+        let value = match production {
+            Production::Fixed(n) => n,
+            Production::PlanetPlus(n) => {
+                let key = (system, planet.clone()?);
+                state.production.resources.get(&key)?.saturating_add(n)
+            }
+        };
+        (value > 0).then_some((system, planet, value))
+    }
+
+    pub(crate) fn queue_agency_supply(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        system: Hex,
+        single_dock: bool,
+    ) {
+        if !state.technology.has(seat, "asn") || self.agency_supply_used.contains(&seat) {
+            return;
+        }
+        let mut original: Vec<_> = state
+            .units
+            .values()
+            .filter_map(|u| {
+                self.agency_source(state, seat, u.id)
+                    .filter(|(h, _, _)| *h == system && (!single_dock || u.kind == Kind::SpaceDock))
+                    .map(|_| u.id)
+            })
+            .collect();
+        if single_dock {
+            original.truncate(1);
+        }
+        let sources: Vec<_> = state
+            .units
+            .keys()
+            .copied()
+            .filter(|id| !original.contains(id) && self.agency_source(state, seat, *id).is_some())
+            .collect();
+        if !original.is_empty() && !sources.is_empty() {
+            self.resolutions
+                .push_back(ResolutionChoice::AgencySupply { seat, sources });
+        }
+    }
+
+    pub(crate) fn produce_agency_supply(
+        &mut self,
+        state: &mut TacticalState,
+        seat: Seat,
+        source: UnitId,
+        order: &crate::production::Order,
+    ) -> Result<(), &'static str> {
+        let (system, planet, capacity) = self
+            .agency_source(state, seat, source)
+            .ok_or("Production unit unavailable")?;
+        let count: u32 = order.units.values().map(|&n| u32::from(n)).sum();
+        if count == 0 || count > u32::from(capacity) {
+            return Err("Invalid production count for this unit");
+        }
+        if let Some(planet) = planet {
+            for kind in [Kind::Infantry, Kind::Mech] {
+                if order
+                    .ground_destinations(kind)
+                    .iter()
+                    .any(|p| p.as_ref() != Some(&planet))
+                {
+                    return Err("Ground forces must be placed on the production planet");
+                }
+            }
+        }
+        self.agency_supply_used.insert(seat);
+        self.produce_industry(state, seat, system, order)
+    }
+
     /// Assign a fire hit and resolve effects for any units it destroys.
     pub fn assign_fire_hit(
         &mut self,

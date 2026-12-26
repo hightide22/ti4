@@ -215,7 +215,18 @@ impl Bot {
                         ResolutionDecision::StrategySwap { own, other, theirs }
                     })
                 }
-                ResolutionChoice::MinisterIndustry { system, .. } => {
+                ResolutionChoice::AgencySupply { sources, .. } => sources
+                    .iter()
+                    .filter_map(|&source| {
+                        game.agency_source(state, seat, source)
+                            .map(|(_, _, value)| (value, source))
+                    })
+                    .max()
+                    .map_or(ResolutionDecision::Decline, |(_, source)| {
+                        ResolutionDecision::Unit(source)
+                    }),
+                ResolutionChoice::MinisterIndustry { system, .. }
+                | ResolutionChoice::AgencyProduction { system, .. } => {
                     let mut result = ResolutionDecision::Decline;
                     for kind in [Kind::Carrier, Kind::Destroyer, Kind::Infantry] {
                         let Some(profile) = state.production.profiles.get(&(seat, kind)) else {
@@ -225,20 +236,25 @@ impl Bot {
                             .saturating_sub(u16::from(state.production.sarween.contains(&seat)));
                         let pay = payment(state, seat, cost, false, &BTreeSet::new());
                         let planet = if kind == Kind::Infantry {
-                            state.units.values().find_map(|u| match &u.location {
-                                Location::Planet { system: h, planet }
-                                    if u.owner == seat
-                                        && h == system
-                                        && state
-                                            .production
-                                            .profiles
-                                            .get(&(seat, u.kind))
-                                            .is_some_and(|p| p.production.is_some()) =>
-                                {
-                                    Some(planet.clone())
-                                }
-                                _ => None,
-                            })
+                            if let ResolutionChoice::AgencyProduction { source, .. } = choice {
+                                game.agency_source(state, seat, *source)
+                                    .and_then(|(_, p, _)| p)
+                            } else {
+                                state.units.values().find_map(|u| match &u.location {
+                                    Location::Planet { system: h, planet }
+                                        if u.owner == seat
+                                            && h == system
+                                            && state
+                                                .production
+                                                .profiles
+                                                .get(&(seat, u.kind))
+                                                .is_some_and(|p| p.production.is_some()) =>
+                                    {
+                                        Some(planet.clone())
+                                    }
+                                    _ => None,
+                                })
+                            }
                         } else {
                             None
                         };

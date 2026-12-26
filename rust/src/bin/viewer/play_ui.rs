@@ -887,18 +887,52 @@ impl PlayUi {
                                 system.r
                             )
                         }
+                        ResolutionChoice::AgencySupply { sources, .. } => {
+                            for &source in sources {
+                                if let Some((system, planet, value)) =
+                                    game.agency_source(state, seat, source)
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "Produce at unit #{source} | {},{} | {} | {value}",
+                                            system.q,
+                                            system.r,
+                                            planet.as_deref().unwrap_or("space")
+                                        ),
+                                        Op::DirectiveUnit(source),
+                                    ));
+                                }
+                            }
+                            rows.push(row(
+                                "Decline Agency Supply Network",
+                                Op::DirectiveGain(None),
+                            ));
+                            format!("Seat {} | Agency Supply Network", seat + 1)
+                        }
                         ResolutionChoice::ArborecHero { system, .. }
+                        | ResolutionChoice::AgencyProduction { system, .. }
                         | ResolutionChoice::MinisterIndustry { system, .. }
                         | ResolutionChoice::MuaatProduction { system, .. } => {
-                            rows.push(row(
-                                format!(
-                                    "{} Ground in space",
-                                    mark(self.form.production.planet.is_none())
-                                ),
-                                Op::GroundSpace,
-                            ));
+                            let agency_planet = match choice {
+                                ResolutionChoice::AgencyProduction { source, .. } => game
+                                    .agency_source(state, seat, *source)
+                                    .and_then(|(_, p, _)| p),
+                                _ => None,
+                            };
+                            if agency_planet.is_none() {
+                                rows.push(row(
+                                    format!(
+                                        "{} Ground in space",
+                                        mark(self.form.production.planet.is_none())
+                                    ),
+                                    Op::GroundSpace,
+                                ));
+                            }
                             for ((h, p), &owner) in &state.planet_owners {
-                                if h == system && owner == seat {
+                                if h == system
+                                    && owner == seat
+                                    && agency_planet.as_ref().is_none_or(|planet| planet == p)
+                                {
                                     rows.push(row(
                                         format!(
                                             "{} Ground: {p}",
@@ -971,7 +1005,12 @@ impl PlayUi {
                             format!(
                                 "Seat {} | {} | {},{}",
                                 seat + 1,
-                                if matches!(choice, ResolutionChoice::MinisterIndustry { .. }) {
+                                if matches!(choice, ResolutionChoice::AgencyProduction { .. }) {
+                                    "Agency Supply Network"
+                                } else if matches!(
+                                    choice,
+                                    ResolutionChoice::MinisterIndustry { .. }
+                                ) {
                                     "Minister of Industry"
                                 } else if matches!(choice, ResolutionChoice::MuaatProduction { .. })
                                 {
@@ -4789,6 +4828,16 @@ impl PlayUi {
         }
         if game.pending_resolution().is_some() && !matches!(self.mode, Mode::Directive) {
             self.mode(Mode::Directive);
+            if let Some(ti4_core::resolution::ResolutionChoice::AgencyProduction {
+                seat,
+                source,
+                ..
+            }) = game.pending_resolution()
+            {
+                self.form.production.planet = game
+                    .agency_source(state, *seat, *source)
+                    .and_then(|(_, planet, _)| planet);
+            }
             if let Some(ti4_core::resolution::ResolutionChoice::RiderCommands { seat, count }) =
                 game.pending_resolution()
             {

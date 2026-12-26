@@ -220,6 +220,94 @@ fn keleres_flagship_requires_influence_to_activate_its_system() {
 }
 
 #[test]
+fn agency_supply_network_uses_a_different_production_unit_once_per_action() {
+    use ti4_core::{
+        production::Order,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let dock = state
+        .units
+        .values()
+        .find(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+        .unwrap()
+        .clone();
+    let Location::Planet { system: home, .. } = dock.location else {
+        panic!("Expected planet dock")
+    };
+    let (system, planet) = state
+        .production
+        .resources
+        .keys()
+        .find(|(h, _)| {
+            *h != home
+                && !state.units.values().any(|u| {
+                    u.owner != seat && u.kind.is_ship() && u.location == Location::Space(*h)
+                })
+        })
+        .unwrap()
+        .clone();
+    state.planet_owners.insert((system, planet.clone()), seat);
+    let mut second = dock.clone();
+    second.id = 99991;
+    second.location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.insert(second.id, second);
+    state
+        .technology
+        .owned
+        .entry(seat)
+        .or_default()
+        .insert("asn".into());
+    state.production.trade_goods.insert(seat, 20);
+    state.production.fleet_supply.insert(seat, 20);
+    let activation = game.activate(&mut state, &board, home).unwrap();
+    let order = Order {
+        units: [(Kind::Destroyer, 1)].into(),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    game.produce_tactical(&mut state, &activation, &order, None)
+        .unwrap();
+    let Some(ResolutionChoice::AgencySupply { sources, .. }) = game.pending_resolution() else {
+        panic!("Expected Agency Supply Network");
+    };
+    assert!(!sources.contains(&dock.id));
+    assert!(sources.contains(&99991));
+    assert!(game
+        .resolve_choice(&mut state, &board, seat, ResolutionDecision::Unit(dock.id))
+        .is_err());
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Unit(99991))
+        .unwrap();
+    let mut invalid = order.clone();
+    invalid.units.insert(Kind::Destroyer, 100);
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            seat,
+            ResolutionDecision::Produce(invalid)
+        )
+        .is_err());
+    let before = state.units.len();
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Produce(order))
+        .unwrap();
+    assert_eq!(state.units.len(), before + 1);
+    assert!(!matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::AgencySupply { .. })
+    ));
+    game.finish_tactical(&mut state, activation).unwrap();
+}
+
+#[test]
 fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
     use ti4_core::{
         agenda::Law,

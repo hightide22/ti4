@@ -1153,6 +1153,7 @@ impl Game {
         seat: Seat,
         system: Hex,
         units: &[u64],
+        single_dock: bool,
     ) {
         if self.players[seat].faction == "muaat"
             && units.iter().any(|id| {
@@ -1168,6 +1169,7 @@ impl Game {
         if !units.is_empty() {
             self.queue_commander_trade_good(seat, "titans");
             self.queue_production_technologies(state, seat, system, true);
+            self.queue_agency_supply(state, seat, system, single_dock);
         }
     }
 

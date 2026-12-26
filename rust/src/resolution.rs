@@ -27,6 +27,15 @@ pub enum ResolutionChoice {
         seat: Seat,
         system: Hex,
     },
+    AgencySupply {
+        seat: Seat,
+        sources: Vec<u64>,
+    },
+    AgencyProduction {
+        seat: Seat,
+        system: Hex,
+        source: u64,
+    },
     RemoveTokens {
         seat: Seat,
         remaining: u8,
@@ -235,6 +244,8 @@ impl ResolutionChoice {
             Self::ImperialArbiter { seat }
             | Self::MinisterWar { seat }
             | Self::MinisterIndustry { seat, .. }
+            | Self::AgencySupply { seat, .. }
+            | Self::AgencyProduction { seat, .. }
             | Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
@@ -438,6 +449,40 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::AgencySupply { sources, .. }, ResolutionDecision::Unit(source)) => {
+                if !sources.contains(&source)
+                    || game.agency_supply_used.contains(&seat)
+                    || !next.technology.has(seat, "asn")
+                {
+                    return Err("Agency Supply Network is unavailable");
+                }
+                let (system, _, _) = game
+                    .agency_source(&next, seat, source)
+                    .ok_or("Production unit unavailable")?;
+                game.resolutions.pop_front();
+                game.resolutions
+                    .push_front(ResolutionChoice::AgencyProduction {
+                        seat,
+                        system,
+                        source,
+                    });
+            }
+            (
+                ResolutionChoice::AgencyProduction { source, .. },
+                ResolutionDecision::Produce(order),
+            ) => {
+                if game.agency_supply_used.contains(&seat) || !next.technology.has(seat, "asn") {
+                    return Err("Agency Supply Network is unavailable");
+                }
+                game.produce_agency_supply(&mut next, seat, source, &order)?;
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::AgencySupply { .. } | ResolutionChoice::AgencyProduction { .. },
+                ResolutionDecision::Decline,
+            ) => {
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::MinisterIndustry { system, .. },
                 ResolutionDecision::Produce(order),

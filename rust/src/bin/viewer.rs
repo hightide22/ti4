@@ -225,6 +225,7 @@ async fn main() {
     let custodians_smoke = args.iter().any(|a| a == "--custodians-smoke-test");
     let keleres_landing_smoke = args.iter().any(|a| a == "--keleres-landing-smoke-test");
     let keleres_activation_smoke = args.iter().any(|a| a == "--keleres-activation-smoke-test");
+    let agency_supply_smoke = args.iter().any(|a| a == "--agency-supply-smoke-test");
     let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
@@ -399,6 +400,7 @@ async fn main() {
         || custodians_smoke
         || keleres_landing_smoke
         || keleres_activation_smoke
+        || agency_supply_smoke
         || indoctrination_smoke
         || research_card_smoke
         || scuttle_smoke
@@ -4534,6 +4536,68 @@ async fn main() {
                         } else {
                             "rust-agent-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if agency_supply_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Agency Supply smoke needs a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let seat = g.turns.active();
+                let source = tactical
+                    .units
+                    .values()
+                    .find(|u| u.owner == seat && u.kind == Kind::SpaceDock)
+                    .unwrap()
+                    .id;
+                tactical
+                    .technology
+                    .owned
+                    .entry(seat)
+                    .or_default()
+                    .insert("asn".into());
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::AgencySupply {
+                        seat,
+                        sources: vec![source],
+                    });
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 5 {
+                let g = game.as_mut().unwrap();
+                let (seat, source) = match g.pending_resolution().unwrap() {
+                    ti4_core::resolution::ResolutionChoice::AgencySupply { seat, sources } => {
+                        (*seat, sources[0])
+                    }
+                    _ => panic!("Expected Agency Supply source choice"),
+                };
+                g.resolve_choice(
+                    &mut tactical,
+                    &board,
+                    seat,
+                    ti4_core::resolution::ResolutionDecision::Unit(source),
+                )
+                .unwrap();
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-agency-supply-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);
