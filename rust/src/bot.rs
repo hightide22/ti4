@@ -188,6 +188,26 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::AgendaVoteCard { kind, .. } => {
+                    let amount = if *kind == crate::agenda::VoteCardKind::Bribery {
+                        state
+                            .production
+                            .trade_goods
+                            .get(&seat)
+                            .copied()
+                            .unwrap_or(0)
+                            .min(3)
+                    } else {
+                        5
+                    };
+                    ResolutionDecision::VoteCard(
+                        game.players[seat]
+                            .actions
+                            .iter()
+                            .find(|c| c.name == kind.name() && amount > 0)
+                            .map(|c| (c.alias.clone(), amount)),
+                    )
+                }
                 ResolutionChoice::ImperialArbiter { .. } => {
                     let own = game.turns.cards(seat).unwrap_or_default();
                     let current = own.iter().copied().min().unwrap_or(0);
@@ -721,7 +741,7 @@ impl Bot {
                 return Ok(false);
             }
             let target = game.pressure_targets(seat).into_iter().next();
-            game.resolve_pressure(seat, target)?;
+            game.resolve_pressure(state, seat, target)?;
             return Ok(true);
         }
         if let Some(seat) = game.pending_quash() {

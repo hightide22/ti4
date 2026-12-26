@@ -17,23 +17,41 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
-    PoliticalStability { seat: Seat },
-    Investments { placements: Vec<(u8, u8)> },
-    DiplomaticPressure { recipient: Seat, giver: Seat },
+    PoliticalStability {
+        seat: Seat,
+    },
+    Investments {
+        placements: Vec<(u8, u8)>,
+    },
+    DiplomaticPressure {
+        recipient: Seat,
+        giver: Seat,
+    },
+    AgendaVotes {
+        seat: Seat,
+        votes: u16,
+        goods: u16,
+        name: String,
+    },
 }
 
 impl ReactionEffect {
-    pub fn name(&self) -> &'static str {
+    pub fn name(&self) -> &str {
         match self {
             Self::PoliticalStability { .. } => "Political Stability",
             Self::Investments { .. } => "Manipulate Investments",
             Self::DiplomaticPressure { .. } => "Diplomatic Pressure",
+            Self::AgendaVotes { name, .. } => name,
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    AgendaVoteCard {
+        seat: Seat,
+        kind: crate::agenda::VoteCardKind,
+    },
     ImperialArbiter {
         seat: Seat,
     },
@@ -281,7 +299,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::ImperialArbiter { seat }
+            Self::AgendaVoteCard { seat, .. }
+            | Self::ImperialArbiter { seat }
             | Self::MinisterWar { seat }
             | Self::MinisterIndustry { seat, .. }
             | Self::AgencySupply { seat, .. }
@@ -346,6 +365,7 @@ impl ResolutionChoice {
 }
 
 pub enum ResolutionDecision {
+    VoteCard(Option<(String, u16)>),
     StrategySwap {
         own: u8,
         other: Seat,
@@ -412,7 +432,11 @@ impl ResolutionQueue {
 }
 
 impl Game {
-    fn apply_reaction(&mut self, effect: ReactionEffect) -> Result<(), &'static str> {
+    fn apply_reaction(
+        &mut self,
+        state: &mut TacticalState,
+        effect: ReactionEffect,
+    ) -> Result<(), &'static str> {
         match effect {
             ReactionEffect::PoliticalStability { seat } => self.turns.retain_strategy_cards(seat),
             ReactionEffect::Investments { placements } => {
@@ -428,12 +452,35 @@ impl Game {
                 });
                 Ok(())
             }
+            ReactionEffect::AgendaVotes {
+                seat, votes, goods, ..
+            } => {
+                let available = state
+                    .production
+                    .trade_goods
+                    .get(&seat)
+                    .copied()
+                    .unwrap_or(0);
+                if available < goods {
+                    return Err("Insufficient trade goods");
+                }
+                let vote = self
+                    .agenda
+                    .session
+                    .as_mut()
+                    .and_then(|s| s.votes.iter_mut().find(|v| v.seat == seat && v.votes > 0))
+                    .ok_or("No vote to increase")?;
+                vote.votes += u32::from(votes);
+                *state.production.trade_goods.entry(seat).or_default() -= goods;
+                Ok(())
+            }
         }
     }
 
     /// Open cancellation opportunities after a reaction card has been played.
     pub(crate) fn resolve_reaction(
         &mut self,
+        state: &mut TacticalState,
         actor: Seat,
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
@@ -458,7 +505,7 @@ impl Game {
                 });
             Ok(())
         } else {
-            self.apply_reaction(effect)
+            self.apply_reaction(state, effect)
         }
     }
 
@@ -546,6 +593,49 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::AgendaVoteCard { kind, .. }, ResolutionDecision::VoteCard(card)) => {
+                if let Some((alias, amount)) = card {
+                    let voted = game
+                        .agenda
+                        .session
+                        .as_ref()
+                        .is_some_and(|s| s.votes.iter().any(|v| v.seat == seat && v.votes > 0));
+                    let goods = if kind == crate::agenda::VoteCardKind::Bribery {
+                        amount
+                    } else {
+                        0
+                    };
+                    if !voted
+                        || game.agenda.single_vote()
+                        || !game.can_play_actions(seat)
+                        || !game.players[seat]
+                            .actions
+                            .iter()
+                            .any(|c| c.alias == alias && c.name == kind.name())
+                        || (kind == crate::agenda::VoteCardKind::Distinguished && amount != 5)
+                        || (kind == crate::agenda::VoteCardKind::Bribery
+                            && (amount == 0
+                                || goods
+                                    > next.production.trade_goods.get(&seat).copied().unwrap_or(0)))
+                    {
+                        return Err("Invalid additional votes");
+                    }
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::AgendaVotes {
+                            seat,
+                            votes: amount,
+                            goods,
+                            name: kind.name().into(),
+                        },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
             (
                 ResolutionChoice::CustodiaVigilia { .. },
                 ResolutionDecision::Allocation(allocation),
@@ -710,7 +800,11 @@ impl Game {
                     }
                     game.discard_played_action(seat, "investments")?;
                     game.resolutions.pop_front();
-                    game.resolve_reaction(seat, ReactionEffect::Investments { placements })?;
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::Investments { placements },
+                    )?;
                 }
             }
             (ResolutionChoice::PoliticalStability { .. }, ResolutionDecision::Place(play)) => {
@@ -722,7 +816,11 @@ impl Game {
                 }
                 game.resolutions.pop_front();
                 if play {
-                    game.resolve_reaction(seat, ReactionEffect::PoliticalStability { seat })?;
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::PoliticalStability { seat },
+                    )?;
                 }
             }
             (
@@ -748,7 +846,7 @@ impl Game {
                 } else {
                     game.resolutions.pop_front();
                     if remaining.is_empty() {
-                        game.apply_reaction(effect)?;
+                        game.apply_reaction(&mut next, effect)?;
                     } else {
                         let next_seat = remaining.remove(0);
                         game.resolutions
@@ -1600,8 +1698,18 @@ impl Game {
             _ => return Err("Invalid directive choice"),
         }
         if game.resolutions.is_empty() {
-            if let Some(number) = game.agenda.advance_after_resolution.take() {
-                game.finish_agenda(&mut next, board, number)?;
+            if game
+                .agenda
+                .session
+                .as_ref()
+                .is_some_and(|s| s.awaiting_vote_cards)
+            {
+                game.finish_agenda_votes(&mut next, board)?;
+            }
+            if game.resolutions.is_empty() {
+                if let Some(number) = game.agenda.advance_after_resolution.take() {
+                    game.finish_agenda(&mut next, board, number)?;
+                }
             }
         }
         game.refresh_commanders(&next);

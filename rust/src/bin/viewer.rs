@@ -212,6 +212,7 @@ async fn main() {
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let waylay_smoke = args.iter().any(|a| a == "--waylay-smoke-test");
     let rout_smoke = args.iter().any(|a| a == "--rout-smoke-test");
+    let vote_card_smoke = args.iter().any(|a| a == "--vote-card-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -331,6 +332,7 @@ async fn main() {
     if game_smoke
         || waylay_smoke
         || rout_smoke
+        || vote_card_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -5344,6 +5346,35 @@ async fn main() {
                 std::process::exit(0);
             }
         }
+        if vote_card_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Vote card smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "bribery".into(),
+                    name: "Bribery".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Agenda".into(),
+                    source: "base".into(),
+                });
+                tactical.production.trade_goods.insert(0, 3);
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::AgendaVoteCard {
+                        seat: 0,
+                        kind: ti4_core::agenda::VoteCardKind::Bribery,
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-vote-card-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
         if stability_smoke {
             frames += 1;
             if frames == 1 {
@@ -6256,6 +6287,7 @@ async fn main() {
                     number: 1,
                     order: vec![1, 2],
                     votes: vec![],
+                    awaiting_vote_cards: false,
                     tied: vec![],
                     pending_outcome: None,
                     prediction_decided: false,

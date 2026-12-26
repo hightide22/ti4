@@ -157,6 +157,7 @@ enum Op {
     DirectiveGrant(String),
     DirectiveResearch,
     DirectivePlace(bool),
+    VoteCard(Option<(String, u16)>),
     Investment(u8, i8),
     InvestmentSubmit(bool),
     DirectivePlayer(Seat),
@@ -909,6 +910,51 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::AgendaVoteCard { kind, .. } => {
+                            let amount = self.form.payment.goods;
+                            let available = state
+                                .production
+                                .trade_goods
+                                .get(&seat)
+                                .copied()
+                                .unwrap_or(0);
+                            if *kind == ti4_core::agenda::VoteCardKind::Bribery {
+                                rows.push(row(
+                                    format!("Trade goods + ({amount})"),
+                                    Op::Goods(0, 1),
+                                ));
+                                rows.push(row(
+                                    format!("Trade goods - ({amount})"),
+                                    Op::Goods(0, -1),
+                                ));
+                            }
+                            for card in game.players[seat]
+                                .actions
+                                .iter()
+                                .filter(|c| c.name == kind.name())
+                            {
+                                let votes = if *kind == ti4_core::agenda::VoteCardKind::Bribery {
+                                    amount
+                                } else {
+                                    5
+                                };
+                                if votes > 0
+                                    && (*kind != ti4_core::agenda::VoteCardKind::Bribery
+                                        || votes <= available)
+                                {
+                                    rows.push(row(
+                                        format!(
+                                            "Play {} for {votes} votes ({})",
+                                            kind.name(),
+                                            card.alias
+                                        ),
+                                        Op::VoteCard(Some((card.alias.clone(), votes))),
+                                    ));
+                                }
+                            }
+                            rows.push(row("Keep the card", Op::VoteCard(None)));
+                            format!("Seat {} | {}", seat + 1, kind.name())
+                        }
                         ResolutionChoice::RemoveExcessCargo { system, .. } => {
                             if let Some((_, ids)) = state.capacity_violation(seat) {
                                 for id in ids {
@@ -4686,6 +4732,19 @@ impl PlayUi {
                     }
                 }
             }
+            Op::VoteCard(card) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::VoteCard(card),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::DirectivePlace(place) => {
                 if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
                     match game.resolve_choice(
@@ -4721,7 +4780,7 @@ impl PlayUi {
             }
             Op::Pressure(target) => {
                 if let Some(seat) = game.pending_pressure() {
-                    match game.resolve_pressure(seat, target) {
+                    match game.resolve_pressure(state, seat, target) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),
                     }

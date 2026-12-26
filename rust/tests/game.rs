@@ -1,4 +1,126 @@
 mod common;
+
+#[test]
+fn vote_cards_resolve_before_tally_and_sabotage_preserves_trade_goods() {
+    use ti4_core::{
+        agenda::VoteCardKind,
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let agenda = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "mutiny")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![agenda.clone(), agenda];
+    enter_agenda(&board, &mut state, &mut game);
+    for p in &mut game.players {
+        p.actions.retain(|c| {
+            !matches!(
+                c.name.as_str(),
+                "Sabotage" | "Bribery" | "Distinguished Councilor"
+            )
+        });
+    }
+    let first = game.agenda.current(game.speaker).unwrap();
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Agenda".into(),
+        source: "base".into(),
+    };
+    game.players[first]
+        .actions
+        .push(card("distinguished", "Distinguished Councilor"));
+    game.players[first].actions.push(card("bribery", "Bribery"));
+    state.production.trade_goods.insert(first, 3);
+    let planet = |seat, state: &ti4_core::tactical::TacticalState| {
+        state
+            .planet_owners
+            .iter()
+            .find_map(|(key, &owner)| {
+                (owner == seat
+                    && state.production.influence.get(key).copied().unwrap_or(0) > 0
+                    && !state.production.exhausted.contains(&(seat, key.1.clone())))
+                .then(|| key.1.clone())
+            })
+            .unwrap()
+    };
+    let p = planet(first, &state);
+    game.cast_vote(&mut state, &board, first, Some("for"), &[p].into())
+        .unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::AgendaVoteCard { seat, kind: VoteCardKind::Distinguished }) if *seat == first)
+    );
+    let initial = game.agenda.session.as_ref().unwrap().votes[0].votes;
+    game.resolve_choice(
+        &mut state,
+        &board,
+        first,
+        ResolutionDecision::VoteCard(Some(("distinguished".into(), 5))),
+    )
+    .unwrap();
+    assert_eq!(
+        game.agenda.session.as_ref().unwrap().votes[0].votes,
+        initial + 5
+    );
+    while game.agenda.current(game.speaker).is_some() && game.pending_resolution().is_none() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &Default::default())
+            .unwrap();
+        if game.agenda.session.is_none() {
+            break;
+        }
+    }
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::AgendaVoteCard { seat, kind: VoteCardKind::Bribery }) if *seat == first)
+    );
+    let other = (first + 1) % game.players.len();
+    game.players[other]
+        .actions
+        .push(card("test_sabotage", "Sabotage"));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            first,
+            ResolutionDecision::VoteCard(Some(("bribery".into(), 3))),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            other,
+            ResolutionDecision::Sabotage(Some("test_sabotage".into())),
+        )
+        .unwrap();
+    assert_eq!(canceled_state.production.trade_goods[&first], 3);
+    game.resolve_choice(
+        &mut state,
+        &board,
+        first,
+        ResolutionDecision::VoteCard(Some(("bribery".into(), 3))),
+    )
+    .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        other,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    assert_eq!(state.production.trade_goods[&first], 0);
+}
 use std::path::PathBuf;
 use ti4_core::{
     board::Board,
@@ -48,6 +170,12 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "waylay"
                 | "rout"
                 | "rout2"
+                | "bribery"
+                | "bribery2"
+                | "bribery3"
+                | "bribery4"
+                | "distinguished"
+                | "distinguished2"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -742,10 +870,12 @@ fn diplomatic_pressure_chooses_a_note_and_can_be_sabotaged() {
         .actions
         .push(card("test_sabotage", "Sabotage"));
     assert_eq!(game.pending_pressure(), Some(0));
-    assert!(game.resolve_pressure(0, Some(0)).is_err());
+    assert!(game.resolve_pressure(&mut state, 0, Some(0)).is_err());
     let mut canceled = game.clone();
     let mut canceled_state = state.clone();
-    canceled.resolve_pressure(0, Some(1)).unwrap();
+    canceled
+        .resolve_pressure(&mut canceled_state, 0, Some(1))
+        .unwrap();
     canceled
         .resolve_choice(
             &mut canceled_state,
@@ -758,7 +888,7 @@ fn diplomatic_pressure_chooses_a_note_and_can_be_sabotaged() {
         canceled.pending_resolution(),
         Some(ResolutionChoice::GiveNote { .. })
     ));
-    game.resolve_pressure(0, Some(1)).unwrap();
+    game.resolve_pressure(&mut state, 0, Some(1)).unwrap();
     game.resolve_choice(&mut state, &board, 2, ResolutionDecision::Sabotage(None))
         .unwrap();
     assert!(matches!(

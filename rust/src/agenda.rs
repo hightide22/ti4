@@ -128,6 +128,21 @@ pub struct Vote {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VoteCardKind {
+    Distinguished,
+    Bribery,
+}
+
+impl VoteCardKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Distinguished => "Distinguished Councilor",
+            Self::Bribery => "Bribery",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RiderKind {
     Construction,
     Diplomacy,
@@ -170,6 +185,8 @@ pub struct Session {
     pub number: u8,
     pub order: Vec<Seat>,
     pub votes: Vec<Vote>,
+    #[serde(default)]
+    pub awaiting_vote_cards: bool,
     pub tied: Vec<String>,
     #[serde(default)]
     pub pending_outcome: Option<String>,
@@ -316,6 +333,7 @@ impl State {
             number,
             order,
             votes: Vec::new(),
+            awaiting_vote_cards: false,
             tied: Vec::new(),
             pending_outcome: None,
             prediction_decided: false,
@@ -1096,6 +1114,7 @@ impl Game {
 
     pub fn resolve_pressure(
         &mut self,
+        state: &mut TacticalState,
         seat: Seat,
         target: Option<Seat>,
     ) -> Result<(), &'static str> {
@@ -1120,6 +1139,7 @@ impl Game {
                 session.when_cursor = (index + 1) % session.reveal_order.len();
             }
             self.resolve_reaction(
+                state,
                 seat,
                 crate::resolution::ReactionEffect::DiplomaticPressure {
                     recipient: seat,
@@ -1831,7 +1851,72 @@ impl Game {
             outcome: outcome.map(str::to_owned),
             votes,
         });
-        if session.votes.len() == session.order.len() {
+        let complete = session.votes.len() == session.order.len();
+        let speaker_window =
+            seat == self.speaker || (complete && !session.order.contains(&self.speaker));
+        if votes > 0 {
+            self.queue_vote_card(seat, VoteCardKind::Distinguished, state);
+        }
+        if speaker_window {
+            let order = self.agenda.session.as_ref().unwrap().reveal_order.clone();
+            for voter in order {
+                let voted = self
+                    .agenda
+                    .session
+                    .as_ref()
+                    .unwrap()
+                    .votes
+                    .iter()
+                    .any(|v| v.seat == voter && v.votes > 0);
+                if voted {
+                    self.queue_vote_card(voter, VoteCardKind::Bribery, state);
+                }
+            }
+        }
+        if complete {
+            if !self.resolutions.is_empty() {
+                self.agenda.session.as_mut().unwrap().awaiting_vote_cards = true;
+            } else {
+                self.finish_agenda_votes(state, board)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn queue_vote_card(&mut self, seat: Seat, kind: VoteCardKind, state: &TacticalState) {
+        if self.agenda.single_vote()
+            || !self.can_play_actions(seat)
+            || !self.players[seat]
+                .actions
+                .iter()
+                .any(|c| c.name == kind.name())
+            || (kind == VoteCardKind::Bribery
+                && state
+                    .production
+                    .trade_goods
+                    .get(&seat)
+                    .copied()
+                    .unwrap_or(0)
+                    == 0)
+        {
+            return;
+        }
+        self.resolutions
+            .push_back(crate::resolution::ResolutionChoice::AgendaVoteCard { seat, kind });
+    }
+
+    pub(crate) fn finish_agenda_votes(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+    ) -> Result<(), &'static str> {
+        if self
+            .agenda
+            .session
+            .as_ref()
+            .is_some_and(|s| s.votes.len() == s.order.len())
+        {
+            self.agenda.session.as_mut().unwrap().awaiting_vote_cards = false;
             let mut tally: BTreeMap<String, u32> = self
                 .agenda_options(state)
                 .into_iter()
