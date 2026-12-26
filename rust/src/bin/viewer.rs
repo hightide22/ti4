@@ -282,6 +282,7 @@ async fn main() {
     let master_plan_smoke = args.iter().any(|a| a == "--master-plan-smoke-test");
     let courageous_smoke = args.iter().any(|a| a == "--courageous-smoke-test");
     let experimental_smoke = args.iter().any(|a| a == "--experimental-smoke-test");
+    let relic_smoke = args.iter().any(|a| a == "--relic-smoke-test");
     let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -454,6 +455,7 @@ async fn main() {
         || master_plan_smoke
         || courageous_smoke
         || experimental_smoke
+        || relic_smoke
         || minister_industry_smoke
         || invasion_smoke
         || component_smoke
@@ -5543,6 +5545,43 @@ async fn main() {
                         .join("rust-minister-industry-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if relic_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Relic smoke test needs a game");
+                let key = tactical
+                    .planet_info
+                    .iter()
+                    .find(|((h, _), p)| {
+                        !tactical.home_systems.contains(h) && !p.legendary && !p.blocked
+                    })
+                    .map(|(k, _)| k.clone())
+                    .unwrap();
+                tactical.planet_owners.insert(key, 0);
+                g.players[0].relics.push(ti4_core::game::Card {
+                    alias: "nanoforge".into(),
+                    name: "Nano-Forge".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::RelicPlanet {
+                        seat: 0,
+                        alias: "nanoforge".into(),
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-relic-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

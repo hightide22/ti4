@@ -49,6 +49,21 @@ pub fn decode(board: &Board, data: &str) -> Result<(Game, TacticalState), String
         .filter(|t| board.is_home_system(t.position))
         .map(|t| t.position)
         .collect();
+    if snapshot.tactical.home_owners.is_empty() {
+        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
+        homes.sort_by_key(|t| t.position);
+        for (seat, tile) in homes.into_iter().enumerate() {
+            let home = if tile.faction.as_deref() == Some("ghost") {
+                board
+                    .tiles()
+                    .find(|t| t.id == "51")
+                    .map_or(tile.position, |t| t.position)
+            } else {
+                tile.position
+            };
+            snapshot.tactical.home_owners.insert(home, seat);
+        }
+    }
     if snapshot.game.turns.phase() != &crate::turns::Phase::Status {
         snapshot.game.refresh_heroes(&mut snapshot.tactical);
     }

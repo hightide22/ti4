@@ -396,6 +396,9 @@ pub enum Choice {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Component {
+    RelicAction {
+        alias: String,
+    },
     TitansHero,
     ArborecHero,
     MuaatAgent,
@@ -694,6 +697,8 @@ pub struct Game {
     pub(crate) experimental_battlestations: Vec<(Hex, Seat, UnitId)>,
     #[serde(default)]
     pub(crate) courageous_results: Vec<(usize, u8)>,
+    #[serde(default)]
+    pub(crate) exhausted_relics: BTreeSet<(Seat, String)>,
     pub(crate) traded_with: BTreeSet<Seat>,
     #[serde(default)]
     action_secret_windows: Vec<(Seat, Vec<String>)>,
@@ -709,7 +714,7 @@ pub struct Game {
     #[serde(default)]
     public_reserve_initialized: bool,
     action_deck: Vec<Card>,
-    action_discard: Vec<Card>,
+    pub(crate) action_discard: Vec<Card>,
     relic_deck: Vec<Card>,
     secret_deck: Vec<Card>,
     #[serde(default)]
@@ -863,6 +868,7 @@ impl Game {
             minister_peace_decision: None,
             experimental_battlestations: Vec::new(),
             courageous_results: Vec::new(),
+            exhausted_relics: BTreeSet::new(),
             traded_with: BTreeSet::new(),
             action_secret_windows: Vec::new(),
             tactical_notes_at_start: BTreeSet::new(),
@@ -1055,7 +1061,8 @@ impl Game {
     pub(crate) fn draw_secret(&mut self, seat: Seat) {
         if let Some(card) = self.secret_deck.pop() {
             self.players[seat].secrets.push(card);
-            if self.players[seat].secrets.len() + self.players[seat].scored_secrets.len() > 3
+            if self.players[seat].secrets.len() + self.players[seat].scored_secrets.len()
+                > self.secret_limit(seat)
                 && !self.secret_discards.contains(&seat)
             {
                 self.secret_discards.push(seat);
@@ -1079,7 +1086,8 @@ impl Game {
             .ok_or("Choose an unscored secret objective")?;
         self.secret_deck.push(player.secrets.remove(index));
         Self::shuffle(&mut self.rng, &mut self.secret_deck);
-        if player.secrets.len() + player.scored_secrets.len() <= 3 {
+        let limit = 3 + usize::from(player.relics.iter().any(|c| c.alias == "obsidian"));
+        if player.secrets.len() + player.scored_secrets.len() <= limit {
             self.secret_discards.remove(0);
         }
         Ok(())
@@ -2248,6 +2256,12 @@ impl Game {
             return;
         }
         if let Some(previous) = previous {
+            let qualifying = state.planet_info.iter().any(|((system, p), info)| {
+                p == planet && (info.legendary || state.home_owners.get(system) == Some(&previous))
+            });
+            if qualifying {
+                self.transfer_shard(previous, seat);
+            }
             if state
                 .planet_owners
                 .keys()
@@ -2911,6 +2925,9 @@ impl Game {
             }
         }
         match choice {
+            Component::RelicAction { alias } => {
+                game.start_relic_action(&mut next, board, seat, &alias)?;
+            }
             Component::TitansHero => {
                 if !game.can_use_titans_hero(&next, seat) {
                     return Err("Ul the Progenitor unavailable");
@@ -5413,13 +5430,18 @@ impl Game {
 
     pub(crate) fn draw_relic(&mut self, seat: Seat) {
         if let Some(card) = self.relic_deck.pop() {
+            let alias = card.alias.clone();
             if card.alias == "shard" {
                 self.players[seat].points = self.players[seat].points.saturating_add(1);
             }
-            if card.alias == "obsidian" {
-                self.draw_secret(seat);
+            if card.alias == "dynamiscore" {
+                self.players[seat].commodity_limit =
+                    self.players[seat].commodity_limit.saturating_add(2);
             }
             self.players[seat].relics.push(card);
+            if alias == "obsidian" {
+                self.draw_secret(seat);
+            }
             if self.players[seat].points >= 10 {
                 self.winner = Some(seat);
             }
@@ -5788,6 +5810,7 @@ impl Game {
         self.refresh_commanders(state);
         self.refresh_heroes(state);
         self.exhausted_agents.clear();
+        self.exhausted_relics.clear();
         self.purged_heroes
             .extend(state.nomad_hero_active.iter().copied());
         state.nomad_hero_active.clear();

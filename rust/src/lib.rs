@@ -13,6 +13,7 @@ pub mod objectives;
 pub mod production;
 pub mod production_effects;
 pub mod promissory;
+pub mod relics;
 pub mod relocation;
 pub mod resolution;
 pub mod save;

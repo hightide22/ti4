@@ -777,6 +777,19 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::RelicPlanet { alias, .. } => game
+                    .relic_planets(state, board, seat, alias)
+                    .into_iter()
+                    .next()
+                    .map_or(ResolutionDecision::Decline, |(h, p)| {
+                        ResolutionDecision::Planet(h, p)
+                    }),
+                ResolutionChoice::RelicCodex { .. } => game
+                    .codex_cards()
+                    .first()
+                    .map_or(ResolutionDecision::Decline, |c| {
+                        ResolutionDecision::Grant(c.alias.clone())
+                    }),
                 ResolutionChoice::ExperimentalBattlestation { docks, .. } => docks
                     .first()
                     .copied()
@@ -1869,6 +1882,11 @@ impl Bot {
                     .find(|&c| !game.turns.used(seat, c));
                 if let Some(card) = card {
                     game.start_strategy(state, card)?;
+                } else if let Some(alias) =
+                    game.relic_actions(state, board, seat).into_iter().next()
+                {
+                    game.component(state, board, Component::RelicAction { alias })?;
+                    return Ok(true);
                 } else if let Some(choice) = fabrication(game, state, seat) {
                     game.component(state, board, choice)?;
                 } else if !self.produce(game, state, board, seat)? {

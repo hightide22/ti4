@@ -127,6 +127,14 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    RelicPlanet {
+        seat: Seat,
+        alias: String,
+    },
+    RelicCodex {
+        seat: Seat,
+        remaining: u8,
+    },
     ExperimentalBattlestation {
         seat: Seat,
         system: Hex,
@@ -485,7 +493,9 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::ExperimentalBattlestation { seat, .. }
+            Self::RelicPlanet { seat, .. }
+            | Self::RelicCodex { seat, .. }
+            | Self::ExperimentalBattlestation { seat, .. }
             | Self::MasterPlan { seat }
             | Self::MasterPlanSabotage { seat, .. }
             | Self::MinisterPeace { seat }
@@ -1012,6 +1022,29 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::RelicPlanet { alias, .. },
+                ResolutionDecision::Planet(system, planet),
+            ) => {
+                game.resolve_relic_planet(&mut next, board, seat, &alias, system, planet)?;
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::RelicCodex { remaining, .. }, ResolutionDecision::Grant(alias)) => {
+                game.recover_codex_card(seat, &alias)?;
+                game.resolutions.pop_front();
+                if remaining > 1 && !game.codex_cards().is_empty() {
+                    game.resolutions.push_front(ResolutionChoice::RelicCodex {
+                        seat,
+                        remaining: remaining - 1,
+                    });
+                } else {
+                    game.queue_action_limit(seat);
+                }
+            }
+            (ResolutionChoice::RelicCodex { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+                game.queue_action_limit(seat);
+            }
             (
                 ResolutionChoice::ExperimentalBattlestation { system, docks, .. },
                 ResolutionDecision::Unit(dock),

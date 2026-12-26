@@ -234,6 +234,194 @@ fn experimental_battlestation_uses_an_adjacent_dock_and_can_be_sabotaged() {
 }
 
 #[test]
+fn relics_apply_draw_effects_and_shard_changes_control() {
+    use ti4_core::{
+        exploration,
+        game::Decks,
+        tactical::{Kind, Location},
+    };
+    let Some((board, initial, _)) = setup() else {
+        return;
+    };
+    let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("assets/source/asyncti4/src/main/resources");
+    for alias in ["dynamiscore", "obsidian", "shard"] {
+        let mut decks = Decks::load(&resources).unwrap();
+        decks.relics.retain(|c| c.alias == alias);
+        assert_eq!(decks.relics.len(), 1);
+        let mut state = initial.clone();
+        let mut game = Game::new(load_players(&board, &resources).unwrap(), 0, decks, 42).unwrap();
+        draft(&mut game);
+        let seat = game.turns.active();
+        let old_limit = game.players[seat].commodity_limit;
+        game.exploration.fragments.insert(
+            seat,
+            (0..3)
+                .map(|i| exploration::Card {
+                    id: format!("frag{i}"),
+                    name: "Fragment".into(),
+                    trait_name: "CULTURAL".into(),
+                    resolution: String::new(),
+                    text: String::new(),
+                })
+                .collect(),
+        );
+        game.purge_fragments(&state, &[0, 1, 2]).unwrap();
+        assert!(game.has_relic(seat, alias));
+        if alias == "dynamiscore" {
+            assert_eq!(game.players[seat].commodity_limit, old_limit + 2);
+        } else if alias == "obsidian" {
+            assert_eq!(
+                game.players[seat].secrets.len() + game.players[seat].scored_secrets.len(),
+                2
+            );
+            assert!(game.pending_secret_discard().is_none());
+        } else {
+            let enemy = (seat + 1) % game.players.len();
+            let shard = game.players[seat].relics.pop().unwrap();
+            game.players[seat].points -= 1;
+            game.players[enemy].relics.push(shard);
+            game.players[enemy].points += 1;
+            for p in &mut game.players {
+                p.actions.clear();
+            }
+            game.end_turn(&mut state).unwrap();
+            while game.turns.active() != seat {
+                game.turns.complete_action(false).unwrap();
+                game.end_turn(&mut state).unwrap();
+            }
+            let (&system, _) = state.home_owners.iter().find(|(_, &s)| s == seat).unwrap();
+            let (home, planet) = state
+                .planet_owners
+                .iter()
+                .find(|((h, _), &s)| s == enemy && state.home_owners.get(h) == Some(&enemy))
+                .map(|((h, p), _)| (*h, p.clone()))
+                .unwrap();
+            assert_ne!(system, home);
+            let mut infantry = state
+                .units
+                .values()
+                .find(|u| u.kind == Kind::Infantry)
+                .unwrap()
+                .clone();
+            state.units.retain(|_, u| {
+                u.location
+                    != (Location::Planet {
+                        system: home,
+                        planet: planet.clone(),
+                    })
+            });
+            infantry.id = 99000;
+            infantry.owner = seat;
+            infantry.location = Location::Planet {
+                system: home,
+                planet: planet.clone(),
+            };
+            state.units.insert(infantry.id, infantry);
+            let activation = game.activate(&mut state, &board, home).unwrap();
+            game.claim_planet(&mut state, &activation, &planet).unwrap();
+            assert!(game.has_relic(seat, "shard"));
+            assert!(!game.has_relic(enemy, "shard"));
+        }
+    }
+}
+
+#[test]
+fn relic_component_actions_validate_targets_and_apply_effects() {
+    use ti4_core::{
+        game::Component,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, initial, original)) = setup() else {
+        return;
+    };
+    for alias in ["dynamiscore", "nanoforge", "stellarconverter"] {
+        let mut state = initial.clone();
+        let mut game = original.clone();
+        draft(&mut game);
+        let seat = game.turns.active();
+        let mut relic = action_test_card(alias);
+        relic.name = alias.into();
+        game.players[seat].relics.push(relic);
+        let target = if alias == "nanoforge" {
+            let target = state
+                .planet_info
+                .iter()
+                .find(|((h, _), p)| !state.home_systems.contains(h) && !p.legendary && !p.blocked)
+                .map(|(k, _)| k.clone())
+                .unwrap();
+            state.planet_owners.insert(target.clone(), seat);
+            Some(target)
+        } else if alias == "stellarconverter" {
+            let target = state
+                .planet_info
+                .iter()
+                .find(|((h, p), info)| {
+                    !state.home_systems.contains(h) && !info.legendary && !info.blocked && p != "mr"
+                })
+                .map(|(k, _)| k.clone())
+                .unwrap();
+            let adjacent = board.neighbors(target.0).next().unwrap().position;
+            let mut ship = state
+                .units
+                .values()
+                .find(|u| u.kind == ti4_core::tactical::Kind::Dreadnought)
+                .unwrap()
+                .clone();
+            ship.id = 99000;
+            ship.owner = seat;
+            ship.location = ti4_core::tactical::Location::Space(adjacent);
+            state.units.insert(ship.id, ship);
+            Some(target)
+        } else {
+            None
+        };
+        let goods = state
+            .production
+            .trade_goods
+            .get(&seat)
+            .copied()
+            .unwrap_or(0);
+        game.component(
+            &mut state,
+            &board,
+            Component::RelicAction {
+                alias: alias.into(),
+            },
+        )
+        .unwrap();
+        if let Some((system, planet)) = target {
+            assert!(matches!(
+                game.pending_resolution(),
+                Some(ResolutionChoice::RelicPlanet { .. })
+            ));
+            game.resolve_choice(
+                &mut state,
+                &board,
+                seat,
+                ResolutionDecision::Planet(system, planet.clone()),
+            )
+            .unwrap();
+            let info = &state.planet_info[&(system, planet.clone())];
+            if alias == "nanoforge" {
+                assert!(info.legendary);
+            } else {
+                assert!(info.blocked);
+                assert!(!state.planet_owners.contains_key(&(system, planet)));
+            }
+        } else {
+            assert_eq!(
+                state.production.trade_goods[&seat],
+                goods + u16::from(game.players[seat].commodity_limit)
+            );
+        }
+        assert!(!game.has_relic(seat, alias));
+    }
+}
+
+#[test]
 fn fire_destruction_opens_the_matching_secret_objectives() {
     use ti4_core::{
         fire::FireWindow,

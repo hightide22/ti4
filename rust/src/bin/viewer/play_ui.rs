@@ -926,6 +926,27 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::RelicPlanet { alias, .. } => {
+                            for (system, planet) in game.relic_planets(state, board, seat, alias) {
+                                rows.push(row(
+                                    format!("Choose {planet}"),
+                                    Op::DirectivePlanet(system, planet),
+                                ));
+                            }
+                            let name = game.players[seat].relics.iter().find(|c| c.alias == *alias)
+                                .map_or(alias.as_str(), |c| c.name.as_str());
+                            format!("Seat {} | {name}", seat + 1)
+                        }
+                        ResolutionChoice::RelicCodex { remaining, .. } => {
+                            for card in game.codex_cards() {
+                                rows.push(row(
+                                    format!("Take {}", card.name),
+                                    Op::DirectiveGrant(card.alias.clone()),
+                                ));
+                            }
+                            rows.push(row("Finish taking cards", Op::DirectiveDecline));
+                            format!("Seat {} | The Codex | Up to {remaining} cards", seat + 1)
+                        }
                         ResolutionChoice::ExperimentalBattlestation { docks, .. } => {
                             for id in docks {
                                 rows.push(row(
@@ -2548,6 +2569,14 @@ impl PlayUi {
                 {
                     rows.push(row("Fabrication", Op::Component("fabrication".into())));
                 }
+                for alias in game.relic_actions(state, board, seat) {
+                    let name = game.players[seat]
+                        .relics
+                        .iter()
+                        .find(|c| c.alias == alias)
+                        .map_or(alias.as_str(), |c| c.name.as_str());
+                    rows.push(row(name, Op::Component(format!("relic:{alias}"))));
+                }
                 for card in game.players[seat]
                     .actions
                     .iter()
@@ -3448,6 +3477,15 @@ impl PlayUi {
                     .iter()
                     .find(|c| &c.alias == id)
                     .map(|c| c.name.as_str())
+                    .or_else(|| {
+                        id.strip_prefix("relic:").and_then(|alias| {
+                            game.players[seat]
+                                .relics
+                                .iter()
+                                .find(|c| c.alias == alias)
+                                .map(|c| c.name.as_str())
+                        })
+                    })
                     .unwrap_or(match id.as_str() {
                         "stall" => "Stall Tactics",
                         "orbital" => "Orbital Drop",
@@ -4217,6 +4255,9 @@ impl PlayUi {
                     .find(|c| c.alias == id)
                     .map(|c| c.name.as_str());
                 let choice = match id.as_str() {
+                    _ if id.starts_with("relic:") => Some(Component::RelicAction {
+                        alias: id.trim_start_matches("relic:").into(),
+                    }),
                     "keleres_harka" => Some(Component::KeleresHarkaHero),
                     "naalu_hero" => Some(Component::NaaluHero),
                     "winnu_hero" => self.form.winnu_card.map(|card| Component::WinnuHero {

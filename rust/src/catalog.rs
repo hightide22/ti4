@@ -470,6 +470,7 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
             tile.position
         };
         let system = &systems[&home];
+        state.home_owners.insert(home, seat);
         for planet in &system.planets {
             state.planet_owners.insert((home, planet.clone()), seat);
         }
