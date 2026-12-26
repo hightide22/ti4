@@ -210,6 +210,7 @@ async fn main() {
     let mentak_agent_smoke = args.iter().any(|a| a == "--mentak-agent-smoke-test");
     let umbat_smoke = args.iter().any(|a| a == "--umbat-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
+    let waylay_smoke = args.iter().any(|a| a == "--waylay-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -327,6 +328,7 @@ async fn main() {
         )
     };
     if game_smoke
+        || waylay_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -2939,7 +2941,7 @@ async fn main() {
             } else if b.ambush_side().is_some() {
                 "Ambush | Click up to 2 cruisers or destroyers | R: roll | D: decline"
             } else if b.barrage_pending() {
-                "R: roll anti-fighter barrage"
+                "R: roll anti-fighter barrage | K: cards"
             } else if b.sustain_reaction().is_some() {
                 "K: Direct Hit | D: continue"
             } else if b.retreat_stage().is_some() {
@@ -5565,6 +5567,52 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data()
                     .export_png(&directory.join("rust-bombard-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if waylay_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Waylay smoke test needs a game");
+                for card in [1, 2, 3, 4, 6, 5] {
+                    g.pick(card).unwrap();
+                }
+                play = play_ui::PlayUi::default();
+                let system = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Destroyer)
+                    .expect("Waylay smoke test needs a destroyer")
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                for (id, owner) in [(10000, 0), (10001, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.location = Location::Space(system);
+                    tactical.units.insert(id, ship.clone());
+                }
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "waylay".into(),
+                    name: "Waylay".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                let b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                assert!(b.clone().card_effect(0, "Waylay").is_ok());
+                battle = Some(b);
+                combat_menu = true;
+                human = None;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-waylay-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

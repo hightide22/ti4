@@ -81,6 +81,7 @@ pub struct Battle {
     fighters: std::collections::BTreeSet<UnitId>,
     barrage: [Vec<(UnitId, Ability)>; 2],
     barrage_pending: bool,
+    barrage_all_ships: [bool; 2],
     ambush_side: Option<usize>,
     ambush_units: BTreeMap<UnitId, u8>,
     harrow_weapons: BTreeMap<UnitId, Ability>,
@@ -340,6 +341,7 @@ impl Battle {
             fighters: Default::default(),
             barrage: Default::default(),
             barrage_pending: false,
+            barrage_all_ships: [false; 2],
             ambush_side: None,
             ambush_units: BTreeMap::new(),
             harrow_weapons: BTreeMap::new(),
@@ -1422,7 +1424,7 @@ impl Battle {
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
             || self.ambush_side.is_some()
-            || (self.barrage_pending() && self.pending == [0; 2] && self.last_sustain.is_none())
+            || (self.barrage_pending() && name != "Waylay")
             || (self.space_rolls.is_some() && self.munitions.iter().any(|&v| v))
             || self.outcome() != Outcome::Ongoing
         {
@@ -1435,6 +1437,9 @@ impl Battle {
             return Err("Resolve the sustain reaction first");
         }
         match name {
+            "Waylay" if self.barrage_pending() && self.barrage_dice(side) > 0 => {
+                self.barrage_all_ships[side] = true;
+            }
             "Morale Boost" if self.pending == [0, 0] => self.bonus[side] += 1,
             "Fighter Prototype" if self.space && self.round == 0 && self.pending == [0, 0] => {
                 self.fighter_bonus[side] += 2
@@ -1664,7 +1669,7 @@ impl Battle {
             .unwrap_or(0)
     }
 
-    /// Both sides roll before either side's fighters are removed.
+    /// Both sides roll before casualties are resolved.
     pub fn roll_barrage(&mut self, dice: [&[u8]; 2]) -> Result<[u32; 2], &'static str> {
         if !self.barrage_pending() {
             return Err("Barrage is not available");
@@ -1689,6 +1694,10 @@ impl Battle {
             }
         }
         for side in 0..2 {
+            if self.barrage_all_ships[1 - side] {
+                self.pending[side] = hits[1 - side].min(self.hit_points(side));
+                continue;
+            }
             let targets: Vec<_> = self.sides[side]
                 .keys()
                 .filter(|id| self.fighters.contains(id))

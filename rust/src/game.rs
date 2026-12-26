@@ -217,6 +217,7 @@ const ACTION_DECK: &[&str] = &[
     "probe",
     "seize",
     "jamming",
+    "waylay",
     "const_rider",
     "diplo_rider",
     "imp_rider",

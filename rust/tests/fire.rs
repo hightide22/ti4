@@ -171,6 +171,43 @@ fn barrage_is_simultaneous_and_validates_dice() {
 }
 
 #[test]
+fn waylay_assigns_barrage_hits_to_any_ship_and_only_before_the_roll() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
+    for (id, owner, kind) in [
+        (1, 0, Kind::Destroyer),
+        (2, 1, Kind::Cruiser),
+        (3, 1, Kind::Fighter),
+    ] {
+        state
+            .units
+            .insert(id, unit(id, owner, kind, Location::Space(h)));
+    }
+    state.production.profiles.insert(
+        (0, Kind::Destroyer),
+        profile(
+            Some(Ability {
+                hits_on: 9,
+                dice: 2,
+            }),
+            None,
+            false,
+        ),
+    );
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert!(battle.card_effect(1, "Waylay").is_err());
+    battle.card_effect(0, "Waylay").unwrap();
+    assert!(battle.card_effect(0, "Waylay").is_err());
+    assert_eq!(battle.roll_barrage([&[10, 10], &[]]).unwrap(), [2, 0]);
+    assert_eq!(battle.pending(1), Some(2));
+    assert!(battle.side(1).unwrap().contains_key(&3));
+    battle.assign_hit(1, 2, false).unwrap();
+    battle.assign_hit(1, 3, false).unwrap();
+    assert_eq!(battle.pending(1), Some(0));
+    assert!(battle.card_effect(0, "Waylay").is_err());
+}
+
+#[test]
 fn deep_cannon_uses_tech_and_assigns_sustain() {
     let board =
         Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"}]}"#).unwrap();
