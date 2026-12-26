@@ -5447,6 +5447,96 @@ fn veto_replaces_the_agenda_and_returns_political_secrets() {
 }
 
 #[test]
+fn wormhole_research_resolves_research_before_destroying_only_alpha_and_beta_ships() {
+    use ti4_core::{
+        hex::Hex,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location, Terrain},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "wormhole_research")
+        .unwrap()
+        .clone();
+    game.agenda.deck.push(card);
+    enter_agenda(&board, &mut state, &mut game);
+    let alpha = Hex { q: 10, r: 0 };
+    let gamma = Hex { q: 11, r: 0 };
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state.units.clear();
+    state.terrain.insert(
+        alpha,
+        Terrain {
+            wormholes: ["ALPHA".into()].into(),
+            ..Default::default()
+        },
+    );
+    state.terrain.insert(
+        gamma,
+        Terrain {
+            wormholes: ["GAMMA".into()].into(),
+            ..Default::default()
+        },
+    );
+    ship.id = 90000;
+    ship.owner = 0;
+    ship.location = Location::Space(alpha);
+    state.units.insert(ship.id, ship.clone());
+    ship.id = 90001;
+    ship.owner = 1;
+    ship.location = Location::Space(gamma);
+    state.units.insert(ship.id, ship.clone());
+    ship.id = 90002;
+    ship.kind = Kind::Infantry;
+    ship.location = Location::Cargo { carrier: 90000 };
+    state.units.insert(ship.id, ship);
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(key, owner)| {
+                **owner == seat && state.production.influence.get(*key).copied().unwrap_or(0) > 0
+            })
+            .unwrap()
+            .0
+             .1
+            .clone();
+        game.cast_vote(&mut state, &board, seat, Some("for"), &[planet].into())
+            .unwrap();
+    }
+    let mut researchers = Vec::new();
+    while let Some(ResolutionChoice::FreeResearch { seat, .. }) = game.pending_resolution() {
+        let seat = *seat;
+        researchers.push(seat);
+        game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Decline)
+            .unwrap();
+    }
+    researchers.sort();
+    assert_eq!(researchers, vec![0, 1]);
+    assert!(state.units.contains_key(&90000));
+    let Some(ResolutionChoice::WormholeCleanup { seat }) = game.pending_resolution() else {
+        panic!("Expected cleanup")
+    };
+    let seat = *seat;
+    game.resolve_choice(&mut state, &board, seat, ResolutionDecision::Place(true))
+        .unwrap();
+    assert!(!state.units.contains_key(&90000));
+    assert!(!state.units.contains_key(&90002));
+    assert!(state.units.contains_key(&90001));
+}
+
+#[test]
 fn hacan_hero_waives_only_cost_and_is_purged_after_valid_production() {
     use ti4_core::{production::Order, tactical::Kind};
     let Some((board, mut state, mut game)) = setup() else {

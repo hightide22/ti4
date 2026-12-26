@@ -1593,6 +1593,10 @@ impl PlayUi {
                             rows.push(row("Decline", Op::DirectivePlace(false)));
                             format!("Seat {} | Acamar for seat {}", seat + 1, target + 1)
                         }
+                        ResolutionChoice::WormholeCleanup { .. } => {
+                            rows.push(row("Resolve ship destruction", Op::DirectivePlace(true)));
+                            format!("Wormhole Research | Resolve remaining effect")
+                        }
                         ResolutionChoice::InsiderInformation { cards, .. } => {
                             for card in cards {
                                 rows.push(row(card.name.clone(), Op::ReadOnly));

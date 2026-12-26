@@ -77,6 +77,7 @@ const SUPPORTED: &[&str] = &[
     "artifact",
     "redistribution",
     "classified",
+    "wormhole_research",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -1829,6 +1830,58 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "wormhole_research" => {
+                if outcome == "for" {
+                    let order = if session.reveal_order.is_empty() {
+                        (0..self.players.len())
+                            .map(|i| (self.speaker + i) % self.players.len())
+                            .collect()
+                    } else {
+                        session.reveal_order.clone()
+                    };
+                    for seat in order {
+                        let has_ship = state.units.values().any(|u| {
+                            u.owner == seat
+                                && u.kind.is_ship()
+                                && match u.location {
+                                    Location::Space(h) => state
+                                        .terrain
+                                        .get(&h)
+                                        .is_some_and(|t| !t.wormholes.is_empty()),
+                                    _ => false,
+                                }
+                        });
+                        if has_ship
+                            && state
+                                .technology
+                                .factions
+                                .get(&seat)
+                                .is_some_and(|f| f != "nekro")
+                            && state.find_research_plan(seat).is_some()
+                        {
+                            self.resolutions
+                                .push_back(ResolutionChoice::FreeResearch { seat, remaining: 1 });
+                        }
+                    }
+                    self.resolutions
+                        .push_back(ResolutionChoice::WormholeCleanup { seat: self.speaker });
+                } else {
+                    for vote in &session.votes {
+                        if vote.outcome.as_deref() == Some("against") {
+                            let seat = vote.seat;
+                            let available = u16::from(*state.reserves.get(&seat).unwrap_or(&0))
+                                + *state.production.fleet_supply.get(&seat).unwrap_or(&0)
+                                + u16::from(self.players[seat].strategic);
+                            if available > 0 {
+                                self.resolutions.push_back(ResolutionChoice::RemoveTokens {
+                                    seat,
+                                    remaining: 1,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
             "classified" => {
                 let secret = outcome
                     .strip_prefix("secret:")

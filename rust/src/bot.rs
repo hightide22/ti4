@@ -447,6 +447,7 @@ impl Bot {
                 ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Summit { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::EmpyreanAgent { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::WormholeCleanup { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::InsiderInformation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::RiderCommands { count, .. } => {
                     ResolutionDecision::Allocation(crate::game::Allocation {

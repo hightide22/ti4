@@ -75,6 +75,9 @@ pub enum ResolutionChoice {
         seat: Seat,
         remaining: u8,
     },
+    WormholeCleanup {
+        seat: Seat,
+    },
     DestroyInSystem {
         seat: Seat,
         system: Hex,
@@ -233,6 +236,7 @@ impl ResolutionChoice {
             | Self::Summit { seat }
             | Self::InsiderInformation { seat, .. }
             | Self::FreeResearch { seat, .. }
+            | Self::WormholeCleanup { seat }
             | Self::DestroyInSystem { seat, .. }
             | Self::RedistributionChoose { seat, .. }
             | Self::RedistributionPlace { seat, .. }
@@ -416,6 +420,18 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (ResolutionChoice::WormholeCleanup { .. }, ResolutionDecision::Place(true)) => {
+                let destroyed: Vec<_> = next.units.values().filter(|u| {
+                    matches!(u.location, Location::Space(h) if next.terrain.get(&h).is_some_and(|t| t.wormholes.contains("ALPHA") || t.wormholes.contains("BETA")))
+                        && u.kind.is_ship()
+                }).cloned().collect();
+                let ships: std::collections::BTreeSet<_> = destroyed.iter().map(|u| u.id).collect();
+                next.units.retain(|id, u| !ships.contains(id) && !matches!(u.location, Location::Cargo { carrier } if ships.contains(&carrier)));
+                for unit in &destroyed {
+                    game.record_destroyed_unit(&mut next, unit);
+                }
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::InsiderInformation { .. }, ResolutionDecision::Place(true)) => {
                 game.resolutions.pop_front();
             }

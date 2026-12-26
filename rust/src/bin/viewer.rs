@@ -234,6 +234,7 @@ async fn main() {
     let summit_smoke = args.iter().any(|a| a == "--summit-smoke-test");
     let insider_smoke = args.iter().any(|a| a == "--insider-smoke-test");
     let acamar_smoke = args.iter().any(|a| a == "--acamar-smoke-test");
+    let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -378,6 +379,7 @@ async fn main() {
         || summit_smoke
         || insider_smoke
         || acamar_smoke
+        || wormhole_research_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -4979,6 +4981,28 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if wormhole_research_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Wormhole Research smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::WormholeCleanup { seat: 0 });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-wormhole-research-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }
