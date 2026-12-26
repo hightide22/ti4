@@ -17,6 +17,10 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    DeadlyPlot {
+        seat: Seat,
+        remaining: Vec<Seat>,
+    },
     Parley,
     GhostSquad {
         seat: Seat,
@@ -72,6 +76,7 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::DeadlyPlot { .. } => "Deadly Plot",
             Self::Parley => "Parley",
             Self::GhostSquad { .. } => "Ghost Squad",
             Self::LegalText {
@@ -95,6 +100,10 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    DeadlyPlot {
+        seat: Seat,
+        remaining: Vec<Seat>,
+    },
     Parley {
         seat: Seat,
     },
@@ -409,7 +418,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::Parley { seat }
+            Self::DeadlyPlot { seat, .. }
+            | Self::Parley { seat }
             | Self::GhostSquad { seat, .. }
             | Self::GhostSquadPlanet { seat, .. }
             | Self::GhostSquadUnit { seat, .. }
@@ -621,6 +631,19 @@ impl Game {
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::DeadlyPlot { seat, .. } => {
+                for ((_, planet), &owner) in &state.planet_owners {
+                    if owner == seat {
+                        state.production.exhausted.insert((seat, planet.clone()));
+                    }
+                }
+                self.agenda
+                    .session
+                    .as_mut()
+                    .ok_or("No agenda")?
+                    .deadly_plot_played = true;
+                Ok(())
+            }
             ReactionEffect::Parley => {
                 let landing = self
                     .invasion_landing
@@ -647,7 +670,7 @@ impl Game {
                         .agenda
                         .session
                         .as_mut()
-                        .and_then(|s| s.pending_election.as_mut())
+                        .and_then(|s| s.pending_agenda_outcome.as_mut())
                         .ok_or("No pending election")?;
                     pending.0 = format!("player:{seat}");
                     self.queue_legal_text(seat, false);
@@ -878,6 +901,39 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::DeadlyPlot { mut remaining, .. },
+                ResolutionDecision::Place(play),
+            ) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Deadly Plot")
+                        .ok_or("Deadly Plot not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::DeadlyPlot { seat, remaining },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                    if !remaining.is_empty() {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions.push_front(ResolutionChoice::DeadlyPlot {
+                            seat: next_seat,
+                            remaining,
+                        });
+                    }
+                }
+            }
             (ResolutionChoice::Parley { .. }, ResolutionDecision::Place(play)) => {
                 if play {
                     if !game.can_play_actions(seat) {
@@ -1014,7 +1070,7 @@ impl Game {
                     .agenda
                     .session
                     .as_mut()
-                    .and_then(|s| s.pending_election.as_mut())
+                    .and_then(|s| s.pending_agenda_outcome.as_mut())
                     .ok_or("No pending election")?;
                 pending.0 = format!("player:{elected}");
                 game.resolutions.pop_front();
@@ -1498,6 +1554,14 @@ impl Game {
                     } = effect
                     {
                         game.commit_strategy_pick(card, recipient)?;
+                    } else if let ReactionEffect::DeadlyPlot { mut remaining, .. } = effect {
+                        if !remaining.is_empty() {
+                            let next_seat = remaining.remove(0);
+                            game.resolutions.push_front(ResolutionChoice::DeadlyPlot {
+                                seat: next_seat,
+                                remaining,
+                            });
+                        }
                     } else if let ReactionEffect::LegalText {
                         elected,
                         mut remaining,
@@ -2382,9 +2446,9 @@ impl Game {
                     .agenda
                     .session
                     .as_mut()
-                    .and_then(|s| s.pending_election.take());
+                    .and_then(|s| s.pending_agenda_outcome.take());
                 if let Some((outcome, award)) = election {
-                    game.resolve_agenda_inner(&mut next, board, &outcome, award)?;
+                    game.finish_pending_agenda(&mut next, board, &outcome, award)?;
                 }
             }
             if game.resolutions.is_empty() {

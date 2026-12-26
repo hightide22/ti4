@@ -232,6 +232,7 @@ async fn main() {
     let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
     let legal_text_smoke = args.iter().any(|a| a == "--legal-text-smoke-test");
     let invasion_reaction_smoke = args.iter().any(|a| a == "--invasion-reaction-smoke-test");
+    let deadly_plot_smoke = args.iter().any(|a| a == "--deadly-plot-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -359,6 +360,7 @@ async fn main() {
         || disgrace_smoke
         || legal_text_smoke
         || invasion_reaction_smoke
+        || deadly_plot_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -5392,6 +5394,29 @@ async fn main() {
                 std::process::exit(0);
             }
         }
+        if deadly_plot_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Deadly Plot smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::DeadlyPlot {
+                        seat: 0,
+                        remaining: Vec::new(),
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-deadly-plot-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
         if invasion_reaction_smoke {
             frames += 1;
             if frames == 1 {
@@ -6547,7 +6572,9 @@ async fn main() {
                     awaiting_vote_cards: false,
                     tied: vec![],
                     pending_outcome: None,
-                    pending_election: None,
+                    pending_agenda_outcome: None,
+                    deadly_plot_checked: false,
+                    deadly_plot_played: false,
                     prediction_decided: false,
                     prediction: None,
                     quash_decided: !quash_smoke,

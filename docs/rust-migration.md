@@ -209,6 +209,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --disgrace-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --legal-text-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --invasion-reaction-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --deadly-plot-smoke-test
 ```
 
 The smoke tests open the window, capture a frame in `previews/`, and exit. The tests also cover multi-round computer play, payment validation and save round trips. Performance comparisons with Python require equivalent scenarios and measurements.

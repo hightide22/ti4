@@ -190,8 +190,12 @@ pub struct Session {
     pub tied: Vec<String>,
     #[serde(default)]
     pub pending_outcome: Option<String>,
+    #[serde(default, alias = "pending_election")]
+    pub pending_agenda_outcome: Option<(String, Option<Seat>)>,
     #[serde(default)]
-    pub pending_election: Option<(String, Option<Seat>)>,
+    pub deadly_plot_checked: bool,
+    #[serde(default)]
+    pub deadly_plot_played: bool,
     #[serde(default)]
     pub prediction_decided: bool,
     #[serde(default)]
@@ -338,7 +342,9 @@ impl State {
             awaiting_vote_cards: false,
             tied: Vec::new(),
             pending_outcome: None,
-            pending_election: None,
+            pending_agenda_outcome: None,
+            deadly_plot_checked: false,
+            deadly_plot_played: false,
             prediction_decided: false,
             prediction: None,
             quash_decided: false,
@@ -2034,7 +2040,70 @@ impl Game {
                 let session = self.agenda.session.as_mut().ok_or("No agenda")?;
                 session.tied.clear();
                 session.pending_outcome = None;
-                session.pending_election = Some((outcome.into(), award));
+                session.pending_agenda_outcome = Some((outcome.into(), award));
+                return Ok(());
+            }
+        }
+        self.finish_pending_agenda(state, board, outcome, award)
+    }
+
+    pub(crate) fn finish_pending_agenda(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        outcome: &str,
+        award: Option<Seat>,
+    ) -> Result<(), &'static str> {
+        let session = self.agenda.session.as_ref().ok_or("No agenda")?;
+        if session.deadly_plot_played {
+            let session = self.agenda.session.take().unwrap();
+            if let Some((index, _)) = session.keleres_rider {
+                if let Some(note) = self.notes.get_mut(index) {
+                    note.holder = note.owner;
+                }
+            }
+            self.agenda.discard.push(session.card);
+            self.return_political_secrets();
+            return self.finish_agenda(state, board, session.number);
+        }
+        if !session.deadly_plot_checked {
+            let responders: Vec<_> = (0..self.players.len())
+                .map(|offset| (self.speaker + offset) % self.players.len())
+                .filter(|&seat| {
+                    self.can_play_actions(seat)
+                        && self.players[seat]
+                            .actions
+                            .iter()
+                            .any(|c| c.name == "Deadly Plot")
+                        && (session.votes.iter().any(|v| {
+                            v.seat == seat
+                                && v.votes > 0
+                                && v.outcome.as_deref().is_some_and(|o| o != outcome)
+                        }) || session
+                            .action_riders
+                            .iter()
+                            .any(|r| r.seat == seat && r.outcome != outcome)
+                            || session
+                                .prediction
+                                .as_ref()
+                                .is_some_and(|(s, o)| *s == seat && o != outcome)
+                            || session
+                                .odlynn
+                                .as_ref()
+                                .is_some_and(|(s, o)| *s == seat && o != outcome)
+                            || session.keleres_rider.as_ref().is_some_and(|(i, o)| {
+                                self.notes.get(*i).is_some_and(|n| n.holder == seat) && o != outcome
+                            }))
+                })
+                .collect();
+            let session = self.agenda.session.as_mut().unwrap();
+            session.deadly_plot_checked = true;
+            if let Some((&seat, remaining)) = responders.split_first() {
+                session.pending_agenda_outcome = Some((outcome.into(), award));
+                self.resolutions.push_front(ResolutionChoice::DeadlyPlot {
+                    seat,
+                    remaining: remaining.to_vec(),
+                });
                 return Ok(());
             }
         }
@@ -2569,6 +2638,13 @@ impl Game {
                         .map(|((h, p), &s)| (*h, p.clone(), s))
                         .collect();
                     for (system, planet, seat) in planets {
+                        if state
+                            .planet_info
+                            .get(&(system, planet.clone()))
+                            .is_some_and(|p| p.blocked)
+                        {
+                            continue;
+                        }
                         Self::place_unit(
                             state,
                             seat,

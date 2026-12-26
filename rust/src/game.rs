@@ -169,6 +169,7 @@ const ACTION_DECK: &[&str] = &[
     "disgrace",
     "confusing",
     "confounding",
+    "deadly_plot",
     "parley",
     "ghost_squad",
     "fsb",

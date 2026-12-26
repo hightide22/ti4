@@ -908,6 +908,11 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::DeadlyPlot { .. } => {
+                            rows.push(row("Play Deadly Plot", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Deadly Plot", Op::DirectivePlace(false)));
+                            format!("Seat {} | Agenda outcome pending", seat + 1)
+                        }
                         ResolutionChoice::Parley { .. } => {
                             rows.push(row("Play Parley", Op::DirectivePlace(true)));
                             rows.push(row("Keep Parley", Op::DirectivePlace(false)));

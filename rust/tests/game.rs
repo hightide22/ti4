@@ -1,6 +1,129 @@
 mod common;
 
 #[test]
+fn plowshares_cannot_place_infantry_on_a_demilitarized_planet() {
+    use ti4_core::tactical::Location;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let agenda = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "plowshares")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![agenda.clone(), agenda];
+    enter_agenda(&board, &mut state, &mut game);
+    let (system, planet) = state.planet_owners.keys().next().unwrap().clone();
+    state
+        .planet_info
+        .entry((system, planet.clone()))
+        .or_default()
+        .blocked = true;
+    let location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    state.units.retain(|_, u| u.location != location);
+    for _ in 0..3 {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &Default::default())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "against")
+        .unwrap();
+    assert!(!state.units.values().any(|u| u.location == location));
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+}
+
+#[test]
+fn deadly_plot_discards_an_agenda_without_resolving_or_awarding_riders() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let agenda = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![agenda.clone(), agenda];
+    enter_agenda(&board, &mut state, &mut game);
+    for p in &mut game.players {
+        p.actions.retain(|c| {
+            !matches!(
+                c.name.as_str(),
+                "Sabotage" | "Bribery" | "Distinguished Councilor"
+            )
+        });
+    }
+    let mut plot = rider_card("deadly_plot");
+    plot.name = "Deadly Plot".into();
+    let mut sabotage = rider_card("sabotage_test");
+    sabotage.name = "Sabotage".into();
+    game.players[0].actions.push(plot);
+    game.players[2].actions.push(sabotage);
+    for _ in 0..3 {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planets = state
+            .planet_owners
+            .iter()
+            .filter_map(|(key, &owner)| {
+                (owner == seat
+                    && state.production.influence.get(key).copied().unwrap_or(0) > 0
+                    && !state.production.exhausted.contains(&(seat, key.1.clone())))
+                .then(|| key.1.clone())
+            })
+            .collect();
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            Some(if seat == 0 { "against" } else { "for" }),
+            &planets,
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::DeadlyPlot { seat: 0, .. })
+    ));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            0,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            2,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(canceled.agenda.has_law("revolution"));
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(&mut state, &board, 2, ResolutionDecision::Sabotage(None))
+        .unwrap();
+    assert!(!game.agenda.has_law("revolution"));
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
+    for ((_, planet), &owner) in &state.planet_owners {
+        if owner == 0 {
+            assert!(state.production.exhausted.contains(&(0, planet.clone())));
+        }
+    }
+}
+
+#[test]
 fn invasion_cards_resolve_before_landing_and_parley_can_be_sabotaged() {
     use ti4_core::{
         game::Card,
@@ -1071,6 +1194,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "confounding"
                 | "parley"
                 | "ghost_squad"
+                | "deadly_plot"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
