@@ -5333,6 +5333,14 @@ async fn main() {
                 }
                 if action_rider_smoke {
                     g.players[g.speaker].actions.push(ti4_core::game::Card {
+                        alias: "hack".into(),
+                        name: "Hack Election".into(),
+                        text: String::new(),
+                        points: 0,
+                        phase: "Agenda".into(),
+                        source: "test".into(),
+                    });
+                    g.players[g.speaker].actions.push(ti4_core::game::Card {
                         alias: "trade_rider".into(),
                         name: "Trade Rider".into(),
                         text: String::new(),

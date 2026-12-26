@@ -4132,7 +4132,18 @@ impl PlayUi {
                     }
                 }
             }
-            Op::ChooseRider(alias) => self.mode(Mode::ActionRider(Some(alias))),
+            Op::ChooseRider(alias) => {
+                if alias == "hack" {
+                    if let Some(seat) = game.pending_action_rider() {
+                        match game.play_action_rider(state, seat, Some((&alias, ""))) {
+                            Ok(()) => self.mode(Mode::Idle),
+                            Err(e) => self.error = e.into(),
+                        }
+                    }
+                } else {
+                    self.mode(Mode::ActionRider(Some(alias)));
+                }
+            }
             Op::PlayRider(alias, outcome) => {
                 if let Some(seat) = game.pending_action_rider() {
                     match game.play_action_rider(state, seat, Some((&alias, &outcome))) {

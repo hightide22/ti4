@@ -30,7 +30,9 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
         .unwrap()
         .clone();
     for card in &mut decks.actions {
-        if ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some() {
+        if matches!(card.alias.as_str(), "assassin" | "hack")
+            || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
+        {
             *card = replacement.clone();
         }
     }
@@ -5201,6 +5203,28 @@ fn assassinate_representative_prevents_only_the_current_agenda_vote() {
     assert!(session.order.contains(&0));
     assert!(game.players[0].actions.is_empty());
     assert!(game.agenda.cannot_vote.is_empty());
+}
+
+#[test]
+fn hack_election_moves_its_owner_to_the_end_without_restoring_a_vote() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    enter_agenda(&board, &mut state, &mut game);
+    for player in &mut game.players {
+        player.faction = "sol".into();
+        player.actions.clear();
+    }
+    let first = game.agenda.session.as_ref().unwrap().order[0];
+    game.players[first].actions.push(rider_card("hack"));
+    assert_eq!(game.pending_action_rider(), Some(first));
+    game.play_action_rider(&state, first, Some(("hack", "")))
+        .unwrap();
+    assert_eq!(
+        game.agenda.session.as_ref().unwrap().order.last(),
+        Some(&first)
+    );
+    assert!(game.players[first].actions.is_empty());
 }
 
 #[test]

@@ -454,7 +454,7 @@ impl Game {
             .actions
             .iter()
             .filter(|c| {
-                c.alias == "assassin"
+                matches!(c.alias.as_str(), "assassin" | "hack")
                     || RiderKind::from_alias(&c.alias).is_some_and(|kind| {
                         !self.agenda.session.as_ref().is_some_and(|session| {
                             session.action_riders.iter().any(|rider| rider.kind == kind)
@@ -502,6 +502,20 @@ impl Game {
             .position(|&s| s == seat)
             .map_or(0, |i| (i + 1) % order.len());
         if let Some((alias, outcome)) = choice {
+            if alias == "hack" {
+                if !self.action_rider_cards(seat).iter().any(|a| a == alias) {
+                    return Err("Action card unavailable");
+                }
+                self.discard_played_action(seat, alias)?;
+                let session = self.agenda.session.as_mut().unwrap();
+                if session.order.contains(&seat) {
+                    session.order.retain(|&s| s != seat);
+                    session.order.push(seat);
+                }
+                session.rider_passed.clear();
+                session.rider_cursor = next_cursor;
+                return Ok(());
+            }
             if alias == "assassin" {
                 let target = outcome
                     .strip_prefix("player:")

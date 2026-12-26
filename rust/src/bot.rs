@@ -1093,7 +1093,9 @@ impl Bot {
                         .max_by_key(|&s| game.players[s].points)
                         .map(|s| format!("player:{s}"));
                     let prediction = card.and_then(|c| {
-                        let choice = if c == "assassin" {
+                        let choice = if c == "hack" {
+                            Some("")
+                        } else if c == "assassin" {
                             target.as_deref()
                         } else {
                             outcome.as_deref()
