@@ -169,6 +169,57 @@ fn keleres_mechs_require_separate_influence_payments_before_landing() {
 }
 
 #[test]
+fn keleres_flagship_requires_influence_to_activate_its_system() {
+    use ti4_core::{
+        game::Payment,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let keleres = (seat + 1) % game.players.len();
+    game.players[keleres].faction = "keleresm".into();
+    let system = state
+        .planets
+        .keys()
+        .copied()
+        .find(|h| !state.tokens.get(h).is_some_and(|s| s.contains(&seat)))
+        .unwrap();
+    let mut flagship = state.units.values().next().unwrap().clone();
+    flagship.id = 90001;
+    flagship.owner = keleres;
+    flagship.kind = Kind::Flagship;
+    flagship.location = Location::Space(system);
+    state.units.insert(flagship.id, flagship);
+    let key = (system, "activation-payment".to_owned());
+    state.planet_owners.insert(key.clone(), seat);
+    state.production.influence.insert(key.clone(), 2);
+    let payment = Payment {
+        planets: [key.1.clone()].into(),
+        ..Default::default()
+    };
+    assert_eq!(game.activation_cost(&state, system), 2);
+    assert!(game.activate(&mut state, &board, system).is_err());
+    assert!(game
+        .activate_with_payment(&mut state, &board, system, &Payment::default())
+        .is_err());
+    assert!(!state.production.exhausted.contains(&(seat, key.1.clone())));
+    let activation = game
+        .activate_with_payment(&mut state, &board, system, &payment)
+        .unwrap();
+    assert!(!activation.can_cancel());
+    assert!(state.production.exhausted.contains(&(seat, key.1)));
+    assert_eq!(game.activation_cost(&state, system), 2);
+    game.players[keleres].faction = "sol".into();
+    assert_eq!(game.activation_cost(&state, system), 0);
+    game.players[seat].faction = "keleresx".into();
+    state.units.get_mut(&90001).unwrap().owner = seat;
+    assert_eq!(game.activation_cost(&state, system), 0);
+}
+
+#[test]
 fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
     use ti4_core::{
         agenda::Law,

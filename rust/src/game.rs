@@ -1344,7 +1344,60 @@ impl Game {
         seat < self.players.len() && !self.political_secret_blocks(seat)
     }
 
+    /// Influence required by an opposing Council Keleres flagship in this system.
+    pub fn activation_cost(&self, state: &TacticalState, target: Hex) -> u16 {
+        let seat = self.turns.active();
+        if state.units.values().any(|u| {
+            u.owner != seat
+                && u.kind == Kind::Flagship
+                && self
+                    .players
+                    .get(u.owner)
+                    .is_some_and(|p| p.faction.starts_with("keleres"))
+                && u.location == Location::Space(target)
+        }) {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub fn activate_with_payment(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        target: Hex,
+        payment: &Payment,
+    ) -> Result<Activation, &'static str> {
+        let cost = self.activation_cost(state, target);
+        let mut next_game = self.clone();
+        let mut next_state = state.clone();
+        if cost > 0 {
+            let seat = next_game.turns.active();
+            next_game.pay(&mut next_state, seat, payment, cost, true)?;
+        }
+        let mut activation = next_game.activate_inner(&mut next_state, board, target)?;
+        if cost > 0 {
+            activation.lock_cancel();
+        }
+        *self = next_game;
+        *state = next_state;
+        Ok(activation)
+    }
+
     pub fn activate(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        target: Hex,
+    ) -> Result<Activation, &'static str> {
+        if self.activation_cost(state, target) > 0 {
+            return Err("Spend 2 influence to activate this system");
+        }
+        self.activate_inner(state, board, target)
+    }
+
+    fn activate_inner(
         &mut self,
         state: &mut TacticalState,
         board: &Board,

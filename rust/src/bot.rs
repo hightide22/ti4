@@ -95,6 +95,17 @@ fn payment(
     p
 }
 
+fn activate_system(
+    game: &mut Game,
+    state: &mut TacticalState,
+    board: &Board,
+    target: Hex,
+) -> Result<crate::tactical::Activation, &'static str> {
+    let cost = game.activation_cost(state, target);
+    let pay = payment(state, game.turns.active(), cost, true, &BTreeSet::new());
+    game.activate_with_payment(state, board, target, &pay)
+}
+
 fn score_payment(
     state: &TacticalState,
     seat: Seat,
@@ -1353,7 +1364,7 @@ impl Bot {
         for (site, planet) in sites {
             let mut next = state.clone();
             let mut next_game = game.clone();
-            let Ok(activation) = next_game.activate(&mut next, board, site) else {
+            let Ok(activation) = activate_system(&mut next_game, &mut next, board, site) else {
                 continue;
             };
             let pay = payment(&next, seat, 1, false, &BTreeSet::new());
@@ -1673,7 +1684,8 @@ impl Bot {
                 }
                 let mut next = state.clone();
                 let mut next_game = game.clone();
-                let Ok(mut activation) = next_game.activate(&mut next, board, target) else {
+                let Ok(mut activation) = activate_system(&mut next_game, &mut next, board, target)
+                else {
                     continue;
                 };
                 while let Some(ResolutionChoice::ArborecCommander { seat, .. }) =

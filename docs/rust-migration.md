@@ -133,6 +133,8 @@ Council Keleres treats players with units or controlled planets in or adjacent t
 
 Landing ground forces on a planet with Keleres mechs requires a separate influence payment for each mech. Payments are validated together before the landing is committed.
 
+Activating a system containing an opposing Keleres flagship requires 2 influence. The activation form and bots use the same payment validation.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.

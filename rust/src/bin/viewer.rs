@@ -224,6 +224,7 @@ async fn main() {
     let blood_ties_smoke = args.iter().any(|a| a == "--blood-ties-smoke-test");
     let custodians_smoke = args.iter().any(|a| a == "--custodians-smoke-test");
     let keleres_landing_smoke = args.iter().any(|a| a == "--keleres-landing-smoke-test");
+    let keleres_activation_smoke = args.iter().any(|a| a == "--keleres-activation-smoke-test");
     let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
@@ -397,6 +398,7 @@ async fn main() {
         || blood_ties_smoke
         || custodians_smoke
         || keleres_landing_smoke
+        || keleres_activation_smoke
         || indoctrination_smoke
         || research_card_smoke
         || scuttle_smoke
@@ -925,48 +927,61 @@ async fn main() {
                 seat = index;
             }
         }
-        if is_key_pressed(KeyCode::A) && activation.is_none() {
-            if let Some(target) = selected {
-                let result = if let Some(g) = game.as_mut() {
-                    g.activate(&mut tactical, &board, target)
+        let activation_request = play.activation_request.take();
+        if (is_key_pressed(KeyCode::A) || activation_request.is_some()) && activation.is_none() {
+            if let Some(target) = activation_request.as_ref().map(|r| r.0).or(selected) {
+                let needs_payment = activation_request.is_none()
+                    && game
+                        .as_ref()
+                        .is_some_and(|g| g.activation_cost(&tactical, target) > 0);
+                if needs_payment {
+                    play.show_activation_payment(target);
                 } else {
-                    tactical.activate(&board, seat, target)
-                };
-                match result {
-                    Ok(mut a) => {
-                        activation_locked = false;
-                        if let Some(g) = game.as_ref() {
-                            if let Some((_, holder)) = g.ceasefire_window(&a) {
-                                if human.is_some_and(|h| h != holder) {
-                                    if g.play_ceasefire(&mut a, holder).is_ok() {
-                                        activation_locked = true;
-                                        notice = "Ceasefire played".into();
+                    let result = if let Some(g) = game.as_mut() {
+                        if let Some((_, payment)) = activation_request.as_ref() {
+                            g.activate_with_payment(&mut tactical, &board, target, payment)
+                        } else {
+                            g.activate(&mut tactical, &board, target)
+                        }
+                    } else {
+                        tactical.activate(&board, seat, target)
+                    };
+                    match result {
+                        Ok(mut a) => {
+                            activation_locked = false;
+                            if let Some(g) = game.as_ref() {
+                                if let Some((_, holder)) = g.ceasefire_window(&a) {
+                                    if human.is_some_and(|h| h != holder) {
+                                        if g.play_ceasefire(&mut a, holder).is_ok() {
+                                            activation_locked = true;
+                                            notice = "Ceasefire played".into();
+                                        }
+                                    } else {
+                                        ceasefire_prompt = Some(holder);
                                     }
-                                } else {
-                                    ceasefire_prompt = Some(holder);
                                 }
                             }
+                            activation = Some(a);
+                            if tactical.fleet_violation().is_some() {
+                                play.show_fleet();
+                                notice = "Return excess ships to reinforcements".into();
+                            }
+                            defended_planets.clear();
+                            bombard_done = false;
+                            bombardment_active = false;
+                            bombard_form = false;
+                            bombard_orders.clear();
+                            invasion_started = false;
+                            invasion_done = false;
+                            invasion_form = false;
+                            invasion_offset = 0;
+                            space_ready = false;
+                            if !activation_locked && tactical.fleet_violation().is_none() {
+                                notice = "Activation started".into();
+                            }
                         }
-                        activation = Some(a);
-                        if tactical.fleet_violation().is_some() {
-                            play.show_fleet();
-                            notice = "Return excess ships to reinforcements".into();
-                        }
-                        defended_planets.clear();
-                        bombard_done = false;
-                        bombardment_active = false;
-                        bombard_form = false;
-                        bombard_orders.clear();
-                        invasion_started = false;
-                        invasion_done = false;
-                        invasion_form = false;
-                        invasion_offset = 0;
-                        space_ready = false;
-                        if !activation_locked && tactical.fleet_violation().is_none() {
-                            notice = "Activation started".into();
-                        }
+                        Err(e) => notice = e.into(),
                     }
-                    Err(e) => notice = e.into(),
                 }
             }
         }
@@ -4519,6 +4534,39 @@ async fn main() {
                         } else {
                             "rust-agent-smoke.png"
                         })
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if keleres_activation_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Keleres activation smoke needs a game");
+                let seat = g.turns.active();
+                let other = (seat + 1) % g.players.len();
+                g.players[other].faction = "keleresm".into();
+                let target = *tactical.planets.keys().next().unwrap();
+                let mut flagship = tactical.units.values().next().unwrap().clone();
+                flagship.id = 99990;
+                flagship.owner = other;
+                flagship.kind = Kind::Flagship;
+                flagship.location = Location::Space(target);
+                tactical.units.insert(flagship.id, flagship);
+                assert_eq!(g.activation_cost(&tactical, target), 2);
+                human = Some(seat);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+                play.show_activation_payment(target);
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-keleres-activation-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

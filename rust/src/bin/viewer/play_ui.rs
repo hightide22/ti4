@@ -26,6 +26,7 @@ enum Mode {
     ExploreTrait,
     Custodians,
     KeleresLanding,
+    ActivationPayment(Hex),
     HacanAgent(Seat),
     ArborecAgent(Seat),
     NekroAgent(Seat),
@@ -267,6 +268,7 @@ pub struct PlayUi {
     scroll: usize,
     error: String,
     pub human: Option<Seat>,
+    pub activation_request: Option<(Hex, Payment)>,
 }
 
 impl Default for PlayUi {
@@ -278,6 +280,7 @@ impl Default for PlayUi {
             scroll: 0,
             error: String::new(),
             human: None,
+            activation_request: None,
         }
     }
 }
@@ -304,6 +307,10 @@ impl PlayUi {
 
     pub fn show_fleet(&mut self) {
         self.mode(Mode::Fleet);
+    }
+
+    pub fn show_activation_payment(&mut self, target: Hex) {
+        self.mode(Mode::ActivationPayment(target));
     }
 
     pub fn show_hacan_agent(&mut self, seat: Seat) {
@@ -684,6 +691,12 @@ impl PlayUi {
                 } else {
                     "Choose exploration deck".into()
                 }
+            }
+            Mode::ActivationPayment(_) => {
+                self.payment_rows(&mut rows, game, state, game.turns.active(), 5);
+                rows.push(row("Confirm activation", Op::Submit));
+                rows.push(row("Cancel activation", Op::Skip));
+                "Council Keleres | Spend 2 influence to activate".into()
             }
             Mode::Custodians => {
                 if let Some((seat, _, _)) = game.custodians {
@@ -3484,6 +3497,15 @@ impl PlayUi {
 
     fn submit(&mut self, game: &mut Game, state: &mut TacticalState, board: &Board) {
         let result = match self.mode.clone() {
+            Mode::ActivationPayment(target) => {
+                let mut next_game = game.clone();
+                let mut next_state = state.clone();
+                next_game
+                    .activate_with_payment(&mut next_state, board, target, &self.form.payment)
+                    .map(|_| {
+                        self.activation_request = Some((target, self.form.payment.clone()));
+                    })
+            }
             Mode::Strategy => self
                 .choice(game)
                 .and_then(|c| game.resolve(state, c, board)),
@@ -3816,6 +3838,7 @@ impl PlayUi {
             Mode::Explore
             | Mode::Custodians
             | Mode::KeleresLanding
+            | Mode::ActivationPayment(_)
             | Mode::HacanAgent(_)
             | Mode::Agenda => self.mode(Mode::Idle),
             Mode::Freelancers
