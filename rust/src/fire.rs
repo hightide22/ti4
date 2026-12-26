@@ -473,7 +473,7 @@ impl FireWindow {
             .sum()
     }
 
-    pub fn roll(&mut self, state: &TacticalState, dice: &[u8]) -> Result<u32, &'static str> {
+    pub fn roll(&mut self, state: &mut TacticalState, dice: &[u8]) -> Result<u32, &'static str> {
         if self.rolled || self.pending > 0 {
             return Err("Resolve current hits first");
         }
@@ -497,6 +497,14 @@ impl FireWindow {
             for _ in 0..a.dice {
                 if rolls.next().unwrap().saturating_sub(penalty) >= a.hits_on {
                     hits += 1;
+                }
+            }
+        }
+        if self.bombardment && state.technology.has(shooter, "x89c4") {
+            hits *= 2;
+            if let Target::Ground { system, planet, .. } = &g.target {
+                if let Some(&owner) = state.planet_owners.get(&(*system, planet.clone())) {
+                    state.production.exhausted.insert((owner, planet.clone()));
                 }
             }
         }

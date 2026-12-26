@@ -34,6 +34,59 @@ fn profile(barrage: Option<Ability>, cannon: Option<Ability>, deep: bool) -> Pro
 }
 
 #[test]
+fn x89_omega_omega_doubles_bombardment_and_exhausts_the_planet_even_on_a_miss() {
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("x89c4".into());
+    state.planet_owners.insert((h, "a".into()), 1);
+    state
+        .units
+        .insert(1, unit(1, 0, Kind::Dreadnought, Location::Space(h)));
+    for id in 2..5 {
+        state.units.insert(
+            id,
+            unit(
+                id,
+                1,
+                Kind::Infantry,
+                Location::Planet {
+                    system: h,
+                    planet: "a".into(),
+                },
+            ),
+        );
+    }
+    state.production.profiles.insert(
+        (0, Kind::Dreadnought),
+        Profile {
+            bombardment: Some(Ability {
+                hits_on: 5,
+                dice: 1,
+            }),
+            ..Profile::default()
+        },
+    );
+    let order = BTreeMap::from([(1, "a".into())]);
+    let mut fire = FireWindow::bombardment(&state, h, 0, &order)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fire.roll(&mut state, &[10]).unwrap(), 2);
+    assert_eq!(fire.pending(), 2);
+    assert!(state.production.exhausted.contains(&(1, "a".into())));
+    state.production.exhausted.clear();
+    let mut fire = FireWindow::bombardment(&state, h, 0, &order)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fire.roll(&mut state, &[1]).unwrap(), 0);
+    assert!(state.production.exhausted.contains(&(1, "a".into())));
+}
+
+#[test]
 fn barrage_is_simultaneous_and_validates_dice() {
     let h = Hex { q: 0, r: 0 };
     let mut state = TacticalState::new(BTreeMap::from([(0, 3), (1, 3)]));
@@ -116,8 +169,8 @@ fn deep_cannon_uses_tech_and_assigns_sustain() {
     let mut fire = FireWindow::offense(&state, &board, h, 0, 2).unwrap();
     assert_eq!(fire.participants(), Some((1, 0)));
     assert_eq!(fire.dice_count(&state), 2);
-    assert!(fire.roll(&state, &[6, 0]).is_err());
-    assert_eq!(fire.roll(&state, &[6, 7]).unwrap(), 1);
+    assert!(fire.roll(&mut state, &[6, 0]).is_err());
+    assert_eq!(fire.roll(&mut state, &[6, 7]).unwrap(), 1);
     assert_eq!(fire.pending(), 1);
     assert!(fire.assign(&mut state, 3, false).is_err());
     fire.assign(&mut state, 1, true).unwrap();
@@ -167,7 +220,7 @@ fn defense_only_targets_invading_ground_forces_on_that_planet() {
     );
     let mut fire = FireWindow::defense(&state, h, "a", 0).unwrap();
     assert_eq!(fire.targets(&state), vec![1]);
-    fire.roll(&state, &[10]).unwrap();
+    fire.roll(&mut state, &[10]).unwrap();
     fire.assign(&mut state, 1, false).unwrap();
     assert!(fire.finished());
     assert!(state.units.contains_key(&2));
@@ -242,10 +295,10 @@ fn bombardment_respects_shields_and_limits_plasma_to_one_roll() {
     .unwrap()
     .unwrap();
     assert_eq!(fire.dice_count(&state), 2);
-    fire.roll(&state, &[10, 1]).unwrap();
+    fire.roll(&mut state, &[10, 1]).unwrap();
     fire.assign(&mut state, 3, false).unwrap();
     assert_eq!(fire.dice_count(&state), 1);
-    fire.roll(&state, &[10]).unwrap();
+    fire.roll(&mut state, &[10]).unwrap();
     fire.assign(&mut state, 4, false).unwrap();
     assert!(fire.finished());
     assert!(state.units.contains_key(&5));
@@ -335,7 +388,7 @@ fn maneuvering_jets_cancels_one_hit_per_cannon_roll() {
         ),
     );
     let mut fire = FireWindow::offense(&state, &board, h, 0, 2).unwrap();
-    fire.roll(&state, &[10, 10]).unwrap();
+    fire.roll(&mut state, &[10, 10]).unwrap();
     assert_eq!(fire.space_cannon_target(), Some(0));
     assert!(fire.cancel_space_cannon_hit(&state, 1).is_err());
     fire.cancel_space_cannon_hit(&state, 0).unwrap();

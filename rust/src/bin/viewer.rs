@@ -1907,7 +1907,7 @@ async fn main() {
                                 .map_or_else(|| Game::random_d10(&mut rng), |g| g.roll_d10())
                         })
                         .collect();
-                    match b.roll_harrow(&ships, &dice) {
+                    match b.roll_harrow(&mut tactical, &ships, &dice) {
                         Ok(hits) => notice = format!("Harrow: {hits} hits"),
                         Err(e) => notice = e.into(),
                     }
@@ -2190,7 +2190,7 @@ async fn main() {
                         }
                     })
                     .collect();
-                match window.roll(&tactical, &rolls) {
+                match window.roll(&mut tactical, &rolls) {
                     Ok(hits) => notice = format!("Unit ability: {hits} hits"),
                     Err(e) => notice = e.into(),
                 }
@@ -5086,7 +5086,7 @@ async fn main() {
                     FireWindow::offense(&tactical, &board, system, owner, tactical.reserves.len())
                         .expect("Fire smoke test needs a cannon window");
                 let dice = vec![10; window.dice_count(&tactical)];
-                window.roll(&tactical, &dice).unwrap();
+                window.roll(&mut tactical, &dice).unwrap();
                 cannon_choice = window.targets(&tactical).first().copied();
                 cannon = Some(window);
             }

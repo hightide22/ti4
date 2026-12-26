@@ -111,6 +111,8 @@ pub struct Battle {
     sustained_round: BTreeSet<UnitId>,
     magen_sides: VecDeque<usize>,
     magen_target: Option<UnitId>,
+    double_ground: [bool; 2],
+    x89_harrow: Option<(Hex, String)>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
     devotion_enabled: [bool; 2],
@@ -146,6 +148,9 @@ impl Battle {
         let mut battle = Self::new(sides)?;
         battle.owners = [Some(attacker), defender];
         battle.system = Some(target);
+        battle.double_ground = battle
+            .owners
+            .map(|owner| owner.is_some_and(|s| state.technology.has(s, "x89c4")));
         battle.set_faction_bonuses(state);
         battle.set_unit_modifiers(state, target);
         battle.remember_profiles(state);
@@ -190,6 +195,9 @@ impl Battle {
                 }
             }
             battle.harrow_plasma = state.technology.has(attacker, "ps");
+            if state.technology.has(attacker, "x89c4") {
+                battle.x89_harrow = Some((target, planet.to_owned()));
+            }
         }
         Ok(Some(battle))
     }
@@ -354,6 +362,8 @@ impl Battle {
             sustained_round: BTreeSet::new(),
             magen_sides: VecDeque::new(),
             magen_target: None,
+            double_ground: [false; 2],
+            x89_harrow: None,
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
             devotion_enabled: [false; 2],
@@ -964,10 +974,11 @@ impl Battle {
         }
         let hits = rolls
             .each_ref()
-            .map(|r| r.iter().filter(|d| d.hit()).count() as u32);
+            .map(|r| r.iter().map(|d| d.hits()).sum::<u32>());
         for side in 0..2 {
             let hp = self.hit_points(side);
-            self.pending[side] = hits[1 - side].min(hp);
+            self.pending[side] =
+                (hits[1 - side] * if self.double_ground[1 - side] { 2 } else { 1 }).min(hp);
         }
         self.played_cards.insert((side, "Fire Team".into()));
         Ok(())
@@ -1474,7 +1485,12 @@ impl Battle {
     }
 
     /// Resolve one bombardment per selected ship at the end of a ground round.
-    pub fn roll_harrow(&mut self, ships: &[UnitId], dice: &[u8]) -> Result<u32, &'static str> {
+    pub fn roll_harrow(
+        &mut self,
+        state: &mut TacticalState,
+        ships: &[UnitId],
+        dice: &[u8],
+    ) -> Result<u32, &'static str> {
         if !self.harrow_ready()
             || ships.iter().collect::<BTreeSet<_>>().len() != ships.len()
             || ships.iter().any(|id| !self.harrow_weapons.contains_key(id))
@@ -1496,6 +1512,14 @@ impl Battle {
         for weapon in weapons {
             for _ in 0..weapon.dice {
                 hits += u32::from(*rolls.next().unwrap() >= weapon.hits_on);
+            }
+        }
+        if !ships.is_empty() {
+            if let Some((system, planet)) = &self.x89_harrow {
+                hits *= 2;
+                if let Some(&owner) = state.planet_owners.get(&(*system, planet.clone())) {
+                    state.production.exhausted.insert((owner, planet.clone()));
+                }
             }
         }
         self.pending[1] = hits.min(self.hit_points(1));
@@ -1694,7 +1718,8 @@ impl Battle {
         // Excess hits cannot be assigned beyond available hit points.
         for side in 0..2 {
             let hp = self.hit_points(side);
-            self.pending[side] = hits[1 - side].min(hp);
+            let multiplier = if self.double_ground[1 - side] { 2 } else { 1 };
+            self.pending[side] = (hits[1 - side] * multiplier).min(hp);
         }
         self.round += 1;
         self.duranium_resolved = [false; 2];

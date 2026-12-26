@@ -2,6 +2,46 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn x89_omega_omega_doubles_ground_combat_hits() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("x89c4".into());
+    for (id, owner) in [(1, 0), (2, 1), (3, 1)] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind: Kind::Infantry,
+                location: Location::Planet {
+                    system: h,
+                    planet: "a".into(),
+                },
+                move_value: 0,
+                capacity: 0,
+                capacity_used: 1,
+                damaged: false,
+                combat_hits_on: 8,
+                combat_dice: 1,
+                sustain: false,
+            },
+        );
+    }
+    let mut battle = Battle::ground(&state, h, "a", 0).unwrap().unwrap();
+    battle.roll([&[10], &[1, 1]], [0, 0]).unwrap();
+    assert_eq!(battle.pending(1), Some(2));
+}
+
+#[test]
 fn harrow_can_bombard_after_the_last_attacking_ground_force_is_destroyed() {
     use ti4_core::{
         hex::Hex,
@@ -60,6 +100,25 @@ fn harrow_can_bombard_after_the_last_attacking_ground_force_is_destroyed() {
             ..Profile::default()
         },
     );
+    let mut omega_state = state.clone();
+    omega_state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("x89c4".into());
+    omega_state.planet_owners.insert((h, "test".into()), 1);
+    let mut omega = Battle::ground(&omega_state, h, "test", 0).unwrap().unwrap();
+    omega.roll([&[1], &[10]], [0, 0]).unwrap();
+    omega.assign_hit(0, 1, false).unwrap();
+    assert_eq!(
+        omega.roll_harrow(&mut omega_state, &[3], &[10, 1]).unwrap(),
+        2
+    );
+    assert!(omega_state
+        .production
+        .exhausted
+        .contains(&(1, "test".into())));
     let mut b = Battle::ground(&state, h, "test", 0).unwrap().unwrap();
     b.roll([&[1], &[10]], [0, 0]).unwrap();
     b.assign_hit(0, 1, false).unwrap();
@@ -67,8 +126,8 @@ fn harrow_can_bombard_after_the_last_attacking_ground_force_is_destroyed() {
     assert_eq!(b.outcome(), Outcome::Ongoing);
     assert!(b.roll([&[], &[10]], [0, 0]).is_err());
     assert_eq!(b.harrow_dice(&[3]), 2);
-    assert!(b.roll_harrow(&[3], &[10]).is_err());
-    b.roll_harrow(&[3], &[10, 1]).unwrap();
+    assert!(b.roll_harrow(&mut state, &[3], &[10]).is_err());
+    b.roll_harrow(&mut state, &[3], &[10, 1]).unwrap();
     b.assign_hit(1, 2, false).unwrap();
     assert_eq!(b.outcome(), Outcome::MutualDestruction);
     b.apply(&mut state).unwrap();

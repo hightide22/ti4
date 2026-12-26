@@ -91,6 +91,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - E-Res Siphons grants trade goods when another player activates a system containing your ships. Neuroglaive removes a token from the activating player's fleet pool and checks fleet limits before movement.
 - Dacxive Animators offers an infantry after a ground victory. Non-Euclidean Shielding cancels two hits per sustain, and Duranium Armor repairs an eligible damaged combatant after each round. Use **Up/Down** and **Enter** to choose the repair.
 - Magen Defense Grid places an infantry with each structure in an activated system. At the start of ground combat, choose the opposing unit that receives the opening hit and resolve sustain if available.
+- X-89 Bacterial Weapon ΩΩ doubles bombardment and ground combat hits and exhausts each bombarded planet, including on a miss. L1Z1X Harrow applies the same bombardment effect.
 - At the start of an eligible ground combat, press **S** to place an infantry with Sol's commander or **D** to decline.
 
 The old unrestricted tactical viewer is available with `--sandbox`.

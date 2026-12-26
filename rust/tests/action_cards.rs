@@ -359,7 +359,7 @@ fn invasion_cards_modify_bombardment_and_defense_only_for_this_action() {
     let mut fire = FireWindow::bombardment(&state, h, 0, &[(1, "a".into())].into())
         .unwrap()
         .unwrap();
-    assert_eq!(fire.roll(&state, &[9]).unwrap(), 0);
+    assert_eq!(fire.roll(&mut state, &[9]).unwrap(), 0);
     assert!(FireWindow::defense(&state, h, "a", 0).is_none());
     activation.finish(&mut state);
     assert!(FireWindow::bombard_targets(&state, h, 0).is_empty());
