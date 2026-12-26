@@ -1105,6 +1105,81 @@ fn argent_zeal_votes_first_and_adds_votes_only_when_casting() {
 }
 
 #[test]
+fn odlynn_votes_and_rewards_different_outcomes_and_abstentions() {
+    use std::collections::BTreeSet;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    for player in &mut game.players {
+        player.faction = "sol".into();
+    }
+    game.players[0].faction = "keleresx".into();
+    game.players[0].scored_public = ["a".into(), "b".into(), "c".into()].into();
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "travel_ban")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![card.clone(), card];
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.pending_odlynn(), Some(0));
+    assert!(game.predict_odlynn(&state, 0, Some("invalid")).is_err());
+    game.predict_odlynn(&state, 0, Some("for")).unwrap();
+    assert!(!game.hero_unlocked(0));
+    let initial_goods = state.production.trade_goods.get(&0).copied().unwrap_or(0);
+    let first = game.agenda.current(game.speaker).unwrap();
+    assert!(game
+        .cast_vote_with_bonus(
+            &mut state,
+            &board,
+            first,
+            Some("against"),
+            &BTreeSet::new(),
+            0,
+            7
+        )
+        .is_err());
+    while let Some(seat) = game.agenda.current(game.speaker) {
+        if seat == 0 {
+            game.cast_vote_with_bonus(
+                &mut state,
+                &board,
+                seat,
+                Some("against"),
+                &BTreeSet::new(),
+                0,
+                6,
+            )
+            .unwrap();
+        } else if seat == 1 {
+            let planet = state
+                .planet_owners
+                .iter()
+                .find_map(|(key, &owner)| {
+                    (owner == seat && state.production.influence.get(key).copied().unwrap_or(0) > 0)
+                        .then(|| key.1.clone())
+                })
+                .unwrap();
+            game.cast_vote(&mut state, &board, seat, Some("for"), &[planet].into())
+                .unwrap();
+        } else {
+            game.cast_vote(&mut state, &board, seat, None, &BTreeSet::new())
+                .unwrap();
+        }
+        if game.agenda.session.is_none() {
+            break;
+        }
+    }
+    assert_eq!(
+        state.production.trade_goods.get(&0).copied().unwrap_or(0),
+        initial_goods + 2
+    );
+    assert!(game.pending_resolution().is_some());
+}
+
+#[test]
 fn agenda_directives_wait_for_each_player_before_advancing() {
     use std::collections::BTreeSet;
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision, TokenPool};

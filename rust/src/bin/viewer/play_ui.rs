@@ -37,6 +37,7 @@ enum Mode {
     Directive,
     GalacticThreat,
     KeleresRider,
+    Odlynn,
     ActionRider(Option<String>),
     Committee,
     Quash,
@@ -62,6 +63,7 @@ enum Mode {
 
 #[derive(Default)]
 struct Form {
+    odlynn_votes: u8,
     relocations: Vec<ti4_core::relocation::ShipMove>,
     relocation_ship: Option<u64>,
     winnu_card: Option<u8>,
@@ -149,6 +151,8 @@ enum Op {
     PassRider,
     Predict(Option<String>),
     PredictKeleres(Option<String>),
+    PredictOdlynn(Option<String>),
+    OdlynnVotes(i8),
     Committee(Option<Seat>),
     Quash(bool),
     Foresight(Option<Hex>),
@@ -2550,6 +2554,14 @@ impl PlayUi {
                 rows.push(row("Keep Keleres Rider", Op::PredictKeleres(None)));
                 format!("Seat {} | Keleres Rider", seat + 1)
             }
+            Mode::Odlynn => {
+                let seat = game.pending_odlynn().unwrap_or(0);
+                for (id, label) in game.agenda_options(state) {
+                    rows.push(row(format!("Predict {label}"), Op::PredictOdlynn(Some(id))));
+                }
+                rows.push(row("Keep Operation Archon", Op::PredictOdlynn(None)));
+                format!("Seat {} | Operation Archon", seat + 1)
+            }
             Mode::ActionRider(selected) => {
                 let seat = game.pending_action_rider().unwrap_or(0);
                 if let Some(alias) = selected {
@@ -2597,6 +2609,21 @@ impl PlayUi {
                     }
                 }
                 if session.tied.is_empty() && !game.agenda.single_vote() {
+                    if session
+                        .odlynn
+                        .as_ref()
+                        .is_some_and(|(owner, _)| *owner == seat)
+                    {
+                        let votes = self.form.odlynn_votes;
+                        rows.push(row(
+                            format!("Operation Archon votes + ({votes})"),
+                            Op::OdlynnVotes(1),
+                        ));
+                        rows.push(row(
+                            format!("Operation Archon votes - ({votes})"),
+                            Op::OdlynnVotes(-1),
+                        ));
+                    }
                     let xxcha = game.can_use_commander(state, seat, "xxcha");
                     let hacan = game.can_use_commander(state, seat, "hacan");
                     for (key, &owner) in &state.planet_owners {
@@ -3069,13 +3096,14 @@ impl PlayUi {
                     let outcome = self.form.public.as_deref().ok_or("Choose a tied outcome")?;
                     game.break_agenda_tie(state, board, seat, outcome)
                 } else {
-                    game.cast_vote_with_goods(
+                    game.cast_vote_with_bonus(
                         state,
                         board,
                         seat,
                         self.form.public.as_deref(),
                         &self.form.payment.planets,
                         self.form.payment.goods,
+                        self.form.odlynn_votes,
                     )
                 }
             })(),
@@ -3876,6 +3904,17 @@ impl PlayUi {
                     }
                 }
             }
+            Op::PredictOdlynn(outcome) => {
+                if let Some(seat) = game.pending_odlynn() {
+                    match game.predict_odlynn(state, seat, outcome.as_deref()) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::OdlynnVotes(d) => {
+                self.form.odlynn_votes = adjust(self.form.odlynn_votes, d).min(6);
+            }
             Op::Committee(elected) => {
                 if let Some(owner) = game.pending_committee() {
                     match game.resolve_committee(state, board, owner, elected) {
@@ -4228,6 +4267,9 @@ impl PlayUi {
         if game.pending_action_rider().is_some() && !matches!(self.mode, Mode::ActionRider(_)) {
             self.mode(Mode::ActionRider(None));
         }
+        if game.pending_odlynn().is_some() && !matches!(self.mode, Mode::Odlynn) {
+            self.mode(Mode::Odlynn);
+        }
         if game.pending_committee().is_some() && !matches!(self.mode, Mode::Committee) {
             self.mode(Mode::Committee);
         }
@@ -4372,6 +4414,7 @@ impl PlayUi {
                 | Mode::Directive
                 | Mode::GalacticThreat
                 | Mode::KeleresRider
+                | Mode::Odlynn
                 | Mode::ActionRider(_)
                 | Mode::Committee
                 | Mode::Quash
@@ -4419,6 +4462,7 @@ impl PlayUi {
                         | Mode::Directive
                         | Mode::GalacticThreat
                         | Mode::KeleresRider
+                        | Mode::Odlynn
                         | Mode::ActionRider(_)
                         | Mode::Committee
                         | Mode::Quash
@@ -4585,7 +4629,7 @@ impl PlayUi {
         }
         draw_text(&self.error, 32.0, screen_height() - 55.0, 18.0, ORANGE);
         let hint = match self.mode {
-            Mode::GalacticThreat | Mode::KeleresRider => {
+            Mode::GalacticThreat | Mode::KeleresRider | Mode::Odlynn => {
                 "Click / Space / Enter: choose prediction | Arrows: navigate"
             }
             Mode::Agenda if game.agenda.single_vote() => {

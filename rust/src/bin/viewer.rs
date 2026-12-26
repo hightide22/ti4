@@ -5123,6 +5123,8 @@ async fn main() {
                     quash_decided: !quash_smoke,
                     keleres_rider_decided: false,
                     keleres_rider: None,
+                    odlynn_decided: false,
+                    odlynn: None,
                     committee_decided: false,
                     action_riders: Vec::new(),
                     reveal_order: Vec::new(),

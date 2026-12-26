@@ -1006,6 +1006,18 @@ impl Bot {
                     game.predict_keleres_rider(state, seat, outcome.as_deref())?;
                     return Ok(true);
                 }
+                if let Some(seat) = game.pending_odlynn() {
+                    if seat == human {
+                        return Ok(false);
+                    }
+                    let outcome = game
+                        .agenda_options(state)
+                        .into_iter()
+                        .next()
+                        .map(|(id, _)| id);
+                    game.predict_odlynn(state, seat, outcome.as_deref())?;
+                    return Ok(true);
+                }
                 if let Some(seat) = game.pending_committee() {
                     if seat == human {
                         return Ok(false);
@@ -1073,11 +1085,27 @@ impl Bot {
                     } else {
                         0
                     };
+                    let bonus = if !single
+                        && game.agenda.session.as_ref().is_some_and(|s| {
+                            s.odlynn.as_ref().is_some_and(|(owner, _)| *owner == seat)
+                        }) {
+                        6
+                    } else {
+                        0
+                    };
                     if let Some((id, _)) =
-                        choice.filter(|_| single || !planets.is_empty() || goods > 0)
+                        choice.filter(|_| single || !planets.is_empty() || goods > 0 || bonus > 0)
                     {
                         let votes = if single { BTreeSet::new() } else { planets };
-                        game.cast_vote_with_goods(state, board, seat, Some(id), &votes, goods)?;
+                        game.cast_vote_with_bonus(
+                            state,
+                            board,
+                            seat,
+                            Some(id),
+                            &votes,
+                            goods,
+                            bonus,
+                        )?;
                     } else {
                         game.cast_vote(state, board, seat, None, &BTreeSet::new())?;
                     }

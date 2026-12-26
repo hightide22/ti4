@@ -180,6 +180,10 @@ pub struct Session {
     #[serde(default)]
     pub keleres_rider: Option<(usize, String)>,
     #[serde(default)]
+    pub odlynn_decided: bool,
+    #[serde(default)]
+    pub odlynn: Option<(Seat, String)>,
+    #[serde(default)]
     pub committee_decided: bool,
     #[serde(default)]
     pub action_riders: Vec<ActionRider>,
@@ -297,6 +301,8 @@ impl State {
             quash_decided: false,
             keleres_rider_decided: false,
             keleres_rider: None,
+            odlynn_decided: false,
+            odlynn: None,
             committee_decided: false,
             action_riders: Vec::new(),
             reveal_order,
@@ -780,6 +786,7 @@ impl Game {
             || self.pending_galactic_threat().is_some()
             || self.pending_keleres_rider().is_some()
             || self.pending_action_rider().is_some()
+            || self.pending_odlynn().is_some()
         {
             return None;
         }
@@ -873,6 +880,46 @@ impl Game {
                     .collect();
                 self.agenda.session.as_mut().unwrap().tied = tied;
             }
+        }
+        Ok(())
+    }
+
+    /// Operation Archon is offered before votes are cast.
+    pub fn pending_odlynn(&self) -> Option<Seat> {
+        let session = self.agenda.session.as_ref()?;
+        if session.odlynn_decided
+            || !session.votes.is_empty()
+            || !session.tied.is_empty()
+            || self.pending_quash().is_some()
+            || self.pending_political_secret().is_some()
+            || self.pending_galactic_threat().is_some()
+            || self.pending_keleres_rider().is_some()
+            || self.pending_action_rider().is_some()
+        {
+            return None;
+        }
+        self.players.iter().enumerate().find_map(|(seat, p)| {
+            (p.faction == "keleresx" && self.hero_unlocked(seat)).then_some(seat)
+        })
+    }
+
+    pub fn predict_odlynn(
+        &mut self,
+        state: &TacticalState,
+        seat: Seat,
+        outcome: Option<&str>,
+    ) -> Result<(), &'static str> {
+        if self.pending_odlynn() != Some(seat) {
+            return Err("Operation Archon unavailable");
+        }
+        if outcome.is_some_and(|id| !self.agenda_options(state).iter().any(|(o, _)| o == id)) {
+            return Err("Invalid prediction");
+        }
+        let session = self.agenda.session.as_mut().ok_or("No agenda")?;
+        session.odlynn_decided = true;
+        if let Some(id) = outcome {
+            session.odlynn = Some((seat, id.into()));
+            self.purged_heroes.insert(seat);
         }
         Ok(())
     }
@@ -1368,6 +1415,20 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
     ) -> Result<(), &'static str> {
+        self.cast_vote_with_bonus(state, board, seat, outcome, planets, goods, 0)
+    }
+
+    /// Cast votes with optional Operation Archon votes and commander spending.
+    pub fn cast_vote_with_bonus(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        outcome: Option<&str>,
+        planets: &BTreeSet<String>,
+        goods: u16,
+        bonus: u8,
+    ) -> Result<(), &'static str> {
         if self.has_pending_discards()
             || self.pending_political_secret().is_some()
             || self.pending_pillage().is_some()
@@ -1377,7 +1438,7 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         game.refresh_commanders(&next);
-        game.cast_vote_inner(&mut next, board, seat, outcome, planets, goods)?;
+        game.cast_vote_inner(&mut next, board, seat, outcome, planets, goods, bonus)?;
         game.refresh_commanders(&next);
         game.collect_pillage(&mut next);
         *self = game;
@@ -1393,6 +1454,7 @@ impl Game {
         outcome: Option<&str>,
         planets: &BTreeSet<String>,
         goods: u16,
+        bonus: u8,
     ) -> Result<(), &'static str> {
         if self.pending_quash().is_some() {
             return Err("Resolve Quash first");
@@ -1402,6 +1464,9 @@ impl Game {
         }
         if self.pending_keleres_rider().is_some() {
             return Err("Resolve Keleres Rider first");
+        }
+        if self.pending_odlynn().is_some() {
+            return Err("Resolve Operation Archon first");
         }
         if self.pending_committee().is_some() {
             return Err("Resolve Committee Formation first");
@@ -1429,6 +1494,16 @@ impl Game {
         {
             return Err("It is not this player's vote");
         }
+        if bonus > 6
+            || (bonus > 0
+                && !self
+                    .agenda
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.odlynn.as_ref().is_some_and(|(owner, _)| *owner == seat)))
+        {
+            return Err("Invalid Operation Archon votes");
+        }
         let votes = if let Some(outcome) = outcome {
             if !self
                 .agenda_options(state)
@@ -1438,7 +1513,7 @@ impl Game {
                 return Err("Invalid agenda outcome");
             }
             let single_vote = self.agenda.single_vote();
-            if single_vote && (!planets.is_empty() || goods > 0) {
+            if single_vote && (!planets.is_empty() || goods > 0 || bonus > 0) {
                 return Err("Additional votes are prohibited under Representative Government");
             }
             let hacan = self.can_use_commander(state, seat, "hacan");
@@ -1455,7 +1530,7 @@ impl Game {
             {
                 return Err("Trade goods cannot be spent for these votes");
             }
-            let mut votes = u32::from(single_vote);
+            let mut votes = u32::from(single_vote) + u32::from(bonus);
             for planet in planets {
                 if state.production.exhausted.contains(&(seat, planet.clone())) {
                     return Err("Planet exhausted");
@@ -1491,7 +1566,7 @@ impl Game {
             }
             votes
         } else {
-            if !planets.is_empty() || goods > 0 {
+            if !planets.is_empty() || goods > 0 || bonus > 0 {
                 return Err("Abstaining cannot exhaust planets");
             }
             0
@@ -2107,6 +2182,16 @@ impl Game {
                 }
             }
             _ => return Err("Unsupported agenda"),
+        }
+        if let Some((seat, predicted)) = &session.odlynn {
+            let count = session
+                .votes
+                .iter()
+                .filter(|v| v.outcome.as_deref() != Some(predicted.as_str()))
+                .count()
+                .min(u8::MAX as usize) as u8;
+            state.production.gain_trade_goods(*seat, u16::from(count));
+            self.queue_rider_commands(state, *seat, count);
         }
         self.award_action_riders(state, &session, outcome);
         if let Some((index, predicted)) = &session.keleres_rider {
