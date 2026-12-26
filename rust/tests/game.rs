@@ -8066,13 +8066,13 @@ fn veto_replaces_the_agenda_and_returns_political_secrets() {
     session.when_cursor = 0;
     game.players[0].strategic = 2;
     assert_eq!(game.pending_quash(), Some(0));
-    assert!(game.resolve_veto(&board, &state, 2, true).is_err());
-    game.resolve_quash(&board, &state, 0, false).unwrap();
+    assert!(game.resolve_veto(&board, &mut state, 2, true).is_err());
+    game.resolve_quash(&board, &mut state, 0, false).unwrap();
     assert_eq!(game.pending_political_secret(), Some((index, 1, 0)));
     game.resolve_political_secret(1, true).unwrap();
     assert_eq!(game.pending_veto(), Some(2));
     assert!(game.political_secret_blocks(0));
-    game.resolve_veto(&board, &state, 2, true).unwrap();
+    game.resolve_veto(&board, &mut state, 2, true).unwrap();
     assert_eq!(
         game.agenda.session.as_ref().unwrap().card.alias,
         second.alias
@@ -10717,7 +10717,7 @@ fn commanders_unlock_and_modify_agenda_votes() {
         let seat = game.agenda.current(game.speaker).unwrap();
         game.players[seat].faction = faction.into();
         if game.pending_quash() == Some(seat) {
-            game.resolve_quash(&board, &state, seat, false).unwrap();
+            game.resolve_quash(&board, &mut state, seat, false).unwrap();
         }
         let key = state
             .planet_owners
@@ -10780,7 +10780,8 @@ fn xxcha_commander_can_vote_after_public_execution() {
     let target = game.agenda.current(game.speaker).unwrap();
     game.players[target].faction = "xxcha".into();
     if game.pending_quash() == Some(target) {
-        game.resolve_quash(&board, &state, target, false).unwrap();
+        game.resolve_quash(&board, &mut state, target, false)
+            .unwrap();
     }
     let key = state
         .planet_owners
@@ -10928,6 +10929,117 @@ fn constitution_and_abolishment_skip_without_laws_and_remove_active_laws() {
     enter_agenda(&board, &mut state, &mut game);
     assert_eq!(game.agenda.session.as_ref().unwrap().card.alias, "secret");
     assert_eq!(game.agenda.discard.len(), 2);
+}
+
+#[test]
+fn covert_legislation_hides_the_card_and_resolves_its_actual_effect() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    game.agenda.deck = vec![
+        card("economic_equality"),
+        card("travel_ban"),
+        card("covert"),
+    ];
+    enter_agenda(&board, &mut state, &mut game);
+    let session = game.agenda.session.as_ref().unwrap();
+    assert_eq!(
+        session.visible_card(Some(game.speaker), game.speaker).alias,
+        "travel_ban"
+    );
+    assert_eq!(
+        session
+            .visible_card(Some((game.speaker + 1) % game.players.len()), game.speaker)
+            .alias,
+        "covert"
+    );
+    assert_eq!(game.agenda_options(&state).len(), 2);
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &Default::default())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "for")
+        .unwrap();
+    assert!(state.enforced_travel_ban);
+    assert!(game.agenda.has_law("travel_ban"));
+    assert!(game.agenda.discard.iter().any(|c| c.alias == "covert"));
+}
+
+#[test]
+fn miscount_revotes_a_law_while_its_effects_remain_in_play() {
+    use ti4_core::agenda::Law;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = |alias: &str| {
+        game.agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone()
+    };
+    let law = card("travel_ban");
+    game.agenda.deck = vec![card("economic_equality"), card("miscount")];
+    game.agenda.laws.push(Law {
+        card: law,
+        target: "for".into(),
+    });
+    state.enforced_travel_ban = true;
+    enter_agenda(&board, &mut state, &mut game);
+    assert_eq!(game.agenda_options(&state)[0].0, "law:travel_ban");
+    let mut spent = None;
+    for i in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planet = state
+            .planet_owners
+            .iter()
+            .find(|(k, &s)| {
+                s == seat && state.production.influence.get(*k).copied().unwrap_or(0) > 0
+            })
+            .map(|(k, _)| k.1.clone())
+            .unwrap();
+        if i == 0 {
+            game.cast_vote(
+                &mut state,
+                &board,
+                seat,
+                Some("law:travel_ban"),
+                &[planet.clone()].into(),
+            )
+            .unwrap();
+            spent = Some((seat, planet));
+        } else {
+            game.cast_vote(&mut state, &board, seat, None, &Default::default())
+                .unwrap();
+        }
+    }
+    let session = game.agenda.session.as_ref().unwrap();
+    assert!(session.revote);
+    assert_eq!(session.card.alias, "travel_ban");
+    assert_eq!(session.number, 1);
+    assert!(state.enforced_travel_ban);
+    let (seat, planet) = spent.unwrap();
+    assert!(state.production.exhausted.contains(&(seat, planet)));
+    for _ in 0..game.players.len() {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, seat, None, &Default::default())
+            .unwrap();
+    }
+    game.break_agenda_tie(&mut state, &board, game.speaker, "against")
+        .unwrap();
+    assert!(!state.enforced_travel_ban);
+    assert!(!game.agenda.has_law("travel_ban"));
+    assert_eq!(game.agenda.session.as_ref().unwrap().number, 2);
 }
 
 #[test]
@@ -11471,7 +11583,7 @@ fn quash_replaces_the_revealed_agenda_before_predictions_and_votes() {
         .cast_vote(&mut state, &board, voter, None, &BTreeSet::new())
         .is_err());
     let tokens = game.players[0].strategic;
-    game.resolve_quash(&board, &state, 0, true).unwrap();
+    game.resolve_quash(&board, &mut state, 0, true).unwrap();
     assert_eq!(game.players[0].strategic, tokens - 1);
     assert_eq!(
         game.agenda.session.as_ref().unwrap().card.alias,
@@ -11479,7 +11591,7 @@ fn quash_replaces_the_revealed_agenda_before_predictions_and_votes() {
     );
     assert!(game.agenda.discard.iter().any(|c| c.alias == first.alias));
     if game.pending_quash().is_some() {
-        game.resolve_quash(&board, &state, 0, false).unwrap();
+        game.resolve_quash(&board, &mut state, 0, false).unwrap();
     }
     assert_eq!(game.pending_galactic_threat(), Some(1));
 }

@@ -68,6 +68,7 @@ enum Mode {
 
 #[derive(Default)]
 struct Form {
+    private_agenda: bool,
     investments: [u8; 8],
     odlynn_votes: u8,
     relocations: Vec<ti4_core::relocation::ShipMove>,
@@ -102,6 +103,7 @@ struct Form {
 
 #[derive(Clone)]
 enum Op {
+    TogglePrivateAgenda,
     StageLandingPayment,
     UndoLandingPayment,
     RelocationTarget(Hex),
@@ -362,6 +364,17 @@ impl PlayUi {
         self.cursor = 0;
         self.scroll = 0;
         self.error.clear();
+    }
+
+    fn agenda_viewer(&self, game: &Game) -> Option<Seat> {
+        if self.human.is_none()
+            && self.form.private_agenda
+            && game.agenda.current(game.speaker) == Some(game.speaker)
+        {
+            Some(game.speaker)
+        } else {
+            self.human
+        }
     }
 
     fn payment_rows(
@@ -3463,7 +3476,11 @@ impl PlayUi {
                     .agenda
                     .session
                     .as_ref()
-                    .map(|s| s.card.name.as_str())
+                    .map(|s| {
+                        s.visible_card(self.agenda_viewer(game), game.speaker)
+                            .name
+                            .as_str()
+                    })
                     .unwrap_or("");
                 rows.push(row(
                     "Spend 1 strategy token to discard and reveal a new agenda",
@@ -3551,6 +3568,16 @@ impl PlayUi {
                     return ("Agenda".into(), rows);
                 };
                 let seat = game.agenda.current(game.speaker).unwrap_or(game.speaker);
+                if session.cover.is_some() && self.human.is_none() && seat == game.speaker {
+                    rows.push(row(
+                        if self.form.private_agenda {
+                            "Hide private agenda"
+                        } else {
+                            "Show private agenda to speaker"
+                        },
+                        Op::TogglePrivateAgenda,
+                    ));
+                }
                 for (id, label) in game.agenda_options(state) {
                     if session.tied.is_empty() || session.tied.contains(&id) {
                         rows.push(row(
@@ -3629,7 +3656,9 @@ impl PlayUi {
                 format!(
                     "Agenda {} | {} | Seat {}{}{}",
                     session.number,
-                    session.card.name,
+                    session
+                        .visible_card(self.agenda_viewer(game), game.speaker)
+                        .name,
                     seat + 1,
                     if session.tied.is_empty() {
                         " votes"
@@ -5140,6 +5169,7 @@ impl PlayUi {
                 self.form.system = Some(system);
                 self.form.production.planet = Some(planet);
             }
+            Op::TogglePrivateAgenda => self.form.private_agenda = !self.form.private_agenda,
             Op::AgendaOption(id) => self.form.public = Some(id),
             Op::Influence => {
                 self.form.influence = !self.form.influence;
@@ -5843,10 +5873,11 @@ impl PlayUi {
         if matches!(self.mode, Mode::Agenda) {
             if let Some(session) = &game.agenda.session {
                 let x = screen_width() * 0.55;
-                let text = if session.card.text2.is_empty() {
-                    session.card.text1.clone()
+                let card = session.visible_card(self.agenda_viewer(game), game.speaker);
+                let text = if card.text2.is_empty() {
+                    card.text1.clone()
                 } else {
-                    format!("{}  {}", session.card.text1, session.card.text2)
+                    format!("{}  {}", card.text1, card.text2)
                 };
                 let mut line = String::new();
                 let mut y = 130.0;

@@ -82,6 +82,8 @@ const SUPPORTED: &[&str] = &[
     "minister_war",
     "minister_industry",
     "nexus",
+    "miscount",
+    "covert",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -184,6 +186,10 @@ pub struct ActionRider {
 pub struct Session {
     pub card: Card,
     pub number: u8,
+    #[serde(default)]
+    pub revote: bool,
+    #[serde(default)]
+    pub cover: Option<Card>,
     pub order: Vec<Seat>,
     pub votes: Vec<Vote>,
     #[serde(default)]
@@ -231,6 +237,17 @@ pub struct Session {
     pub pressure_targets: BTreeSet<(Seat, Seat)>,
     #[serde(default)]
     pub transactions: BTreeSet<(Seat, Seat)>,
+}
+
+impl Session {
+    /// Covert Legislation reveals its card only to the speaker.
+    pub fn visible_card(&self, viewer: Option<Seat>, speaker: Seat) -> &Card {
+        if viewer == Some(speaker) {
+            &self.card
+        } else {
+            self.cover.as_ref().unwrap_or(&self.card)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -340,6 +357,8 @@ impl State {
         self.session = Some(Session {
             card,
             number,
+            revote: false,
+            cover: None,
             order,
             votes: Vec::new(),
             awaiting_vote_cards: false,
@@ -1175,7 +1194,7 @@ impl Game {
     pub fn resolve_veto(
         &mut self,
         board: &Board,
-        state: &TacticalState,
+        state: &mut TacticalState,
         seat: Seat,
         play: bool,
     ) -> Result<(), &'static str> {
@@ -1192,6 +1211,7 @@ impl Game {
             return Ok(());
         }
         let mut next = self.clone();
+        let mut next_state = state.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
         let alias = next.players[seat]
             .actions
@@ -1202,16 +1222,24 @@ impl Game {
             .clone();
         next.discard_played_action(seat, &alias)?;
         next.return_political_secrets();
-        next.open_agenda(board, state, old.number)?;
-        next.agenda.discard.push(old.card);
+        if let Some(cover) = old.cover {
+            next.agenda.discard.push(cover);
+        }
+        if old.revote {
+            next.repeal_law(&mut next_state, &old.card.alias)?;
+        } else {
+            next.agenda.discard.push(old.card);
+        }
+        next.open_agenda(board, &next_state, old.number)?;
         *self = next;
+        *state = next_state;
         Ok(())
     }
 
     pub fn resolve_quash(
         &mut self,
         board: &Board,
-        state: &TacticalState,
+        state: &mut TacticalState,
         seat: Seat,
         play: bool,
     ) -> Result<(), &'static str> {
@@ -1223,12 +1251,21 @@ impl Game {
             return Ok(());
         }
         let mut next = self.clone();
+        let mut next_state = state.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
         next.spend_strategy_token(seat)?;
         next.return_political_secrets();
-        next.open_agenda(board, state, old.number)?;
-        next.agenda.discard.push(old.card);
+        if let Some(cover) = old.cover {
+            next.agenda.discard.push(cover);
+        }
+        if old.revote {
+            next.repeal_law(&mut next_state, &old.card.alias)?;
+        } else {
+            next.agenda.discard.push(old.card);
+        }
+        next.open_agenda(board, &next_state, old.number)?;
         *self = next;
+        *state = next_state;
         Ok(())
     }
 
@@ -1637,7 +1674,7 @@ impl Game {
                 .enumerate()
                 .map(|(i, p)| (format!("player:{i}"), p.faction.clone()))
                 .collect(),
-            _ if s.card.alias == "abolishment" => self
+            _ if matches!(s.card.alias.as_str(), "abolishment" | "miscount") => self
                 .agenda
                 .laws
                 .iter()
@@ -2064,12 +2101,19 @@ impl Game {
         let session = self.agenda.session.as_ref().ok_or("No agenda")?;
         if session.deadly_plot_played {
             let session = self.agenda.session.take().unwrap();
+            if let Some(cover) = session.cover {
+                self.agenda.discard.push(cover);
+            }
             if let Some((index, _)) = session.keleres_rider {
                 if let Some(note) = self.notes.get_mut(index) {
                     note.holder = note.owner;
                 }
             }
-            self.agenda.discard.push(session.card);
+            if session.revote {
+                self.repeal_law(state, &session.card.alias)?;
+            } else {
+                self.agenda.discard.push(session.card);
+            }
             self.return_political_secrets();
             return self.finish_agenda(state, board, session.number);
         }
@@ -2125,7 +2169,16 @@ impl Game {
         award: Option<Seat>,
     ) -> Result<(), &'static str> {
         let mut session = self.agenda.session.take().ok_or("No agenda")?;
+        if let Some(cover) = session.cover.take() {
+            self.agenda.discard.push(cover);
+        }
         let alias = session.card.alias.as_str();
+        if session.revote {
+            self.repeal_law(state, alias)?;
+            if let Some(index) = self.agenda.discard.iter().rposition(|c| c.alias == alias) {
+                self.agenda.discard.remove(index);
+            }
+        }
         let sanctions = alias == "sanctions";
         let elected = outcome
             .strip_prefix("player:")
@@ -2137,6 +2190,7 @@ impl Game {
             .map(|v| v.seat)
             .collect();
         match alias {
+            "miscount" => {}
             "nexus" => {
                 if outcome == "for" {
                     state.nexus_sovereignty = true;
@@ -2766,6 +2820,23 @@ impl Game {
                     .collect();
                 self.queue_nekro_gain(state, *nekro, &voters);
             }
+        }
+        if alias == "miscount" {
+            let law = outcome.strip_prefix("law:").ok_or("Choose a law")?;
+            let card = self
+                .agenda
+                .laws
+                .iter()
+                .find(|l| l.card.alias == law)
+                .ok_or("Law is not in play")?
+                .card
+                .clone();
+            self.agenda.discard.push(session.card);
+            self.return_political_secrets();
+            self.agenda.deck.push(card);
+            self.open_agenda(board, state, session.number)?;
+            self.agenda.session.as_mut().ok_or("No revote")?.revote = true;
+            return Ok(());
         }
         if session.card.kind == "Law" && (session.card.target != "For/Against" || outcome == "for")
         {

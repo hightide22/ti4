@@ -5618,6 +5618,7 @@ impl Game {
     ) -> Result<(), &'static str> {
         let limit = self.agenda.deck.len() + self.agenda.discard.len();
         let mut skipped = Vec::new();
+        let mut cover = None;
         for _ in 0..limit {
             if self.agenda.deck.is_empty() {
                 self.agenda.deck.append(&mut self.agenda.discard);
@@ -5626,8 +5627,15 @@ impl Game {
             let Some(card) = self.agenda.deck.last() else {
                 break;
             };
+            if card.alias == "covert" && cover.is_none() {
+                cover = self.agenda.deck.pop();
+                continue;
+            }
             if (self.agenda.laws.is_empty()
-                && matches!(card.alias.as_str(), "constitution" | "abolishment"))
+                && matches!(
+                    card.alias.as_str(),
+                    "constitution" | "abolishment" | "miscount"
+                ))
                 || (card.alias == "redistribution"
                     && !state
                         .planet_owners
@@ -5641,6 +5649,7 @@ impl Game {
                 self.agenda.discard.append(&mut skipped);
                 self.agenda
                     .open(board, self.speaker, self.players.len(), number)?;
+                self.agenda.session.as_mut().unwrap().cover = cover;
                 if let Some(seat) = self.players.iter().position(|p| p.faction == "nekro") {
                     if !self.nekro_can_vote(seat) {
                         self.agenda
@@ -5664,6 +5673,9 @@ impl Game {
             }
         }
         self.agenda.discard.append(&mut skipped);
+        if let Some(cover) = cover {
+            self.agenda.discard.push(cover);
+        }
         Err("No eligible agenda available")
     }
 

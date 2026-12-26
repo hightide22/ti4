@@ -159,7 +159,9 @@ async fn main() {
     let action_rider_smoke = args.iter().any(|a| a == "--action-rider-smoke-test");
     let assassin_smoke = args.iter().any(|a| a == "--assassin-smoke-test");
     let agenda_trade_smoke = args.iter().any(|a| a == "--agenda-trade-smoke-test");
+    let covert_smoke = args.iter().any(|a| a == "--covert-smoke-test");
     let agenda_smoke = assassin_smoke
+        || covert_smoke
         || agenda_trade_smoke
         || rider_smoke
         || xxcha_hero_smoke
@@ -6410,7 +6412,9 @@ async fn main() {
                     .iter()
                     .position(|c| {
                         c.alias
-                            == if classified_smoke {
+                            == if covert_smoke {
+                                "covert"
+                            } else if classified_smoke {
                                 "classified"
                             } else if redistribution_smoke {
                                 "redistribution"
@@ -6430,6 +6434,16 @@ async fn main() {
                     })
                     .unwrap();
                 let card = g.agenda.deck.remove(i);
+                if covert_smoke {
+                    let hidden = g
+                        .agenda
+                        .deck
+                        .iter()
+                        .position(|c| c.alias == "travel_ban")
+                        .unwrap();
+                    let hidden = g.agenda.deck.remove(hidden);
+                    g.agenda.deck.push(hidden);
+                }
                 g.agenda.deck.push(card);
                 if political_smoke {
                     let note = g
@@ -6528,6 +6542,11 @@ async fn main() {
                     None
                 };
                 g.next_round(&board, &mut tactical).unwrap();
+                if covert_smoke {
+                    assert_eq!(g.agenda.session.as_ref().unwrap().card.alias, "travel_ban");
+                    human = g.agenda.current(g.speaker);
+                    play.human = human;
+                }
                 if pressure_smoke {
                     for player in &mut g.players {
                         player.actions.clear();
@@ -6642,6 +6661,9 @@ async fn main() {
                     tactical.production.trade_goods.insert(seat, 10);
                 }
                 play = play_ui::PlayUi::default();
+                if covert_smoke {
+                    play.human = human;
+                }
             }
             if assassin_smoke && frames == 8 {
                 play.show_action_rider_target("assassin".into());
@@ -6660,7 +6682,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if pressure_smoke {
+                        .join(if covert_smoke {
+                            "rust-covert-smoke.png"
+                        } else if pressure_smoke {
                             "rust-diplomatic-pressure-smoke.png"
                         } else if assassin_smoke {
                             "rust-assassin-smoke.png"
@@ -6865,6 +6889,8 @@ async fn main() {
                 g.agenda.session = Some(ti4_core::agenda::Session {
                     card,
                     number: 1,
+                    revote: false,
+                    cover: None,
                     order: vec![1, 2],
                     votes: vec![],
                     awaiting_vote_cards: false,
