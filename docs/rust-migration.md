@@ -109,6 +109,8 @@ Hack Election moves its owner's vote to the end of the current agenda's voting o
 
 Nav Suite ignores anomaly effects during the active player's movement, including gravity-rift rolls and movement bonuses. It does not affect retreats.
 
+Lost Star Chart connects alpha and beta wormhole systems for all players until the tactical action ends, including when Enforced Travel Ban is in play.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.

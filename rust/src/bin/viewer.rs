@@ -4993,6 +4993,14 @@ async fn main() {
                     phase: String::new(),
                     source: "pok".into(),
                 });
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: "lost_star".into(),
+                    name: "Lost Star Chart".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: String::new(),
+                    source: "pok".into(),
+                });
                 let target = board
                     .tiles()
                     .find(|t| {

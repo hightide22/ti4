@@ -97,6 +97,7 @@ pub(crate) struct TacticalEffects {
     pub played: BTreeSet<String>,
     pub flank_speed: bool,
     pub ignore_anomalies: bool,
+    pub lost_star_chart: bool,
     pub silence_origin: Option<Hex>,
     pub solar_flare: bool,
     pub war_machine: bool,
@@ -427,7 +428,7 @@ impl TacticalState {
 
     fn wormholes_connected(&self, first: &BTreeSet<String>, second: &BTreeSet<String>) -> bool {
         !first.is_disjoint(second)
-            || (self.wormhole_reconstruction
+            || ((self.wormhole_reconstruction || self.effects.lost_star_chart)
                 && (first.contains("ALPHA") || first.contains("BETA"))
                 && (second.contains("ALPHA") || second.contains("BETA")))
     }
@@ -450,7 +451,8 @@ impl TacticalState {
     }
 
     fn base_movement_adjacent(&self, board: &Board, hex: Hex) -> Vec<Hex> {
-        if !self.enforced_travel_ban || self.wormhole_reconstruction {
+        if !self.enforced_travel_ban || self.wormhole_reconstruction || self.effects.lost_star_chart
+        {
             return self.adjacent(board, hex);
         }
         let mut result: Vec<_> = board.neighbors(hex).map(|t| t.position).collect();

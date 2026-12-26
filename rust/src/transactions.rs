@@ -128,7 +128,7 @@ impl Game {
                 match (holes, others) {
                     (Some(x), Some(y)) => {
                         !x.is_disjoint(y)
-                            || (state.wormhole_reconstruction
+                            || ((state.wormhole_reconstruction || state.effects.lost_star_chart)
                                 && (x.contains("ALPHA") || x.contains("BETA"))
                                 && (y.contains("ALPHA") || y.contains("BETA")))
                             || (ghost

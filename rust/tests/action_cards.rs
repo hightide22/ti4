@@ -347,6 +347,85 @@ fn nav_suite_ignores_anomalies_only_during_the_active_movement() {
 }
 
 #[test]
+fn lost_star_chart_connects_alpha_and_beta_during_the_tactical_action() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let starting =
+        Board::from_json(&std::fs::read_to_string(root.join("maps/three_player.json")).unwrap())
+            .unwrap();
+    let mut state = load_tactical(&starting, &resources).unwrap();
+    let mut game = Game::new(
+        load_players(&starting, &resources).unwrap(),
+        0,
+        Decks::load(&resources).unwrap(),
+        42,
+    )
+    .unwrap();
+    common::finish_starting_secrets(&mut game);
+    for card in [1, 2, 3, 4, 5, 6] {
+        game.pick(card).unwrap();
+    }
+    let board = Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"},{"q":2,"r":0,"id":"03"},{"q":3,"r":0,"id":"04"}]}"#).unwrap();
+    let h = |q| Hex { q, r: 0 };
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    ship.id = 1;
+    ship.owner = 0;
+    ship.location = Location::Space(h(0));
+    ship.move_value = 1;
+    let mut enemy = ship.clone();
+    enemy.id = 2;
+    enemy.owner = 1;
+    enemy.location = Location::Space(h(3));
+    state.units.clear();
+    state.units.insert(1, ship);
+    state.units.insert(2, enemy);
+    state.tokens.clear();
+    state.terrain.clear();
+    state.planet_owners.clear();
+    state
+        .terrain
+        .entry(h(0))
+        .or_default()
+        .wormholes
+        .insert("ALPHA".into());
+    state
+        .terrain
+        .entry(h(3))
+        .or_default()
+        .wormholes
+        .insert("BETA".into());
+    state.enforced_travel_ban = true;
+    game.players[0].actions = vec![card("lost_star", "Lost Star Chart")];
+    let activation = game.activate(&mut state, &board, h(3)).unwrap();
+    assert!(!game.are_neighbors(&state, &board, 0, 1));
+    assert!(state
+        .route(&board, 1, h(3), &Abilities::default(), false)
+        .is_none());
+    game.play_activation_card(&mut state, &activation, "lost_star", None)
+        .unwrap();
+    assert!(game.are_neighbors(&state, &board, 0, 1));
+    assert!(state
+        .route(&board, 1, h(3), &Abilities::default(), false)
+        .is_some());
+    activation.finish(&mut state);
+    assert!(!game.are_neighbors(&state, &board, 0, 1));
+    assert!(state
+        .route(&board, 1, h(3), &Abilities::default(), false)
+        .is_none());
+}
+
+#[test]
 fn invasion_cards_modify_bombardment_and_defense_only_for_this_action() {
     use ti4_core::fire::FireWindow;
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
