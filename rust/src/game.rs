@@ -1801,25 +1801,27 @@ impl Game {
                 _ => false,
             })
             .collect();
-        if producers.is_empty() {
+        let custodia = state.custodia_mecatol(seat) == Some(system);
+        if producers.is_empty() && !custodia {
             return Err("No production unit in this system");
         }
         for kind in [Kind::Infantry, Kind::Mech] {
             for destination in order.ground_destinations(kind) {
-                let valid = producers.iter().any(|u| {
-                    if seat < self.players.len()
-                        && self.players[seat].faction == "arborec"
-                        && kind == Kind::Infantry
-                        && u.kind == Kind::SpaceDock
-                    {
-                        return false;
-                    }
-                    match (&u.location, &destination) {
-                        (Location::Space(_), _) => true,
-                        (Location::Planet { planet, .. }, Some(p)) => planet == p,
-                        _ => false,
-                    }
-                });
+                let valid = (custodia && destination.as_deref() == Some("mr"))
+                    || producers.iter().any(|u| {
+                        if seat < self.players.len()
+                            && self.players[seat].faction == "arborec"
+                            && kind == Kind::Infantry
+                            && u.kind == Kind::SpaceDock
+                        {
+                            return false;
+                        }
+                        match (&u.location, &destination) {
+                            (Location::Space(_), _) => true,
+                            (Location::Planet { planet, .. }, Some(p)) => planet == p,
+                            _ => false,
+                        }
+                    });
                 if !valid {
                     return Err("Choose a planet containing a production unit");
                 }
@@ -3324,12 +3326,10 @@ impl Game {
             })
             .collect();
         let influence: u32 = state
-            .planet_owners
+            .payment_planets(seat)
             .iter()
-            .filter(|(key, &owner)| {
-                owner == seat && !state.production.exhausted.contains(&(seat, key.1.clone()))
-            })
-            .map(|(key, _)| u32::from(state.production.planet_value(seat, key, true).unwrap_or(0)))
+            .filter(|p| !state.production.exhausted.contains(&(seat, (*p).clone())))
+            .map(|p| u32::from(state.payment_planet_value(seat, p, true).unwrap_or(0)))
             .sum::<u32>()
             + u32::from(*state.production.trade_goods.get(&seat).unwrap_or(&0))
             + if self.xander_owner(seat, 1).is_some() {
@@ -3607,16 +3607,10 @@ impl Game {
             if state.production.exhausted.contains(&(seat, planet.clone())) {
                 return Err("Planet exhausted");
             }
-            let key = state
-                .planet_owners
-                .iter()
-                .find_map(|(key, &owner)| (owner == seat && &key.1 == planet).then_some(key))
-                .ok_or("Planet not controlled")?;
             value += u32::from(
                 state
-                    .production
-                    .planet_value(seat, key, influence)
-                    .ok_or("Missing planet value")?,
+                    .payment_planet_value(seat, planet, influence)
+                    .ok_or("Planet not controlled")?,
             );
         }
         if value < u32::from(cost) {
@@ -4006,6 +4000,21 @@ impl Game {
                             .any(|((h, _), &o)| *h == t.position && o == seat)
                 }) {
                     self.players[seat].points += 1;
+                    for owner in 0..self.players.len() {
+                        if owner != seat
+                            && state.technology.has(owner, "iihq")
+                            && !state
+                                .production
+                                .exhausted
+                                .contains(&(owner, "custodia_ability".into()))
+                        {
+                            self.resolutions.push_back(
+                                crate::resolution::ResolutionChoice::CustodiaVigilia {
+                                    seat: owner,
+                                },
+                            );
+                        }
+                    }
                     if self.players[seat].points >= 10 {
                         self.winner = Some(seat);
                     }
@@ -4905,7 +4914,11 @@ impl Game {
         Ok(())
     }
 
-    pub fn next_round(&mut self, board: &Board, state: &TacticalState) -> Result<(), &'static str> {
+    pub fn next_round(
+        &mut self,
+        board: &Board,
+        state: &mut TacticalState,
+    ) -> Result<(), &'static str> {
         if self.has_pending_discards()
             || self.pending_cybernetic_enhancements().is_some()
             || self.status_pending.is_none()
@@ -4921,7 +4934,7 @@ impl Game {
             self.open_agenda(board, state, 1)?;
             return Ok(());
         }
-        self.begin_draft()
+        self.begin_draft(state)
     }
 
     pub(crate) fn open_agenda(
@@ -4985,11 +4998,12 @@ impl Game {
         self.action_discard.append(&mut self.players[seat].actions);
     }
 
-    pub(crate) fn begin_draft(&mut self) -> Result<(), &'static str> {
+    pub(crate) fn begin_draft(&mut self, state: &mut TacticalState) -> Result<(), &'static str> {
         self.turns.begin_next_draft(self.speaker)?;
         for seat in 0..self.players.len() {
             if self.players[seat].faction.starts_with("keleres") {
                 self.players[seat].commodities = self.players[seat].commodity_limit;
+                state.production.gain_trade_goods(seat, 1);
                 self.queue_trade_agreement(seat);
             }
         }
@@ -5012,6 +5026,7 @@ impl Game {
         if !self.public_deck.is_empty() {
             self.public.push(self.public_deck.remove(0));
         }
+        self.collect_pillage(state);
         Ok(())
     }
 }

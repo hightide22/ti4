@@ -62,21 +62,14 @@ fn payment(
     excluded: &BTreeSet<String>,
 ) -> Payment {
     let mut planets: Vec<_> = state
-        .planet_owners
-        .iter()
-        .filter(|(key, &owner)| {
-            owner == seat
-                && !excluded.contains(&key.1)
-                && !state.production.exhausted.contains(&(seat, key.1.clone()))
+        .payment_planets(seat)
+        .into_iter()
+        .filter(|p| {
+            !excluded.contains(p) && !state.production.exhausted.contains(&(seat, p.clone()))
         })
-        .map(|(key, _)| {
-            (
-                key.1.clone(),
-                state
-                    .production
-                    .planet_value(seat, key, influence)
-                    .unwrap_or(0),
-            )
+        .map(|p| {
+            let value = state.payment_planet_value(seat, &p, influence).unwrap_or(0);
+            (p, value)
         })
         .collect();
     planets.sort_by_key(|(name, value)| (std::cmp::Reverse(*value), name.clone()));
@@ -557,6 +550,12 @@ impl Bot {
                 ResolutionChoice::EmpyreanAgent { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::WormholeCleanup { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::InsiderInformation { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::CustodiaVigilia { .. } => {
+                    ResolutionDecision::Allocation(crate::game::Allocation {
+                        tactical: 2.min(game.reinforcements(state, seat) as u8),
+                        ..Default::default()
+                    })
+                }
                 ResolutionChoice::RiderCommands { count, .. } => {
                     ResolutionDecision::Allocation(crate::game::Allocation {
                         tactical: (*count).min(game.reinforcements(state, seat) as u8),

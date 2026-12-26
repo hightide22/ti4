@@ -115,8 +115,8 @@ impl Game {
         }
         let first = occupied(state, a);
         let second = occupied(state, b);
-        let a_keleres = self.players[a].faction.starts_with("keleres");
-        let b_keleres = self.players[b].faction.starts_with("keleres");
+        let a_keleres = state.technology.has(a, "iihq");
+        let b_keleres = state.technology.has(b, "iihq");
         if a_keleres || b_keleres {
             if let Some(mecatol) = state
                 .planets

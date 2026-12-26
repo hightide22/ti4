@@ -1701,16 +1701,10 @@ impl Game {
                 if state.production.exhausted.contains(&(seat, planet.clone())) {
                     return Err("Planet exhausted");
                 }
-                let key = state
-                    .planet_owners
-                    .iter()
-                    .find_map(|(k, &o)| (o == seat && &k.1 == planet).then_some(k))
-                    .ok_or("Planet not controlled")?;
                 votes += u32::from(
                     state
-                        .production
-                        .planet_value(seat, key, true)
-                        .ok_or("Missing influence")?,
+                        .payment_planet_value(seat, planet, true)
+                        .ok_or("Planet not controlled")?,
                 );
                 votes += u32::from(xxcha);
             }
@@ -2537,7 +2531,7 @@ impl Game {
             self.agenda.cannot_vote.clear();
             self.agenda.exhaust_homes = false;
             self.agenda.exhaust_specialties = false;
-            self.begin_draft()?;
+            self.begin_draft(state)?;
             self.queue_revolution_exhaustion(state);
         }
         Ok(())

@@ -129,7 +129,9 @@ Minister of Industry offers paid production in a system after its owner places a
 
 Baseline bots can use Imperial Arbiter to improve their initiative and attempt a legal paid unit when Minister of Industry triggers.
 
-Council Keleres treats players with units or controlled planets in or adjacent to Mecatol Rex as neighbors for transactions and other neighbor effects.
+I.I.H.Q. Modernization makes its owner neighbors with players with units or controlled planets in or adjacent to Mecatol Rex.
+
+The technology grants the off-map Custodia Vigilia planet card. It can be spent for resources or influence and used for voting. While its owner controls Mecatol Rex, the system gains production and space cannon. Its legendary ability can grant command tokens after another player scores the Imperial Mecatol point.
 
 Landing ground forces on a planet with Keleres mechs requires a separate influence payment for each mech. Payments are validated together before the landing is committed.
 

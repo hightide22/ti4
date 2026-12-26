@@ -66,13 +66,20 @@ fn keleres_neighbors_include_players_near_mecatol_in_both_directions() {
         unit.location = Location::Space(system);
         state.units.insert(id, unit.clone());
     }
+    assert!(!game.are_neighbors(&state, &board, 0, 1));
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("iihq".into());
     assert!(game.are_neighbors(&state, &board, 0, 1));
     assert!(game.are_neighbors(&state, &board, 1, 0));
     assert!(!game.are_neighbors(&state, &board, 0, 2));
     state.units.remove(&2);
     state.planet_owners.insert((mecatol, "mr".into()), 1);
     assert!(game.are_neighbors(&state, &board, 0, 1));
-    game.players[0].faction = "sol".into();
+    state.technology.owned.get_mut(&0).unwrap().remove("iihq");
     assert!(!game.are_neighbors(&state, &board, 0, 1));
 }
 
@@ -305,6 +312,161 @@ fn agency_supply_network_uses_a_different_production_unit_once_per_action() {
         Some(ResolutionChoice::AgencySupply { .. })
     ));
     game.finish_tactical(&mut state, activation).unwrap();
+}
+
+#[test]
+fn iihq_grants_a_movable_card_and_mecatol_abilities_without_a_map_planet() {
+    use ti4_core::{
+        fire::FireWindow,
+        game::Payment,
+        production::Order,
+        tactical::{Kind, Location, TacticalState},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let other = (seat + 1) % game.players.len();
+    game.players[seat].faction = "keleresm".into();
+    state.technology.factions.insert(seat, "keleresm".into());
+    assert_eq!(
+        state.payment_planet_value(seat, TacticalState::CUSTODIA, true),
+        None
+    );
+    state.gain_technology(seat, "iihq").unwrap();
+    assert_eq!(
+        state.payment_planet_value(seat, TacticalState::CUSTODIA, true),
+        Some(3)
+    );
+    assert_eq!(
+        state.payment_planet_value(seat, TacticalState::CUSTODIA, false),
+        Some(2)
+    );
+    assert!(state
+        .payment_planets(seat)
+        .contains(&TacticalState::CUSTODIA.into()));
+    assert!(!state
+        .planet_owners
+        .keys()
+        .any(|(_, p)| p == TacticalState::CUSTODIA));
+    let mecatol = state
+        .planets
+        .iter()
+        .find_map(|(&h, p)| p.contains("mr").then_some(h))
+        .unwrap();
+    state.planet_owners.insert((mecatol, "mr".into()), seat);
+    let capacity = state.production_capacity(seat, mecatol);
+    state
+        .technology
+        .owned
+        .get_mut(&seat)
+        .unwrap()
+        .remove("iihq");
+    assert_eq!(state.production_capacity(seat, mecatol) + 3, capacity);
+    state
+        .technology
+        .owned
+        .get_mut(&seat)
+        .unwrap()
+        .insert("iihq".into());
+    let mut fire_state = state.clone();
+    let mut ship = fire_state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Carrier)
+        .unwrap()
+        .clone();
+    ship.id = 99992;
+    ship.owner = other;
+    ship.location = Location::Space(mecatol);
+    fire_state.units.insert(ship.id, ship);
+    let mut infantry = fire_state.units[&99992].clone();
+    infantry.id = 99993;
+    infantry.kind = Kind::Infantry;
+    infantry.location = Location::Planet {
+        system: mecatol,
+        planet: "mr".into(),
+    };
+    fire_state.units.insert(infantry.id, infantry);
+    assert!(FireWindow::offense(&fire_state, &board, mecatol, other, game.players.len()).is_some());
+    assert!(FireWindow::defense(&fire_state, mecatol, "mr", other).is_some());
+    assert!(game
+        .validate_influence_payments(
+            &state,
+            seat,
+            &[Payment {
+                planets: [TacticalState::CUSTODIA.into()].into(),
+                ..Default::default()
+            }]
+        )
+        .is_ok());
+    state.production.trade_goods.insert(seat, 10);
+    state.production.fleet_supply.insert(seat, 20);
+    let activation = game.activate(&mut state, &board, mecatol).unwrap();
+    let order = Order {
+        units: [(Kind::Infantry, 1)].into(),
+        planet: Some("mr".into()),
+        trade_goods: 1,
+        ..Default::default()
+    };
+    game.produce_tactical(&mut state, &activation, &order, None)
+        .unwrap();
+    game.finish_tactical(&mut state, activation).unwrap();
+}
+
+#[test]
+fn custodia_ability_triggers_only_for_imperials_mecatol_point() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    common::finish_starting_secrets(&mut game);
+    for card in [8, 2, 3, 1, 4, 5] {
+        game.pick(card).unwrap();
+    }
+    let actor = game.turns.active();
+    let keleres = (actor + 1) % game.players.len();
+    game.players[keleres].faction = "keleresm".into();
+    state.technology.factions.insert(keleres, "keleresm".into());
+    state.gain_technology(keleres, "iihq").unwrap();
+    let h = state
+        .planets
+        .iter()
+        .find_map(|(&h, p)| p.contains("mr").then_some(h))
+        .unwrap();
+    state.planet_owners.insert((h, "mr".into()), actor);
+    game.start_strategy(&state, 8).unwrap();
+    game.resolve(
+        &mut state,
+        Choice::Imperial {
+            public: None,
+            payment: ScorePayment::default(),
+        },
+        &board,
+    )
+    .unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::CustodiaVigilia { seat }) if *seat == keleres)
+    );
+    game.resolve_choice(
+        &mut state,
+        &board,
+        keleres,
+        ResolutionDecision::Allocation(Allocation {
+            tactical: 2,
+            ..Default::default()
+        }),
+    )
+    .unwrap();
+    assert!(state
+        .production
+        .exhausted
+        .contains(&(keleres, "custodia_ability".into())));
+    assert!(!state
+        .production
+        .exhausted
+        .contains(&(keleres, "custodia".into())));
 }
 
 #[test]
@@ -572,7 +734,7 @@ fn summit_is_optional_before_strategy_picks_and_allocates_only_available_tokens(
         phase: "Strategy".into(),
         source: "base".into(),
     });
-    game.next_round(&board, &state).unwrap();
+    game.next_round(&board, &mut state).unwrap();
     assert!(matches!(
         game.pending_resolution(),
         Some(ResolutionChoice::Summit { seat: 1 })
@@ -3238,7 +3400,7 @@ fn status_and_public_scoring_validate_payments() {
         )
         .unwrap();
     }
-    game.next_round(&board, &state).unwrap();
+    game.next_round(&board, &mut state).unwrap();
     assert!(matches!(game.turns.phase(), Phase::Draft { .. }));
     assert_eq!(game.turns.round(), 2);
 }
@@ -3296,7 +3458,7 @@ fn computer_players_complete_a_game() {
                 if !game.status_started() {
                     game.finish_status(&mut state).unwrap();
                 } else if game.pending_allocation().is_none() {
-                    game.next_round(&board, &state).unwrap();
+                    game.next_round(&board, &mut state).unwrap();
                 } else {
                     panic!("Bot failed to allocate commands");
                 }
@@ -4455,7 +4617,7 @@ fn cybernetic_enhancements_adds_one_status_token_before_allocation() {
         )
         .unwrap();
     }
-    game.next_round(&board, &state).unwrap();
+    game.next_round(&board, &mut state).unwrap();
 }
 
 #[test]

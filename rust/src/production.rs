@@ -145,6 +145,50 @@ pub(crate) fn limit(kind: Kind) -> Option<usize> {
 }
 
 impl TacticalState {
+    /// Custodia Vigilia is a card in the Keleres play area, outside the map.
+    pub const CUSTODIA: &'static str = "custodia";
+
+    pub fn payment_planets(&self, seat: Seat) -> Vec<String> {
+        let mut planets: Vec<_> = self
+            .planet_owners
+            .iter()
+            .filter(|(_, &owner)| owner == seat)
+            .map(|(key, _)| key.1.clone())
+            .collect();
+        if self.technology.has(seat, "iihq") {
+            planets.push(Self::CUSTODIA.into());
+        }
+        planets
+    }
+
+    pub fn payment_planet_value(&self, seat: Seat, planet: &str, influence: bool) -> Option<u16> {
+        if planet == Self::CUSTODIA && self.technology.has(seat, "iihq") {
+            return Some(if self.production.combined_planet_values.contains(&seat) {
+                5
+            } else if influence {
+                3
+            } else {
+                2
+            });
+        }
+        self.planet_owners
+            .iter()
+            .find_map(|(key, &owner)| (owner == seat && key.1 == planet).then_some(key))
+            .and_then(|key| self.production.planet_value(seat, key, influence))
+    }
+
+    /// The legendary ability grants production and space cannon to Mecatol Rex.
+    pub fn custodia_mecatol(&self, seat: Seat) -> Option<Hex> {
+        if !self.technology.has(seat, "iihq") {
+            return None;
+        }
+        self.planet_owners
+            .iter()
+            .find_map(|((system, planet), &owner)| {
+                (owner == seat && planet == "mr").then_some(*system)
+            })
+    }
+
     /// Resource or influence value of each trade good when spending it.
     pub fn trade_good_value(&self, owner: Seat) -> u32 {
         if self.technology.has(owner, "mc") {
@@ -357,6 +401,9 @@ impl TacticalState {
                 }
             })
             .sum();
+        if self.custodia_mecatol(owner) == Some(target) {
+            base = base.saturating_add(3);
+        }
         if self.technology.has(owner, "mr")
             && self.terrain.get(&target).is_some_and(|t| t.supernova)
             && self.has_units_in(owner, target)
@@ -632,15 +679,7 @@ impl TacticalState {
                 return Err("Planet already exhausted");
             }
             let value = self
-                .planet_owners
-                .iter()
-                .find_map(|(key, &seat)| {
-                    if seat == owner && &key.1 == planet {
-                        self.production.planet_value(owner, key, false)
-                    } else {
-                        None
-                    }
-                })
+                .payment_planet_value(owner, planet, false)
                 .ok_or("Cannot spend this planet")?;
             payment += u32::from(value);
         }

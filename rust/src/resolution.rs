@@ -36,6 +36,9 @@ pub enum ResolutionChoice {
         system: Hex,
         source: u64,
     },
+    CustodiaVigilia {
+        seat: Seat,
+    },
     RemoveTokens {
         seat: Seat,
         remaining: u8,
@@ -246,6 +249,7 @@ impl ResolutionChoice {
             | Self::MinisterIndustry { seat, .. }
             | Self::AgencySupply { seat, .. }
             | Self::AgencyProduction { seat, .. }
+            | Self::CustodiaVigilia { seat }
             | Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
@@ -449,6 +453,24 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::CustodiaVigilia { .. },
+                ResolutionDecision::Allocation(allocation),
+            ) => {
+                let key = (seat, "custodia_ability".to_owned());
+                if !next.technology.has(seat, "iihq")
+                    || next.production.exhausted.contains(&key)
+                    || allocation.total() != game.reinforcements(&next, seat).min(2)
+                {
+                    return Err("Allocate the available Custodia command tokens");
+                }
+                game.allocate(&mut next, seat, allocation)?;
+                next.production.exhausted.insert(key);
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::CustodiaVigilia { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+            }
             (ResolutionChoice::AgencySupply { sources, .. }, ResolutionDecision::Unit(source)) => {
                 if !sources.contains(&source)
                     || game.agency_supply_used.contains(&seat)

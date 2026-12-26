@@ -4612,6 +4612,12 @@ async fn main() {
                 let seat = g.turns.active();
                 let other = (seat + 1) % g.players.len();
                 g.players[other].faction = "keleresm".into();
+                tactical
+                    .technology
+                    .owned
+                    .entry(seat)
+                    .or_default()
+                    .insert("iihq".into());
                 let target = *tactical.planets.keys().next().unwrap();
                 let mut flagship = tactical.units.values().next().unwrap().clone();
                 flagship.id = 99990;
@@ -5699,7 +5705,7 @@ async fn main() {
                 } else {
                     None
                 };
-                g.next_round(&board, &tactical).unwrap();
+                g.next_round(&board, &mut tactical).unwrap();
                 if xxcha_hero_smoke {
                     let order = &mut g.agenda.session.as_mut().unwrap().order;
                     order.retain(|&seat| seat != 0);

@@ -59,8 +59,9 @@ impl WeaponSource {
         match self {
             Self::Unit(id) => state.units.contains_key(id),
             Self::Planet(h, p) => {
-                state.titans_hero_planet.as_ref() == Some(&(*h, p.clone()))
-                    && state.planet_owners.get(&(*h, p.clone())) == Some(&shooter)
+                state.planet_owners.get(&(*h, p.clone())) == Some(&shooter)
+                    && (state.titans_hero_planet.as_ref() == Some(&(*h, p.clone()))
+                        || (p == "mr" && state.custodia_mecatol(shooter) == Some(*h)))
             }
         }
     }
@@ -282,6 +283,20 @@ impl FireWindow {
                     .push((WeaponSource::Unit(unit.id), ability));
             }
         }
+        for owner in 0..seats {
+            if state.custodia_mecatol(owner) == Some(system)
+                && !(state.effects.solar_flare && owner != active)
+                && !((owner == active && enemy.is_none()) || (owner != active && !has_active))
+            {
+                weapons.entry(owner).or_default().push((
+                    WeaponSource::Planet(system, "mr".into()),
+                    Ability {
+                        hits_on: 5,
+                        dice: 1,
+                    },
+                ));
+            }
+        }
         if let Some((h, planet)) = &state.titans_hero_planet {
             if *h == system {
                 if let Some(&owner) = state.planet_owners.get(&(*h, planet.clone())) {
@@ -360,6 +375,22 @@ impl FireWindow {
                     .entry(unit.owner)
                     .or_default()
                     .push((WeaponSource::Unit(unit.id), a));
+            }
+        }
+        if planet == "mr" {
+            if let Some(owner) = state
+                .planet_owners
+                .get(&(system, planet.into()))
+                .copied()
+                .filter(|&owner| owner != active && state.custodia_mecatol(owner) == Some(system))
+            {
+                groups.entry(owner).or_default().push((
+                    WeaponSource::Planet(system, planet.into()),
+                    Ability {
+                        hits_on: 5,
+                        dice: 1,
+                    },
+                ));
             }
         }
         if state.titans_hero_planet.as_ref() == Some(&(system, planet.to_owned())) {

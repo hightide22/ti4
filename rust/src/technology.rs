@@ -246,7 +246,7 @@ impl TacticalState {
         let Some(old) = self.technology.catalog.cards.get(from) else {
             return Vec::new();
         };
-        if !self.technology.has(seat, from) || old.is_upgrade() {
+        if !self.technology.has(seat, from) || old.is_upgrade() || from == "iihq" {
             return Vec::new();
         }
         self.technology
@@ -435,6 +435,9 @@ impl TacticalState {
         alias: &str,
         token: Option<u8>,
     ) -> Result<(), &'static str> {
+        if alias == "iihq" {
+            return Err("I.I.H.Q. Modernization cannot receive an assimilator token");
+        }
         if seat == source
             || self.technology.factions.get(&seat).map(String::as_str) != Some("nekro")
             || !self.technology.has(source, alias)

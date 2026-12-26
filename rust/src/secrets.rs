@@ -129,6 +129,15 @@ pub fn requirement(
                 .iter()
                 .map(|p| u32::from(*values.get(*p).unwrap_or(&0)))
                 .sum::<u32>()
+                .saturating_add(if state.technology.has(seat, "iihq") {
+                    if alias == "eh" {
+                        3
+                    } else {
+                        2
+                    }
+                } else {
+                    0
+                })
                 >= 12
         }
         "fc" => {
@@ -197,9 +206,12 @@ pub fn requirement(
             .planets
             .keys()
             .any(|h| state.production_capacity(seat, *h) >= 8),
-        "sai" => planets
-            .iter()
-            .any(|p| state.planet_info.get(*p).is_some_and(|i| i.legendary)),
+        "sai" => {
+            state.technology.has(seat, "iihq")
+                || planets
+                    .iter()
+                    .any(|p| state.planet_info.get(*p).is_some_and(|i| i.legendary))
+        }
         "syc" => planets.iter().any(|(h, _)| {
             state
                 .planet_owners

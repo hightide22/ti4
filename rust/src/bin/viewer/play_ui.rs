@@ -377,22 +377,25 @@ impl PlayUi {
             1 => "Resources",
             _ => "Influence",
         };
-        for (key, &owner) in &state.planet_owners {
-            if owner != seat || state.production.exhausted.contains(&(seat, key.1.clone())) {
+        for planet in state.payment_planets(seat) {
+            if state.production.exhausted.contains(&(seat, planet.clone())) {
                 continue;
             }
             rows.push(row(
                 format!(
                     "{} {} {} ({})",
-                    mark(pay.planets.contains(&key.1)),
+                    mark(pay.planets.contains(&planet)),
                     label,
-                    key.1,
+                    if planet == TacticalState::CUSTODIA {
+                        "Custodia Vigilia"
+                    } else {
+                        &planet
+                    },
                     state
-                        .production
-                        .planet_value(seat, key, influence)
+                        .payment_planet_value(seat, &planet, influence)
                         .unwrap_or(0)
                 ),
-                Op::PayPlanet(key.1.clone(), kind),
+                Op::PayPlanet(planet, kind),
             ));
         }
         rows.push(row(
@@ -430,7 +433,32 @@ impl PlayUi {
         }
     }
 
-    fn production_xander_rows(&self, rows: &mut Vec<Row>, game: &Game, seat: Seat) {
+    fn production_payment_extras(
+        &self,
+        rows: &mut Vec<Row>,
+        game: &Game,
+        state: &TacticalState,
+        seat: Seat,
+    ) {
+        if state.technology.has(seat, "iihq")
+            && !state
+                .production
+                .exhausted
+                .contains(&(seat, TacticalState::CUSTODIA.into()))
+        {
+            rows.push(row(
+                format!(
+                    "{} Pay Custodia Vigilia",
+                    mark(
+                        self.form
+                            .production
+                            .pay_planets
+                            .contains(TacticalState::CUSTODIA)
+                    )
+                ),
+                Op::PayPlanet(TacticalState::CUSTODIA.into(), 4),
+            ));
+        }
         if game.xander_owner(seat, 1).is_some() {
             rows.push(row(
                 format!("Xander commodities + ({})", self.form.production.xander),
@@ -894,7 +922,12 @@ impl PlayUi {
                                 {
                                     rows.push(row(
                                         format!(
-                                            "Produce at unit #{source} | {},{} | {} | {value}",
+                                            "Produce at {} | {},{} | {} | {value}",
+                                            if source == Game::CUSTODIA_SOURCE {
+                                                "Custodia Vigilia".into()
+                                            } else {
+                                                format!("unit #{source}")
+                                            },
                                             system.q,
                                             system.r,
                                             planet.as_deref().unwrap_or("space")
@@ -999,7 +1032,7 @@ impl PlayUi {
                             }
                             rows.push(row("Trade goods +", Op::Goods(4, 1)));
                             rows.push(row("Trade goods -", Op::Goods(4, -1)));
-                            self.production_xander_rows(&mut rows, game, seat);
+                            self.production_payment_extras(&mut rows, game, state, seat);
                             rows.push(row("Confirm production", Op::DirectiveProduce));
                             rows.push(row("Skip this system", Op::DirectiveGain(None)));
                             format!(
@@ -1075,7 +1108,7 @@ impl PlayUi {
                             }
                             rows.push(row("Trade goods +", Op::Goods(4, 1)));
                             rows.push(row("Trade goods -", Op::Goods(4, -1)));
-                            self.production_xander_rows(&mut rows, game, seat);
+                            self.production_payment_extras(&mut rows, game, state, seat);
                             if self.form.unit.is_some() {
                                 rows.push(row("Confirm production", Op::DirectiveProduce));
                             }
@@ -1395,6 +1428,18 @@ impl PlayUi {
                             }
                             rows.push(row("Decline exchange", Op::DirectiveGain(None)));
                             format!("Seat {} | Ilyxum", seat + 1)
+                        }
+                        ResolutionChoice::CustodiaVigilia { .. } => {
+                            self.allocation_rows(&mut rows);
+                            rows.push(row(
+                                "Exhaust Custodia Vigilia and gain tokens",
+                                Op::DirectiveCommands,
+                            ));
+                            rows.push(row(
+                                "Keep the legendary ability ready",
+                                Op::DirectiveGain(None),
+                            ));
+                            format!("Seat {} | Custodia Vigilia", seat + 1)
                         }
                         ResolutionChoice::RiderCommands { count, .. } => {
                             self.allocation_rows(&mut rows);
@@ -2865,6 +2910,25 @@ impl PlayUi {
                                     ));
                                 }
                             }
+                            if state.technology.has(seat, "iihq")
+                                && !state
+                                    .production
+                                    .exhausted
+                                    .contains(&(seat, TacticalState::CUSTODIA.into()))
+                            {
+                                rows.push(row(
+                                    format!(
+                                        "{} Custodia Vigilia | 3 influence",
+                                        mark(
+                                            self.form
+                                                .payment
+                                                .planets
+                                                .contains(TacticalState::CUSTODIA)
+                                        )
+                                    ),
+                                    Op::PayPlanet(TacticalState::CUSTODIA.into(), 0),
+                                ));
+                            }
                             rows.push(row(
                                 format!("Trade goods + ({})", self.form.payment.goods),
                                 Op::Goods(0, 1),
@@ -3070,21 +3134,23 @@ impl PlayUi {
                     }
                     let xxcha = game.can_use_commander(state, seat, "xxcha");
                     let hacan = game.can_use_commander(state, seat, "hacan");
-                    for (key, &owner) in &state.planet_owners {
-                        if owner == seat
-                            && !state.production.exhausted.contains(&(seat, key.1.clone()))
-                        {
+                    for planet in state.payment_planets(seat) {
+                        if !state.production.exhausted.contains(&(seat, planet.clone())) {
                             let influence =
-                                state.production.planet_value(seat, key, true).unwrap_or(0);
+                                state.payment_planet_value(seat, &planet, true).unwrap_or(0);
                             if influence > 0 || xxcha {
                                 rows.push(row(
                                     format!(
                                         "{} {} ({} votes)",
-                                        mark(self.form.payment.planets.contains(&key.1)),
-                                        key.1,
+                                        mark(self.form.payment.planets.contains(&planet)),
+                                        if planet == TacticalState::CUSTODIA {
+                                            "Custodia Vigilia"
+                                        } else {
+                                            &planet
+                                        },
                                         influence + u16::from(xxcha)
                                     ),
-                                    Op::PayPlanet(key.1.clone(), 5),
+                                    Op::PayPlanet(planet, 5),
                                 ));
                             }
                         }
@@ -3358,7 +3424,7 @@ impl PlayUi {
                         }
                         rows.push(row("Trade goods +", Op::Goods(4, 1)));
                         rows.push(row("Trade goods -", Op::Goods(4, -1)));
-                        self.production_xander_rows(&mut rows, game, seat);
+                        self.production_payment_extras(&mut rows, game, state, seat);
                     }
                     7 if game.players[seat].faction == "nekro" => {
                         self.allocation_rows(&mut rows);
@@ -4843,6 +4909,11 @@ impl PlayUi {
             {
                 self.form.allocation.tactical =
                     (*count).min(game.reinforcements(state, *seat) as u8);
+            }
+            if let Some(ti4_core::resolution::ResolutionChoice::CustodiaVigilia { seat }) =
+                game.pending_resolution()
+            {
+                self.form.allocation.tactical = 2.min(game.reinforcements(state, *seat) as u8);
             }
         }
         if game.pending_antivirus().is_some() && !matches!(self.mode, Mode::Antivirus) {

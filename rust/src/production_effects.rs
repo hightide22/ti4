@@ -9,6 +9,7 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    pub const CUSTODIA_SOURCE: UnitId = UnitId::MAX;
     /// A single unit's production value and placement area.
     pub fn agency_source(
         &self,
@@ -17,6 +18,11 @@ impl Game {
         id: UnitId,
     ) -> Option<(Hex, Option<String>, u16)> {
         use crate::production::Production;
+        if id == Self::CUSTODIA_SOURCE {
+            return state
+                .custodia_mecatol(seat)
+                .map(|h| (h, Some("mr".into()), 3));
+        }
         let unit = state.units.get(&id)?;
         if unit.owner != seat {
             return None;
@@ -74,10 +80,14 @@ impl Game {
         if single_dock {
             original.truncate(1);
         }
+        if !single_dock && state.custodia_mecatol(seat) == Some(system) {
+            original.push(Self::CUSTODIA_SOURCE);
+        }
         let sources: Vec<_> = state
             .units
             .keys()
             .copied()
+            .chain(state.custodia_mecatol(seat).map(|_| Self::CUSTODIA_SOURCE))
             .filter(|id| !original.contains(id) && self.agency_source(state, seat, *id).is_some())
             .collect();
         if !original.is_empty() && !sources.is_empty() {
