@@ -109,6 +109,8 @@ pub struct Battle {
     barrage_resolving: bool,
     barrage_casualties: bool,
     yin_agent: Option<(Seat, usize, crate::tactical::Kind, Location)>,
+    courageous_offers: VecDeque<(usize, u8)>,
+    courageous_targets: Option<(usize, u8)>,
     sustain_hits: [u32; 2],
     duranium: [bool; 2],
     duranium_resolved: [bool; 2],
@@ -373,6 +375,8 @@ impl Battle {
             barrage_resolving: false,
             barrage_casualties: false,
             yin_agent: None,
+            courageous_offers: VecDeque::new(),
+            courageous_targets: None,
             sustain_hits: [1; 2],
             duranium: [false; 2],
             duranium_resolved: [false; 2],
@@ -471,6 +475,44 @@ impl Battle {
 
     pub(crate) fn close_yin_agent(&mut self) {
         self.yin_agent = None;
+    }
+
+    pub(crate) fn offer_courageous(&mut self, side: usize, threshold: u8) {
+        self.courageous_offers.push_back((side, threshold));
+    }
+
+    pub fn courageous_offer(&self) -> Option<(usize, u8)> {
+        self.courageous_offers.front().copied()
+    }
+
+    pub(crate) fn close_courageous(&mut self, hits: u8) -> Result<(), &'static str> {
+        let (side, _) = self
+            .courageous_offers
+            .pop_front()
+            .ok_or("No Courageous offer")?;
+        let count = hits.min(self.sides[1 - side].len() as u8);
+        if count > 0 {
+            self.courageous_targets = Some((1 - side, count));
+        }
+        Ok(())
+    }
+
+    pub fn courageous_target_side(&self) -> Option<usize> {
+        self.courageous_targets.map(|(side, _)| side)
+    }
+
+    pub fn resolve_courageous_target(&mut self, id: UnitId) -> Result<(), &'static str> {
+        let (side, count) = self.courageous_targets.ok_or("No Courageous target")?;
+        if self.sides[side].remove(&id).is_none() {
+            return Err("Choose an opposing ship");
+        }
+        self.record_destruction(side, id);
+        self.courageous_targets = if count > 1 && !self.sides[side].is_empty() {
+            Some((side, count - 1))
+        } else {
+            None
+        };
+        Ok(())
     }
 
     /// Magen chooses the opposing ground force that receives its opening hit.
@@ -1534,6 +1576,8 @@ impl Battle {
             || self.magen_pending().is_some()
             || self.duranium_pending().is_some()
             || self.yin_agent.is_some()
+            || !self.courageous_offers.is_empty()
+            || self.courageous_targets.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
         {
@@ -1849,6 +1893,8 @@ impl Battle {
             || self.magen_pending().is_some()
             || self.duranium_pending().is_some()
             || self.yin_agent.is_some()
+            || !self.courageous_offers.is_empty()
+            || self.courageous_targets.is_some()
             || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
@@ -1914,6 +1960,8 @@ impl Battle {
         sustain: bool,
     ) -> Result<(), &'static str> {
         if self.yin_agent.is_some()
+            || !self.courageous_offers.is_empty()
+            || self.courageous_targets.is_some()
             || side > 1
             || self.pending[side] == 0
             || self.last_sustain.is_some()

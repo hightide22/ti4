@@ -280,6 +280,7 @@ async fn main() {
     let minister_peace_smoke = args.iter().any(|a| a == "--minister-peace-smoke-test");
     let secret_fragment_smoke = args.iter().any(|a| a == "--secret-fragment-smoke-test");
     let master_plan_smoke = args.iter().any(|a| a == "--master-plan-smoke-test");
+    let courageous_smoke = args.iter().any(|a| a == "--courageous-smoke-test");
     let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -450,6 +451,7 @@ async fn main() {
         || minister_peace_smoke
         || secret_fragment_smoke
         || master_plan_smoke
+        || courageous_smoke
         || minister_industry_smoke
         || invasion_smoke
         || component_smoke
@@ -1688,9 +1690,53 @@ async fn main() {
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
         let yin_agent_input = battle.as_ref().is_some_and(|b| b.yin_agent().is_some());
+        let courageous_target = battle.as_ref().and_then(|b| b.courageous_target_side());
+        let courageous_offer = battle
+            .as_ref()
+            .and_then(|b| b.courageous_offer())
+            .filter(|_| courageous_target.is_none() && !yin_agent_input);
+        if let Some((side, _)) = courageous_offer {
+            if is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::D) {
+                if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
+                    match g.resolve_courageous(b, !is_key_pressed(KeyCode::D)) {
+                        Ok(()) => {
+                            notice = format!(
+                                "Courageous to the End resolved for player {}",
+                                b.owner(side).unwrap_or(0) + 1
+                            )
+                        }
+                        Err(e) => notice = e.into(),
+                    }
+                }
+            }
+        }
+        if let Some(side) = courageous_target {
+            if let Some(b) = battle.as_mut() {
+                let targets: Vec<_> = b.side(side).unwrap().keys().copied().collect();
+                if !targets.is_empty() {
+                    assault_cursor %= targets.len();
+                    if is_key_pressed(KeyCode::Down) {
+                        assault_cursor = (assault_cursor + 1) % targets.len();
+                    }
+                    if is_key_pressed(KeyCode::Up) {
+                        assault_cursor = (assault_cursor + targets.len() - 1) % targets.len();
+                    }
+                    if is_key_pressed(KeyCode::Enter) {
+                        match b.resolve_courageous_target(targets[assault_cursor]) {
+                            Ok(()) => {
+                                assault_cursor = 0;
+                                notice = "Ship destroyed".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
+        }
         let assault_input = battle
             .as_ref()
-            .and_then(|b| b.assault_side().map(|side| (side, b.assault_targets())));
+            .and_then(|b| b.assault_side().map(|side| (side, b.assault_targets())))
+            .filter(|_| courageous_target.is_none() && courageous_offer.is_none());
         if let Some((_, targets)) = assault_input.as_ref() {
             if !targets.is_empty() {
                 assault_cursor %= targets.len();
@@ -1897,6 +1943,8 @@ async fn main() {
             || sol_input
             || kuuasi_input
             || yin_agent_input
+            || courageous_target.is_some()
+            || courageous_offer.is_some()
             || duranium_input.is_some()
             || assault_input.is_some()
             || magen_input.is_some()
@@ -3263,6 +3311,60 @@ async fn main() {
                         SKYBLUE,
                     );
                 }
+            } else if let Some((side, threshold)) = courageous_offer {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("COURAGEOUS TO THE END", 32.0, 42.0, 28.0, SKYBLUE);
+                draw_text(
+                    &format!(
+                        "Player {} | Roll 2 dice, hitting on {threshold}+",
+                        b.owner(side).unwrap_or(0) + 1
+                    ),
+                    32.0,
+                    105.0,
+                    22.0,
+                    WHITE,
+                );
+                draw_text(
+                    "Enter: play card | D: decline",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if let Some(side) = courageous_target {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text(
+                    "COURAGEOUS TO THE END | DESTROY A SHIP",
+                    32.0,
+                    42.0,
+                    28.0,
+                    SKYBLUE,
+                );
+                if let Some(units) = b.side(side) {
+                    for (i, id) in units.keys().enumerate() {
+                        let kind = tactical
+                            .units
+                            .get(id)
+                            .map_or_else(|| "Ship".into(), |u| format!("{:?}", u.kind));
+                        draw_text(
+                            &format!(
+                                "{} {kind} #{id}",
+                                if i == assault_cursor { ">" } else { " " }
+                            ),
+                            32.0,
+                            100.0 + i as f32 * 27.0,
+                            20.0,
+                            if i == assault_cursor { GOLD } else { WHITE },
+                        );
+                    }
+                }
+                draw_text(
+                    "Up/Down: select | Enter: destroy",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
             } else if let Some((side, units)) = assault_input.as_ref() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("ASSAULT CANNON | DESTROY A SHIP", 32.0, 42.0, 28.0, SKYBLUE);
@@ -7457,6 +7559,71 @@ async fn main() {
                 fs::create_dir_all(&directory).unwrap();
                 get_screen_data()
                     .export_png(&directory.join("rust-duranium-smoke.png").to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if courageous_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Courageous smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    g.choose_starting_secret(seat, &cards[0].alias.clone())
+                        .unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let card = ti4_core::game::Card {
+                    alias: "courageous".into(),
+                    name: "Courageous to the End".into(),
+                    text: String::new(),
+                    points: 1,
+                    phase: "Action".into(),
+                    source: "base".into(),
+                };
+                g.players[0].actions = vec![card];
+                let system = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                for (id, owner) in [(10000, 0), (10001, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.kind = Kind::Cruiser;
+                    ship.location = Location::Space(system);
+                    ship.combat_hits_on = 8;
+                    ship.combat_dice = 1;
+                    ship.sustain = false;
+                    tactical.units.insert(id, ship.clone());
+                }
+                let mut b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                b.decline_retreat(1).unwrap();
+                b.decline_retreat(0).unwrap();
+                b.roll([&[1], &[10]], [0, 0]).unwrap();
+                b.assign_hit(0, 10000, false).unwrap();
+                g.collect_yin_agent(&mut tactical, &mut b);
+                assert!(b.courageous_offer().is_some());
+                battle = Some(b);
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-courageous-smoke.png")
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }

@@ -93,12 +93,28 @@ impl Game {
         if self.pending_resolution().is_some() || battle.yin_agent().is_some() {
             return;
         }
+        while let Some((side, _)) = battle.courageous_offer() {
+            if battle
+                .owner(side)
+                .is_some_and(|seat| self.courageous_card(seat))
+            {
+                break;
+            }
+            let _ = battle.close_courageous(0);
+        }
         let owner = self.players.iter().position(|p| p.faction == "yin");
         while let Some((side, id, barrage, by_opponent)) = battle.next_destroyed_unit() {
             let Some(unit) = state.units.get(&id).cloned() else {
                 continue;
             };
             self.record_destroyed_unit(state, &unit);
+            if battle.is_space() && !barrage && unit.kind.is_ship() {
+                if let Some(seat) = battle.owner(side) {
+                    if self.courageous_card(seat) {
+                        battle.offer_courageous(side, unit.combat_hits_on);
+                    }
+                }
+            }
             if by_opponent {
                 if let Some(shooter) = battle.owner(1 - side) {
                     if matches!(unit.kind, Kind::Flagship | Kind::WarSun) {
@@ -137,6 +153,39 @@ impl Game {
             battle.offer_yin_agent((owner, side, kind, location));
             break;
         }
+    }
+
+    pub fn courageous_card(&self, seat: Seat) -> bool {
+        self.can_play_actions(seat)
+            && self
+                .players
+                .get(seat)
+                .is_some_and(|p| p.actions.iter().any(|c| c.name == "Courageous to the End"))
+    }
+
+    pub fn resolve_courageous(
+        &mut self,
+        battle: &mut Battle,
+        play: bool,
+    ) -> Result<(), &'static str> {
+        let (side, threshold) = battle.courageous_offer().ok_or("No Courageous offer")?;
+        if !play {
+            return battle.close_courageous(0);
+        }
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        if !self.courageous_card(seat) {
+            return Err("Courageous to the End unavailable");
+        }
+        let alias = self.players[seat]
+            .actions
+            .iter()
+            .find(|c| c.name == "Courageous to the End")
+            .unwrap()
+            .alias
+            .clone();
+        let hits = (0..2).filter(|_| self.roll_d10() >= threshold).count() as u8;
+        self.discard_played_action(seat, &alias)?;
+        battle.close_courageous(hits)
     }
 
     pub fn resolve_yin_agent(

@@ -64,6 +64,53 @@ fn master_plan_grants_an_action_and_can_be_sabotaged() {
 }
 
 #[test]
+fn courageous_triggers_on_a_destroyed_ship_and_assigns_enemy_losses() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    for p in &mut game.players {
+        p.actions.clear();
+        p.secrets.clear();
+    }
+    let mut card = action_test_card("courageous");
+    card.name = "Courageous to the End".into();
+    game.players[0].actions.push(card);
+    let system = *state.planets.keys().next().unwrap();
+    let mut unit = state.units.values().next().unwrap().clone();
+    state.units.clear();
+    for (id, owner) in [(100, 0), (101, 0), (102, 1), (103, 1)] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.kind = Kind::Cruiser;
+        unit.location = Location::Space(system);
+        unit.combat_hits_on = 1;
+        unit.combat_dice = 1;
+        unit.sustain = false;
+        state.units.insert(id, unit.clone());
+    }
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1, 1], &[10, 1]], [0, 0]).unwrap();
+    battle.assign_hit(0, 100, false).unwrap();
+    game.collect_yin_agent(&mut state, &mut battle);
+    assert_eq!(battle.courageous_offer(), Some((0, 1)));
+    assert!(battle.assign_hit(0, 101, false).is_err());
+    game.resolve_courageous(&mut battle, true).unwrap();
+    assert_eq!(battle.courageous_target_side(), Some(1));
+    battle.resolve_courageous_target(102).unwrap();
+    battle.resolve_courageous_target(103).unwrap();
+    assert!(battle.side(1).unwrap().is_empty());
+    assert!(game.players[0].actions.is_empty());
+}
+
+#[test]
 fn fire_destruction_opens_the_matching_secret_objectives() {
     use ti4_core::{
         fire::FireWindow,

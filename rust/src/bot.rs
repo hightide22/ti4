@@ -235,6 +235,22 @@ impl Bot {
             }
             return Ok(false);
         }
+        if let Some(side) = battle.courageous_target_side() {
+            if computer(side) {
+                let target = cheapest(battle.side(side).unwrap().keys().copied().collect())
+                    .ok_or("No Courageous target")?;
+                battle.resolve_courageous_target(target)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
+        if let Some((side, _)) = battle.courageous_offer() {
+            if computer(side) {
+                game.resolve_courageous(battle, true)?;
+                return Ok(true);
+            }
+            return Ok(false);
+        }
         if let Some(side) = battle.kuuasi_pending() {
             if computer(side) {
                 game.resolve_kuuasi(state, battle, &[], &[])?;
