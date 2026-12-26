@@ -165,6 +165,7 @@ const ACTION_DECK: &[&str] = &[
     "counterstroke",
     "fsb",
     "nav_suite",
+    "assassin",
     "blitz",
     "solar_flare",
     "war_machine1",

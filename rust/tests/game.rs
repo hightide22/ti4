@@ -5180,6 +5180,30 @@ fn rider_card(alias: &str) -> ti4_core::game::Card {
 }
 
 #[test]
+fn assassinate_representative_prevents_only_the_current_agenda_vote() {
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    enter_agenda(&board, &mut state, &mut game);
+    for player in &mut game.players {
+        player.faction = "sol".into();
+        player.actions.clear();
+    }
+    game.players[0].actions.push(rider_card("assassin"));
+    assert_eq!(game.pending_action_rider(), Some(0));
+    assert!(game
+        .play_action_rider(&state, 0, Some(("assassin", "for")))
+        .is_err());
+    game.play_action_rider(&state, 0, Some(("assassin", "player:1")))
+        .unwrap();
+    let session = game.agenda.session.as_ref().unwrap();
+    assert!(!session.order.contains(&1));
+    assert!(session.order.contains(&0));
+    assert!(game.players[0].actions.is_empty());
+    assert!(game.agenda.cannot_vote.is_empty());
+}
+
+#[test]
 fn hacan_hero_waives_only_cost_and_is_purged_after_valid_production() {
     use ti4_core::{production::Order, tactical::Kind};
     let Some((board, mut state, mut game)) = setup() else {
@@ -5964,8 +5988,10 @@ fn action_riders_predict_in_order_and_sanction_allows_voting() {
     enter_agenda(&board, &mut state, &mut game);
     let card = game
         .agenda
-        .deck
+        .session
         .iter()
+        .map(|s| &s.card)
+        .chain(game.agenda.deck.iter())
         .find(|c| c.alias == "travel_ban")
         .unwrap()
         .clone();
@@ -6032,8 +6058,10 @@ fn action_rider_rewards_require_valid_placement_and_command_allocation() {
     enter_agenda(&board, &mut state, &mut game);
     game.agenda.session.as_mut().unwrap().card = game
         .agenda
-        .deck
+        .session
         .iter()
+        .map(|s| &s.card)
+        .chain(game.agenda.deck.iter())
         .find(|c| c.alias == "travel_ban")
         .unwrap()
         .clone();

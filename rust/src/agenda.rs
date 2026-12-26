@@ -454,11 +454,12 @@ impl Game {
             .actions
             .iter()
             .filter(|c| {
-                RiderKind::from_alias(&c.alias).is_some_and(|kind| {
-                    !self.agenda.session.as_ref().is_some_and(|session| {
-                        session.action_riders.iter().any(|rider| rider.kind == kind)
+                c.alias == "assassin"
+                    || RiderKind::from_alias(&c.alias).is_some_and(|kind| {
+                        !self.agenda.session.as_ref().is_some_and(|session| {
+                            session.action_riders.iter().any(|rider| rider.kind == kind)
+                        })
                     })
-                })
             })
             .map(|c| c.alias.clone())
             .collect()
@@ -501,6 +502,30 @@ impl Game {
             .position(|&s| s == seat)
             .map_or(0, |i| (i + 1) % order.len());
         if let Some((alias, outcome)) = choice {
+            if alias == "assassin" {
+                let target = outcome
+                    .strip_prefix("player:")
+                    .and_then(|s| s.parse::<Seat>().ok())
+                    .filter(|&s| s < self.players.len())
+                    .ok_or("Choose a player to prevent from voting")?;
+                if !self.action_rider_cards(seat).iter().any(|a| a == alias) {
+                    return Err("Action card unavailable");
+                }
+                self.discard_played_action(seat, alias)?;
+                let session = self.agenda.session.as_mut().unwrap();
+                session.order.retain(|&s| s != target);
+                session.rider_passed.clear();
+                session.rider_cursor = next_cursor;
+                if session.order.is_empty() {
+                    let tied = self
+                        .agenda_options(state)
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect();
+                    self.agenda.session.as_mut().unwrap().tied = tied;
+                }
+                return Ok(());
+            }
             let kind = RiderKind::from_alias(alias).ok_or("Unknown rider")?;
             if !self.action_rider_cards(seat).iter().any(|a| a == alias)
                 || !self

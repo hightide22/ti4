@@ -144,8 +144,10 @@ async fn main() {
     let redistribution_smoke = args.iter().any(|a| a == "--redistribution-smoke-test");
     let classified_smoke = args.iter().any(|a| a == "--classified-smoke-test");
     let action_rider_smoke = args.iter().any(|a| a == "--action-rider-smoke-test");
+    let assassin_smoke = args.iter().any(|a| a == "--assassin-smoke-test");
     let agenda_trade_smoke = args.iter().any(|a| a == "--agenda-trade-smoke-test");
-    let agenda_smoke = agenda_trade_smoke
+    let agenda_smoke = assassin_smoke
+        || agenda_trade_smoke
         || rider_smoke
         || xxcha_hero_smoke
         || committee_smoke
@@ -5314,9 +5316,20 @@ async fn main() {
                     g.players[0].points = 1;
                 }
                 for player in &mut g.players {
-                    player
-                        .actions
-                        .retain(|c| ti4_core::agenda::RiderKind::from_alias(&c.alias).is_none());
+                    player.actions.retain(|c| {
+                        c.alias != "assassin"
+                            && ti4_core::agenda::RiderKind::from_alias(&c.alias).is_none()
+                    });
+                }
+                if assassin_smoke {
+                    g.players[g.speaker].actions.push(ti4_core::game::Card {
+                        alias: "assassin".into(),
+                        name: "Assassinate Representative".into(),
+                        text: String::new(),
+                        points: 0,
+                        phase: "Agenda".into(),
+                        source: "test".into(),
+                    });
                 }
                 if action_rider_smoke {
                     g.players[g.speaker].actions.push(ti4_core::game::Card {
@@ -5450,6 +5463,9 @@ async fn main() {
                 }
                 play = play_ui::PlayUi::default();
             }
+            if assassin_smoke && frames == 8 {
+                play.show_action_rider_target("assassin".into());
+            }
             if agenda_trade_smoke && frames == 8 {
                 let g = game.as_mut().unwrap();
                 for player in &mut g.players {
@@ -5464,7 +5480,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if agenda_trade_smoke {
+                        .join(if assassin_smoke {
+                            "rust-assassin-smoke.png"
+                        } else if agenda_trade_smoke {
                             "rust-agenda-trade-smoke.png"
                         } else if action_rider_smoke {
                             "rust-action-rider-smoke.png"

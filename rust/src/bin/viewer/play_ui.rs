@@ -325,6 +325,10 @@ impl PlayUi {
         self.mode(Mode::AgendaTradeActors);
     }
 
+    pub fn show_action_rider_target(&mut self, alias: String) {
+        self.mode(Mode::ActionRider(Some(alias)));
+    }
+
     pub fn show_terraform(&mut self, index: usize) {
         self.mode(Mode::Terraform(index));
     }
@@ -2837,11 +2841,20 @@ impl PlayUi {
             Mode::ActionRider(selected) => {
                 let seat = game.pending_action_rider().unwrap_or(0);
                 if let Some(alias) = selected {
-                    for (id, label) in game.agenda_options(state) {
-                        rows.push(row(
-                            format!("Predict {label}"),
-                            Op::PlayRider(alias.clone(), id),
-                        ));
+                    if alias == "assassin" {
+                        for (target, player) in game.players.iter().enumerate() {
+                            rows.push(row(
+                                format!("Prevent {} from voting", player.faction),
+                                Op::PlayRider(alias.clone(), format!("player:{target}")),
+                            ));
+                        }
+                    } else {
+                        for (id, label) in game.agenda_options(state) {
+                            rows.push(row(
+                                format!("Predict {label}"),
+                                Op::PlayRider(alias.clone(), id),
+                            ));
+                        }
                     }
                 } else {
                     for alias in game.action_rider_cards(seat) {
@@ -2853,8 +2866,13 @@ impl PlayUi {
                         rows.push(row(format!("Play {name}"), Op::ChooseRider(alias)));
                     }
                 }
-                rows.push(row("Pass on riders", Op::PassRider));
-                format!("Seat {} | Action rider", seat + 1)
+                rows.push(row("Pass on action cards", Op::PassRider));
+                let title = if selected.as_deref() == Some("assassin") {
+                    "Assassinate Representative"
+                } else {
+                    "Agenda action card"
+                };
+                format!("Seat {} | {title}", seat + 1)
             }
             Mode::Committee => {
                 let owner = game.pending_committee().unwrap_or(0);

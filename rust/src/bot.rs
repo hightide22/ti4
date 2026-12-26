@@ -1088,7 +1088,18 @@ impl Bot {
                             "politic_rider" => 4,
                             _ => 5,
                         });
-                    let prediction = card.zip(outcome.as_deref()).map(|(c, o)| (c.as_str(), o));
+                    let target = (0..game.players.len())
+                        .filter(|&s| s != seat)
+                        .max_by_key(|&s| game.players[s].points)
+                        .map(|s| format!("player:{s}"));
+                    let prediction = card.and_then(|c| {
+                        let choice = if c == "assassin" {
+                            target.as_deref()
+                        } else {
+                            outcome.as_deref()
+                        };
+                        choice.map(|o| (c.as_str(), o))
+                    });
                     game.play_action_rider(state, seat, prediction)?;
                     return Ok(true);
                 }

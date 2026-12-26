@@ -103,6 +103,8 @@ The old unrestricted tactical viewer is available with `--sandbox`.
 
 ## Implemented systems
 
+Assassinate Representative lets its owner prevent one player from voting on the current agenda. The selected player may still play riders and use other eligible abilities.
+
 Nav Suite ignores anomaly effects during the active player's movement, including gravity-rift rolls and movement bonuses. It does not affect retreats.
 
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
