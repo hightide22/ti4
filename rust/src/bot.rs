@@ -209,6 +209,8 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::LegalText { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::LegalTextPlayer { .. } => ResolutionDecision::Player(seat),
                 ResolutionChoice::PublicDisgrace { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyOperation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyPlanet { system, .. } => game

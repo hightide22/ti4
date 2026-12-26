@@ -908,6 +908,25 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::LegalText { elected, .. } => {
+                            let name = if seat == *elected {
+                                "Confusing Legal Text"
+                            } else {
+                                "Confounding Legal Text"
+                            };
+                            rows.push(row(format!("Play {name}"), Op::DirectivePlace(true)));
+                            rows.push(row(format!("Keep {name}"), Op::DirectivePlace(false)));
+                            format!("Seat {} | Seat {} elected", seat + 1, elected + 1)
+                        }
+                        ResolutionChoice::LegalTextPlayer { .. } => {
+                            for other in 0..game.players.len() {
+                                rows.push(row(
+                                    game.players[other].faction.clone(),
+                                    Op::DirectivePlayer(other),
+                                ));
+                            }
+                            format!("Seat {} | Choose the elected player", seat + 1)
+                        }
                         ResolutionChoice::PublicDisgrace { chooser, card, .. } => {
                             rows.push(row("Play Public Disgrace", Op::DirectivePlace(true)));
                             rows.push(row("Keep Public Disgrace", Op::DirectivePlace(false)));

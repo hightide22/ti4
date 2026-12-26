@@ -230,6 +230,7 @@ async fn main() {
     let counterstroke_smoke = args.iter().any(|a| a == "--counterstroke-smoke-test");
     let decoy_smoke = args.iter().any(|a| a == "--decoy-smoke-test");
     let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
+    let legal_text_smoke = args.iter().any(|a| a == "--legal-text-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -355,6 +356,7 @@ async fn main() {
         || counterstroke_smoke
         || decoy_smoke
         || disgrace_smoke
+        || legal_text_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -5374,6 +5376,30 @@ async fn main() {
                 std::process::exit(0);
             }
         }
+        if legal_text_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Legal Text smoke test needs a game");
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::LegalText {
+                        seat: 0,
+                        elected: 1,
+                        remaining: Vec::new(),
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-legal-text-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
         if disgrace_smoke {
             frames += 1;
             if frames == 1 {
@@ -6483,6 +6509,7 @@ async fn main() {
                     awaiting_vote_cards: false,
                     tied: vec![],
                     pending_outcome: None,
+                    pending_election: None,
                     prediction_decided: false,
                     prediction: None,
                     quash_decided: !quash_smoke,

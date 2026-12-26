@@ -191,6 +191,8 @@ pub struct Session {
     #[serde(default)]
     pub pending_outcome: Option<String>,
     #[serde(default)]
+    pub pending_election: Option<(String, Option<Seat>)>,
+    #[serde(default)]
     pub prediction_decided: bool,
     #[serde(default)]
     pub prediction: Option<(Seat, String)>,
@@ -336,6 +338,7 @@ impl State {
             awaiting_vote_cards: false,
             tied: Vec::new(),
             pending_outcome: None,
+            pending_election: None,
             prediction_decided: false,
             prediction: None,
             quash_decided: false,
@@ -1985,7 +1988,60 @@ impl Game {
         Ok(())
     }
 
+    pub(crate) fn queue_legal_text(&mut self, elected: Seat, allow_confounding: bool) -> bool {
+        let responders: Vec<_> = (0..self.players.len())
+            .map(|offset| (self.speaker + offset) % self.players.len())
+            .filter(|&seat| {
+                let name = if seat == elected {
+                    "Confusing Legal Text"
+                } else {
+                    "Confounding Legal Text"
+                };
+                (seat == elected || allow_confounding)
+                    && self.can_play_actions(seat)
+                    && self.players[seat].actions.iter().any(|c| c.name == name)
+            })
+            .collect();
+        if let Some((&seat, remaining)) = responders.split_first() {
+            self.resolutions
+                .push_front(crate::resolution::ResolutionChoice::LegalText {
+                    seat,
+                    elected,
+                    remaining: remaining.to_vec(),
+                });
+            true
+        } else {
+            false
+        }
+    }
+
     fn resolve_agenda(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        outcome: &str,
+        award: Option<Seat>,
+    ) -> Result<(), &'static str> {
+        let elected = self
+            .agenda
+            .session
+            .as_ref()
+            .filter(|s| s.card.target == "Elect Player")
+            .and_then(|_| outcome.strip_prefix("player:"))
+            .and_then(|s| s.parse::<Seat>().ok());
+        if let Some(elected) = elected {
+            if self.queue_legal_text(elected, true) {
+                let session = self.agenda.session.as_mut().ok_or("No agenda")?;
+                session.tied.clear();
+                session.pending_outcome = None;
+                session.pending_election = Some((outcome.into(), award));
+                return Ok(());
+            }
+        }
+        self.resolve_agenda_inner(state, board, outcome, award)
+    }
+
+    pub(crate) fn resolve_agenda_inner(
         &mut self,
         state: &mut TacticalState,
         board: &Board,

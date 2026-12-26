@@ -1,6 +1,114 @@
 mod common;
 
 #[test]
+fn legal_text_changes_the_elected_player_before_the_agenda_resolves() {
+    use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let minister = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "minister_policy")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![minister.clone(), minister];
+    enter_agenda(&board, &mut state, &mut game);
+    for p in &mut game.players {
+        p.actions.retain(|c| {
+            !matches!(
+                c.name.as_str(),
+                "Sabotage" | "Distinguished Councilor" | "Bribery"
+            )
+        });
+    }
+    let mut confounding = rider_card("confounding");
+    confounding.name = "Confounding Legal Text".into();
+    let mut confusing = rider_card("confusing");
+    confusing.name = "Confusing Legal Text".into();
+    let mut sabotage = rider_card("sabotage_test");
+    sabotage.name = "Sabotage".into();
+    game.players[2].actions.extend([confounding, confusing]);
+    game.players[0].actions.push(sabotage);
+    for index in 0..3 {
+        let seat = game.agenda.current(game.speaker).unwrap();
+        let planets = if index == 0 {
+            state
+                .planet_owners
+                .iter()
+                .find_map(|(key, &owner)| {
+                    (owner == seat
+                        && state.production.influence.get(key).copied().unwrap_or(0) > 0
+                        && !state.production.exhausted.contains(&(seat, key.1.clone())))
+                    .then(|| [key.1.clone()].into_iter().collect())
+                })
+                .unwrap()
+        } else {
+            Default::default()
+        };
+        game.cast_vote(
+            &mut state,
+            &board,
+            seat,
+            (index == 0).then_some("player:1"),
+            &planets,
+        )
+        .unwrap();
+    }
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::LegalText {
+            seat: 2,
+            elected: 1,
+            ..
+        })
+    ));
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            2,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            0,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(canceled.agenda.owned_by("minister_policy", 1));
+    game.resolve_choice(&mut state, &board, 2, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Sabotage(None))
+        .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::LegalText {
+            seat: 2,
+            elected: 2,
+            ..
+        })
+    ));
+    game.resolve_choice(&mut state, &board, 2, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Sabotage(None))
+        .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::LegalTextPlayer { seat: 2 })
+    ));
+    game.resolve_choice(&mut state, &board, 2, ResolutionDecision::Player(0))
+        .unwrap();
+    assert!(game.agenda.owned_by("minister_policy", 0));
+}
+
+#[test]
 fn hel_titans_participate_in_ground_combat_and_block_planet_control() {
     use ti4_core::{
         combat::Battle,
@@ -766,6 +874,8 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "counterstroke2"
                 | "decoy"
                 | "disgrace"
+                | "confusing"
+                | "confounding"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();

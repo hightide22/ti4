@@ -167,6 +167,8 @@ const ACTION_DECK: &[&str] = &[
     "counterstroke2",
     "decoy",
     "disgrace",
+    "confusing",
+    "confounding",
     "fsb",
     "nav_suite",
     "assassin",

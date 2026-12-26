@@ -17,6 +17,12 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    LegalText {
+        seat: Seat,
+        elected: Seat,
+        confusing: bool,
+        remaining: Vec<Seat>,
+    },
     PublicDisgrace {
         chooser: Seat,
         card: u8,
@@ -61,6 +67,12 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::LegalText {
+                confusing: true, ..
+            } => "Confusing Legal Text",
+            Self::LegalText {
+                confusing: false, ..
+            } => "Confounding Legal Text",
             Self::PublicDisgrace { .. } => "Public Disgrace",
             Self::DecoyOperation { .. } => "Decoy Operation",
             Self::Counterstroke { .. } => "Counterstroke",
@@ -76,6 +88,14 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    LegalText {
+        seat: Seat,
+        elected: Seat,
+        remaining: Vec<Seat>,
+    },
+    LegalTextPlayer {
+        seat: Seat,
+    },
     PublicDisgrace {
         seat: Seat,
         chooser: Seat,
@@ -366,7 +386,9 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::PublicDisgrace { seat, .. }
+            Self::LegalText { seat, .. }
+            | Self::LegalTextPlayer { seat }
+            | Self::PublicDisgrace { seat, .. }
             | Self::DecoyOperation { seat, .. }
             | Self::DecoyPlanet { seat, .. }
             | Self::DecoyUnit { seat, .. }
@@ -552,6 +574,24 @@ impl Game {
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::LegalText {
+                seat, confusing, ..
+            } => {
+                if confusing {
+                    self.resolutions
+                        .push_front(ResolutionChoice::LegalTextPlayer { seat });
+                } else {
+                    let pending = self
+                        .agenda
+                        .session
+                        .as_mut()
+                        .and_then(|s| s.pending_election.as_mut())
+                        .ok_or("No pending election")?;
+                    pending.0 = format!("player:{seat}");
+                    self.queue_legal_text(seat, false);
+                }
+                Ok(())
+            }
             ReactionEffect::PublicDisgrace { chooser, card, .. } => {
                 if self.turns.active() != chooser {
                     return Err("Strategy chooser changed");
@@ -776,6 +816,68 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::LegalText {
+                    elected,
+                    mut remaining,
+                    ..
+                },
+                ResolutionDecision::Place(play),
+            ) => {
+                if play {
+                    let confusing = seat == elected;
+                    let name = if confusing {
+                        "Confusing Legal Text"
+                    } else {
+                        "Confounding Legal Text"
+                    };
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == name)
+                        .ok_or("Legal Text not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::LegalText {
+                            seat,
+                            elected,
+                            confusing,
+                            remaining,
+                        },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                    if !remaining.is_empty() {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions.push_front(ResolutionChoice::LegalText {
+                            seat: next_seat,
+                            elected,
+                            remaining,
+                        });
+                    }
+                }
+            }
+            (ResolutionChoice::LegalTextPlayer { .. }, ResolutionDecision::Player(elected)) => {
+                if elected >= game.players.len() {
+                    return Err("Choose a player");
+                }
+                let pending = game
+                    .agenda
+                    .session
+                    .as_mut()
+                    .and_then(|s| s.pending_election.as_mut())
+                    .ok_or("No pending election")?;
+                pending.0 = format!("player:{elected}");
+                game.resolutions.pop_front();
+            }
             (
                 ResolutionChoice::PublicDisgrace {
                     chooser,
@@ -1255,6 +1357,20 @@ impl Game {
                     } = effect
                     {
                         game.commit_strategy_pick(card, recipient)?;
+                    } else if let ReactionEffect::LegalText {
+                        elected,
+                        mut remaining,
+                        ..
+                    } = effect
+                    {
+                        if !remaining.is_empty() {
+                            let next_seat = remaining.remove(0);
+                            game.resolutions.push_front(ResolutionChoice::LegalText {
+                                seat: next_seat,
+                                elected,
+                                remaining,
+                            });
+                        }
                     }
                 } else {
                     game.resolutions.pop_front();
@@ -2119,6 +2235,16 @@ impl Game {
                 .is_some_and(|s| s.awaiting_vote_cards)
             {
                 game.finish_agenda_votes(&mut next, board)?;
+            }
+            if game.resolutions.is_empty() {
+                let election = game
+                    .agenda
+                    .session
+                    .as_mut()
+                    .and_then(|s| s.pending_election.take());
+                if let Some((outcome, award)) = election {
+                    game.resolve_agenda_inner(&mut next, board, &outcome, award)?;
+                }
             }
             if game.resolutions.is_empty() {
                 if let Some(number) = game.agenda.advance_after_resolution.take() {
