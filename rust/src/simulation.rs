@@ -1,0 +1,94 @@
+//! Headless matches driven through the same rules and opponents as the viewer.
+use crate::{board::Board, bot::Bot, game::Game, tactical::TacticalState, turns::Phase};
+use serde::Serialize;
+use std::time::Instant;
+
+#[derive(Debug, Serialize)]
+pub struct MatchReport {
+    pub seed: u64,
+    pub rounds: u32,
+    pub steps: usize,
+    pub winner: usize,
+    pub points: Vec<u8>,
+    pub elapsed_ms: u128,
+}
+
+pub fn run_match(
+    board: &Board,
+    state: &mut TacticalState,
+    game: &mut Game,
+    seed: u64,
+    max_steps: usize,
+    max_rounds: u32,
+) -> Result<MatchReport, String> {
+    run_match_with_policy(board, state, game, seed, max_steps, max_rounds, None)
+}
+
+pub fn run_match_with_policy(
+    board: &Board,
+    state: &mut TacticalState,
+    game: &mut Game,
+    seed: u64,
+    max_steps: usize,
+    max_rounds: u32,
+    policy: Option<crate::neural::NeuralPolicy>,
+) -> Result<MatchReport, String> {
+    let start = Instant::now();
+    let mut bot = Bot::with_policy(policy);
+    for steps in 0..max_steps {
+        if let Some(winner) = game.winner {
+            return Ok(MatchReport {
+                seed,
+                rounds: game.turns.round(),
+                steps,
+                winner,
+                points: game.players.iter().map(|p| p.points).collect(),
+                elapsed_ms: start.elapsed().as_millis(),
+            });
+        }
+        if game.turns.round() > max_rounds {
+            return Err(format!(
+                "Round limit reached at round {}",
+                game.turns.round()
+            ));
+        }
+        let progressed = bot.step(game, state, board, usize::MAX).map_err(|e| {
+            format!(
+                "Round {}, step {steps}, strategy {:?}, active {}: {e}",
+                game.turns.round(),
+                game.strategy,
+                game.turns.active()
+            )
+        })?;
+        if !progressed && game.winner.is_none() {
+            // Scoring can open a timing window during the status-phase step.
+            // Let the bot resolve it before starting the status refresh.
+            if game.pending_resolution().is_some()
+                || game.pending_mitosis().is_some()
+                || game.has_pending_discards()
+                || game.action_secret_window().is_some()
+            {
+                continue;
+            }
+            if game.turns.phase() != &Phase::Status {
+                return Err(format!(
+                    "Match stalled in {:?}, round {}, step {steps}",
+                    game.turns.phase(),
+                    game.turns.round()
+                ));
+            }
+            if !game.status_started() {
+                game.finish_status(state)
+                    .map_err(|e| format!("Round {}, step {steps}: {e}", game.turns.round()))?;
+            } else if game.pending_allocation().is_none() {
+                game.next_round(board, state).map_err(str::to_owned)?;
+            } else {
+                return Err(format!("Command allocation stalled at step {steps}"));
+            }
+        }
+    }
+    Err(format!(
+        "Step limit reached in round {}",
+        game.turns.round()
+    ))
+}

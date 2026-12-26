@@ -6571,6 +6571,47 @@ fn objective_requirements_use_board_state() {
 }
 
 #[test]
+fn four_player_faction_combinations_complete_full_matches() {
+    use ti4_core::{
+        catalog::{load_faction_setup, load_tactical},
+        simulation::run_match,
+    };
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .to_owned();
+    let resources = root.join("assets/source/asyncti4/src/main/resources");
+    if !resources.exists() {
+        return;
+    }
+    let map = std::fs::read_to_string(root.join("maps/four_player.json")).unwrap();
+    let factions = load_faction_setup(&resources).unwrap();
+    for (aliases, seed) in [
+        (["hacan", "sol", "jolnar", "letnev"], 7),
+        (["keleresm", "saar", "nekro", "titans"], 23),
+    ] {
+        let picks: Vec<_> = aliases
+            .iter()
+            .map(|a| factions.iter().find(|f| f.alias == *a).unwrap().clone())
+            .collect();
+        let board = Board::from_json(&map)
+            .unwrap()
+            .with_factions(&picks)
+            .unwrap();
+        let mut state = load_tactical(&board, &resources).unwrap();
+        let mut game = Game::new(
+            load_players(&board, &resources).unwrap(),
+            0,
+            Decks::load(&resources).unwrap(),
+            seed,
+        )
+        .unwrap();
+        let report = run_match(&board, &mut state, &mut game, seed, 15000, 50).unwrap();
+        assert!(report.points[report.winner] >= 10);
+    }
+}
+
+#[test]
 fn computer_players_complete_a_game() {
     let Some((board, initial_state, _)) = setup() else {
         return;

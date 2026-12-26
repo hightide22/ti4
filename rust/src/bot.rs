@@ -36,6 +36,7 @@ fn claim_for_bot(
 
 #[derive(Default)]
 pub struct Bot {
+    policy: Option<crate::neural::NeuralPolicy>,
     scored_round: Option<u32>,
     attack: Option<BotAttack>,
     offered_battle: Option<Battle>,
@@ -191,6 +192,31 @@ fn fabrication(game: &Game, state: &TacticalState, seat: Seat) -> Option<Compone
 }
 
 impl Bot {
+    pub fn resolve_thalnos(
+        game: &mut Game,
+        battle: &mut Battle,
+        side: usize,
+    ) -> Result<(), &'static str> {
+        let selected: BTreeSet<_> = battle
+            .thalnos_dice(side)
+            .unwrap_or(&[])
+            .iter()
+            .enumerate()
+            .filter_map(|(i, die)| (!die.hit() && die.threshold <= 5).then_some(i))
+            .collect();
+        if selected.is_empty() {
+            battle.decline_thalnos(side);
+        } else {
+            game.play_thalnos(battle, side, &selected)?;
+        }
+        Ok(())
+    }
+    pub fn with_policy(policy: Option<crate::neural::NeuralPolicy>) -> Self {
+        Self {
+            policy,
+            ..Self::default()
+        }
+    }
     /// The viewer owns the interactive battle until it has been applied.
     pub fn take_battle(&mut self) -> Option<Battle> {
         let battle = self.offered_battle.take()?;
@@ -215,6 +241,26 @@ impl Bot {
         human: Seat,
     ) -> Result<bool, &'static str> {
         if game.pending_resolution().is_some() || game.action_secret_window().is_some() {
+            return Ok(false);
+        }
+        if battle.has_barrage_scramble() {
+            let sides = game.barrage_scramble_sides(battle);
+            if let Some(side) = sides.into_iter().find(|&s| {
+                battle
+                    .owner(s)
+                    .and_then(|shooter| game.scramble_card(shooter))
+                    .is_some_and(|(owner, _)| owner != human)
+            }) {
+                let dice: Vec<_> = (0..battle.barrage_dice(side))
+                    .map(|_| game.roll_d10())
+                    .collect();
+                game.play_scramble_barrage(battle, side, &dice)?;
+                return Ok(true);
+            }
+            if game.barrage_scramble_sides(battle).is_empty() {
+                battle.close_barrage_scramble(None)?;
+                return Ok(true);
+            }
             return Ok(false);
         }
         let computer = |side| battle.owner(side).is_some_and(|s| s != human);
@@ -352,6 +398,17 @@ impl Bot {
                 return Ok(true);
             }
             return Ok(false);
+        }
+        for side in 0..2 {
+            if computer(side)
+                && battle
+                    .owner(side)
+                    .is_some_and(|s| game.has_relic(s, "thalnos"))
+                && battle.thalnos_dice(side).is_some_and(|d| !d.is_empty())
+            {
+                Self::resolve_thalnos(game, battle, side)?;
+                return Ok(true);
+            }
         }
         for side in 0..2 {
             if computer(side) && battle.pending(side).unwrap_or(0) > 0 {
@@ -1659,7 +1716,14 @@ impl Bot {
                     return Ok(true);
                 }
                 battle.refresh_unit_profiles(state);
-                if battle.round_needs_finish() {
+                if (0..2).any(|side| {
+                    battle
+                        .owner(side)
+                        .is_some_and(|s| game.has_relic(s, "thalnos"))
+                        && battle.thalnos_dice(side).is_some_and(|d| !d.is_empty())
+                }) {
+                    Self::combat_step(game, state, board, battle, human)?;
+                } else if battle.round_needs_finish() {
                     if let Some((owner, destination)) = battle.finish_space_round(state, board)? {
                         game.place_retreat_token(state, owner, destination)?;
                     }
@@ -1694,9 +1758,29 @@ impl Bot {
                 if game.turns.active() == human {
                     return Ok(false);
                 }
-                let card = [1, 7, 5, 4, 8, 6, 3, 2]
+                let preferences = self.policy.as_ref().map_or([0.0; 7], |p| {
+                    p.preferences(game, state, game.turns.active())
+                });
+                let priorities = [
+                    (1, 0),
+                    (7, 5),
+                    (5, 1),
+                    (4, 4),
+                    (8, 2),
+                    (6, 3),
+                    (3, 1),
+                    (2, 3),
+                ];
+                let card = priorities
                     .into_iter()
-                    .find(|&card| game.strategy_available(card))
+                    .enumerate()
+                    .filter(|(_, (card, _))| game.strategy_available(*card))
+                    .max_by(|(a, (_, ta)), (b, (_, tb))| {
+                        let score_a = (8 - *a) as f64 * 0.12 + preferences[*ta];
+                        let score_b = (8 - *b) as f64 * 0.12 + preferences[*tb];
+                        score_a.total_cmp(&score_b)
+                    })
+                    .map(|(_, (card, _))| card)
                     .ok_or("No strategy cards")?;
                 game.pick(card)?;
                 Ok(true)
@@ -2344,8 +2428,8 @@ impl Bot {
             }
             7 if game.players[seat].faction == "nekro" => {
                 let limit = if s.primary { 6 } else { 3 };
-                let n = (game.reinforcements(state, seat).min(limit) / 3 * 3) as u8;
-                if n > 0 {
+                let n = game.reinforcements(state, seat).min(limit) as u8;
+                if n > 0 || s.primary {
                     candidates.push(Choice::Propagation {
                         allocation: Allocation {
                             tactical: n,
@@ -2409,15 +2493,17 @@ impl Bot {
             }
             _ => return Err("Unknown strategy"),
         }
+        let mut last_error = None;
         for choice in candidates {
-            if game.resolve(state, choice, board).is_ok() {
-                return Ok(());
+            match game.resolve(state, choice, board) {
+                Ok(()) => return Ok(()),
+                Err(error) => last_error = Some(error),
             }
         }
         if !s.primary {
             return game.decline();
         }
-        Err("No legal primary strategy choice")
+        Err(last_error.unwrap_or("No legal primary strategy choice"))
     }
 
     fn expand(

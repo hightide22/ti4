@@ -494,7 +494,23 @@ async fn main() {
             .filter(|&n| game.as_ref().is_some_and(|g| n < g.players.len()))
     });
     play.human = human;
-    let mut bot = ti4_core::bot::Bot::default();
+    let policy_path = args
+        .iter()
+        .find_map(|a| a.strip_prefix("--policy="))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| root.join("data/ai_neural_policy.json"));
+    let policy = if policy_path.exists() || args.iter().any(|a| a.starts_with("--policy=")) {
+        match ti4_core::neural::NeuralPolicy::load(&policy_path) {
+            Ok(policy) => Some(policy),
+            Err(error) => {
+                eprintln!("Neural policy unavailable: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    let mut bot = ti4_core::bot::Bot::with_policy(policy.clone());
     let mut sprites = BTreeMap::new();
     let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
     homes.sort_by_key(|t| t.position);
@@ -700,7 +716,7 @@ async fn main() {
                         tactical = loaded_state;
                         play = play_ui::PlayUi::default();
                         play.human = human;
-                        bot = ti4_core::bot::Bot::default();
+                        bot = ti4_core::bot::Bot::with_policy(policy.clone());
                         selected = None;
                         chosen_ship = None;
                         cargo.clear();
@@ -1729,7 +1745,11 @@ async fn main() {
         });
         if let Some(side) = thalnos_offer {
             if let Some(b) = battle.as_mut() {
-                if human.is_some_and(|h| b.owner(side) != Some(h)) || is_key_pressed(KeyCode::D) {
+                if human.is_some_and(|h| b.owner(side) != Some(h)) {
+                    if let Some(g) = game.as_mut() {
+                        let _ = ti4_core::bot::Bot::resolve_thalnos(g, b, side);
+                    }
+                } else if is_key_pressed(KeyCode::D) {
                     b.decline_thalnos(side);
                 } else if is_key_pressed(KeyCode::K) && fire_team.is_none() {
                     combat_menu = false;

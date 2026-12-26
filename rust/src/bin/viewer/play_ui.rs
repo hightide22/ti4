@@ -4239,7 +4239,7 @@ impl PlayUi {
                 6 if s.primary => 1,
                 7 if game.players[s.actor].faction == "nekro" => {
                     let limit = if s.primary { 6 } else { 3 };
-                    (game.reinforcements(state, s.actor).min(limit) / 3 * 3) as u8
+                    game.reinforcements(state, s.actor).min(limit) as u8
                 }
                 _ => 0,
             };
