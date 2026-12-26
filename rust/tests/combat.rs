@@ -2,6 +2,54 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn rout_requires_the_attacker_to_announce_a_legal_retreat() {
+    use ti4_core::{
+        board::Board,
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let board =
+        Board::from_json(r#"{"tiles":[{"q":0,"r":0,"id":"01"},{"q":1,"r":0,"id":"02"}]}"#).unwrap();
+    let origin = Hex { q: 0, r: 0 };
+    let destination = Hex { q: 1, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    for (id, owner) in [(1, 0), (2, 1)] {
+        state.units.insert(
+            id,
+            Unit {
+                id,
+                owner,
+                kind: Kind::Cruiser,
+                location: Location::Space(origin),
+                move_value: 1,
+                capacity: 0,
+                capacity_used: 1,
+                combat_hits_on: 7,
+                combat_dice: 1,
+                sustain: false,
+                damaged: false,
+            },
+        );
+    }
+    let mut no_destination = Battle::space(&state, origin, 0).unwrap().unwrap();
+    assert!(!no_destination.play_rout(&state, &board, 1).unwrap());
+    assert_eq!(no_destination.retreat_stage(), Some(1));
+    state.planet_owners.insert((destination, "home".into()), 0);
+    let mut battle = Battle::space(&state, origin, 0).unwrap().unwrap();
+    assert!(battle.play_rout(&state, &board, 0).is_err());
+    assert!(battle.play_rout(&state, &board, 1).unwrap());
+    assert!(battle.retreat_is_forced());
+    assert_eq!(battle.retreat_stage(), Some(0));
+    assert!(battle.decline_retreat(0).is_err());
+    assert!(battle.announce_retreat(&state, &board, 0, origin).is_err());
+    battle
+        .announce_retreat(&state, &board, 0, destination)
+        .unwrap();
+    assert_eq!(battle.announced_retreat(), Some((0, destination)));
+    assert!(!battle.retreat_is_forced());
+}
+
+#[test]
 fn valkyrie_adds_a_hit_after_ground_rolls_and_rerolls() {
     use ti4_core::{
         hex::Hex,

@@ -218,6 +218,8 @@ const ACTION_DECK: &[&str] = &[
     "seize",
     "jamming",
     "waylay",
+    "rout",
+    "rout2",
     "const_rider",
     "diplo_rider",
     "imp_rider",
@@ -3310,6 +3312,29 @@ impl Game {
         self.action_discard
             .push(self.players[seat].actions.remove(index));
         Ok(())
+    }
+
+    pub fn play_rout(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        battle: &mut crate::combat::Battle,
+        side: usize,
+        alias: &str,
+    ) -> Result<bool, &'static str> {
+        let seat = battle.owner(side).ok_or("No combat participant")?;
+        if !self.can_play_actions(seat) {
+            return Err("Political Censure prevents playing action cards");
+        }
+        let index = self.players[seat]
+            .actions
+            .iter()
+            .position(|c| c.alias == alias && c.name == "Rout")
+            .ok_or("Rout not in hand")?;
+        let forced = battle.play_rout(state, board, side)?;
+        let card = self.players[seat].actions.remove(index);
+        self.action_discard.push(card);
+        Ok(forced)
     }
 
     pub fn play_skilled_retreat(

@@ -31,6 +31,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Before each space combat roll, the defender can announce a retreat first. Press **T** to choose a destination, or **D** to decline. Retreats resolve after hits are assigned. Excess ships and cargo are selected automatically when limits require removal.
 - During Space Cannon, press **K** to play Maneuvering Jets when eligible. During space combat, **K** opens eligible combat cards, including Intercept and Direct Hit. Press **D** to continue after a sustain reaction.
 - Before rolling Anti-Fighter Barrage, press **K** to play Waylay. The opposing player assigns its hits to any ship.
+- At the start of the retreat step, the defender can play Rout with **K**. If the attacker has a legal destination, they must select one before combat continues.
 - At the start of a space combat round, Skilled Retreat lets you choose an adjacent system with **Up/Down** and confirm with **Enter**. The combat ends in a draw.
 - After ground combat rolls, press **K** to play Fire Team. Select dice with **Up/Down** and **Space**, then press **Enter** to reroll them before assigning hits.
 - After winning a space combat, press **K** to play Salvage. The opponent's commodities become trade goods for the winner.

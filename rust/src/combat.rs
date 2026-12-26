@@ -91,6 +91,7 @@ pub struct Battle {
     system: Option<Hex>,
     retreat_stage: Option<usize>,
     retreat: Option<(usize, Hex)>,
+    forced_retreat: bool,
     round_end_pending: bool,
     retreated: BTreeSet<UnitId>,
     owners: [Option<Seat>; 2],
@@ -351,6 +352,7 @@ impl Battle {
             system: None,
             retreat_stage: None,
             retreat: None,
+            forced_retreat: false,
             round_end_pending: false,
             retreated: BTreeSet::new(),
             owners: [None, None],
@@ -1213,8 +1215,34 @@ impl Battle {
         Ok(())
     }
 
+    /// Rout forces the attacker to announce a retreat when one is legal.
+    pub fn play_rout(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        side: usize,
+    ) -> Result<bool, &'static str> {
+        if !self.space
+            || side != 1
+            || self.retreat_stage() != Some(1)
+            || self.played_cards.contains(&(side, "Rout".into()))
+        {
+            return Err("Rout is unavailable in this window");
+        }
+        self.played_cards.insert((side, "Rout".into()));
+        self.forced_retreat = !self.retreat_destinations(state, board, 0).is_empty();
+        if self.forced_retreat {
+            self.retreat_stage = Some(0);
+        }
+        Ok(self.forced_retreat)
+    }
+
+    pub fn retreat_is_forced(&self) -> bool {
+        self.forced_retreat && self.retreat_stage() == Some(0)
+    }
+
     pub fn decline_retreat(&mut self, side: usize) -> Result<(), &'static str> {
-        if self.retreat_stage() != Some(side) {
+        if self.retreat_stage() != Some(side) || self.retreat_is_forced() {
             return Err("Not this player's retreat step");
         }
         self.retreat_stage = if side == 1 { Some(0) } else { None };
@@ -1237,6 +1265,7 @@ impl Battle {
         }
         self.retreat = Some((side, destination));
         self.retreat_stage = None;
+        self.forced_retreat = false;
         Ok(())
     }
 

@@ -46,6 +46,8 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "stability"
                 | "investments"
                 | "waylay"
+                | "rout"
+                | "rout2"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();

@@ -211,6 +211,7 @@ async fn main() {
     let umbat_smoke = args.iter().any(|a| a == "--umbat-smoke-test");
     let fire_smoke = args.iter().any(|a| a == "--fire-smoke-test");
     let waylay_smoke = args.iter().any(|a| a == "--waylay-smoke-test");
+    let rout_smoke = args.iter().any(|a| a == "--rout-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -329,6 +330,7 @@ async fn main() {
     };
     if game_smoke
         || waylay_smoke
+        || rout_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -1516,6 +1518,8 @@ async fn main() {
                 }
                 for card in &g.players[owner].actions {
                     if (card.name == "Salvage" && b.salvage_opponent(side).is_some())
+                        || (card.name == "Rout"
+                            && b.clone().play_rout(&tactical, &board, side).is_ok())
                         || (card.name == "Skilled Retreat"
                             && !b
                                 .skilled_retreat_destinations(&tactical, &board, side)
@@ -1820,6 +1824,12 @@ async fn main() {
                         game.as_mut(),
                         battle.as_mut(),
                     ) {
+                        let is_rout = b.owner(*side).is_some_and(|owner| {
+                            g.players[owner]
+                                .actions
+                                .iter()
+                                .any(|c| c.alias == *alias && c.name == "Rout")
+                        });
                         let is_fire_team = b.owner(*side).is_some_and(|owner| {
                             g.players[owner]
                                 .actions
@@ -1832,7 +1842,17 @@ async fn main() {
                                 .iter()
                                 .any(|c| c.alias == *alias && c.name == "Skilled Retreat")
                         });
-                        if is_skilled_retreat {
+                        if is_rout {
+                            match g.play_rout(&tactical, &board, b, *side, alias) {
+                                Ok(true) => {
+                                    retreat_index = 0;
+                                    retreat_picker = true;
+                                    notice = "Attacker must announce a retreat".into();
+                                }
+                                Ok(false) => notice = "No legal retreat destination".into(),
+                                Err(e) => notice = e.into(),
+                            }
+                        } else if is_skilled_retreat {
                             skilled_retreat = Some((*side, alias.clone()));
                             skilled_destination = 0;
                         } else if is_fire_team {
@@ -2944,8 +2964,10 @@ async fn main() {
                 "R: roll anti-fighter barrage | K: cards"
             } else if b.sustain_reaction().is_some() {
                 "K: Direct Hit | D: continue"
+            } else if b.retreat_is_forced() {
+                "Rout: T to choose mandatory retreat destination"
             } else if b.retreat_stage().is_some() {
-                "T: choose retreat | D: decline retreat"
+                "T: choose retreat | D: decline retreat | K: cards"
             } else if b.outcome() != Outcome::Ongoing {
                 if (0..2).any(|side| b.salvage_opponent(side).is_some()) && game.is_some() {
                     "Enter: resolve battle | K: cards"
@@ -5570,7 +5592,7 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if waylay_smoke {
+        if waylay_smoke || rout_smoke {
             frames += 1;
             if frames == 1 {
                 let g = game.as_mut().expect("Waylay smoke test needs a game");
@@ -5582,8 +5604,15 @@ async fn main() {
                 let mut ship = tactical
                     .units
                     .values()
-                    .find(|u| u.kind == Kind::Destroyer)
-                    .expect("Waylay smoke test needs a destroyer")
+                    .find(|u| {
+                        u.kind
+                            == if rout_smoke {
+                                Kind::Cruiser
+                            } else {
+                                Kind::Destroyer
+                            }
+                    })
+                    .expect("Combat card smoke test needs a ship")
                     .clone();
                 tactical
                     .units
@@ -5594,25 +5623,62 @@ async fn main() {
                     ship.location = Location::Space(system);
                     tactical.units.insert(id, ship.clone());
                 }
-                g.players[0].actions.push(ti4_core::game::Card {
-                    alias: "waylay".into(),
-                    name: "Waylay".into(),
+                let (owner, alias, name) = if rout_smoke {
+                    (1, "rout", "Rout")
+                } else {
+                    (0, "waylay", "Waylay")
+                };
+                g.players[owner].actions.push(ti4_core::game::Card {
+                    alias: alias.into(),
+                    name: name.into(),
                     text: String::new(),
                     points: 0,
                     phase: "Action".into(),
                     source: "pok".into(),
                 });
                 let b = Battle::space(&tactical, system, 0).unwrap().unwrap();
-                assert!(b.clone().card_effect(0, "Waylay").is_ok());
+                if rout_smoke {
+                    let destination = board
+                        .neighbors(system)
+                        .map(|tile| tile.position)
+                        .find(|h| {
+                            !tactical.units.values().any(|u| {
+                                u.owner != 0
+                                    && u.kind.is_ship()
+                                    && u.location == Location::Space(*h)
+                            })
+                        })
+                        .unwrap();
+                    tactical
+                        .planet_owners
+                        .insert((destination, "smoke".into()), 0);
+                    assert!(b.clone().play_rout(&tactical, &board, 1).is_ok());
+                } else {
+                    assert!(b.clone().card_effect(0, "Waylay").is_ok());
+                }
                 battle = Some(b);
                 combat_menu = true;
                 human = None;
             }
+            if rout_smoke && frames == 3 {
+                let g = game.as_mut().unwrap();
+                let b = battle.as_mut().unwrap();
+                assert!(g.play_rout(&tactical, &board, b, 1, "rout").unwrap());
+                combat_menu = false;
+                retreat_picker = true;
+            }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).unwrap();
-                get_screen_data()
-                    .export_png(&directory.join("rust-waylay-smoke.png").to_string_lossy());
+                get_screen_data().export_png(
+                    &directory
+                        .join(if rout_smoke {
+                            "rust-rout-smoke.png"
+                        } else {
+                            "rust-waylay-smoke.png"
+                        })
+                        .to_string_lossy(),
+                );
                 std::process::exit(0);
             }
         }
