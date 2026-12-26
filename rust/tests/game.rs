@@ -2682,27 +2682,51 @@ fn objective_requirements_use_board_state() {
 
 #[test]
 fn computer_players_complete_a_game() {
-    let Some((board, mut state, mut game)) = setup() else {
+    let Some((board, initial_state, _)) = setup() else {
         return;
     };
-    let mut bot = ti4_core::bot::Bot::default();
-    for _ in 0..15000 {
-        if game.winner.is_some() {
-            return;
-        }
-        assert!(game.turns.round() < 50, "No winner by round 50");
-        if !bot.step(&mut game, &mut state, &board, usize::MAX).unwrap() {
-            assert_eq!(game.turns.phase(), &Phase::Status);
-            if !game.status_started() {
-                game.finish_status(&mut state).unwrap();
-            } else if game.pending_allocation().is_none() {
-                game.next_round(&board, &state).unwrap();
-            } else {
-                panic!("Bot failed to allocate commands");
+    let resources = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("assets/source/asyncti4/src/main/resources");
+    for seed in [42, 99, 2026] {
+        let mut state = initial_state.clone();
+        let mut game = Game::new(
+            load_players(&board, &resources).unwrap(),
+            0,
+            Decks::load(&resources).unwrap(),
+            seed,
+        )
+        .unwrap();
+        let mut bot = ti4_core::bot::Bot::default();
+        for _ in 0..15000 {
+            if game.winner.is_some() {
+                break;
+            }
+            assert!(
+                game.turns.round() < 50,
+                "No winner by round 50 for seed {seed}"
+            );
+            if !bot.step(&mut game, &mut state, &board, usize::MAX).unwrap() {
+                if game.winner.is_some() {
+                    break;
+                }
+                assert_eq!(game.turns.phase(), &Phase::Status);
+                if !game.status_started() {
+                    game.finish_status(&mut state).unwrap();
+                } else if game.pending_allocation().is_none() {
+                    game.next_round(&board, &state).unwrap();
+                } else {
+                    panic!("Bot failed to allocate commands");
+                }
             }
         }
+        assert!(
+            game.winner.is_some(),
+            "Computer players stalled for seed {seed} in round {}",
+            game.turns.round()
+        );
     }
-    panic!("Computer players stalled in round {}", game.turns.round());
 }
 
 #[test]
