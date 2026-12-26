@@ -193,6 +193,8 @@ pub struct Session {
     pub rider_cursor: usize,
     #[serde(default)]
     pub rider_passed: BTreeSet<Seat>,
+    #[serde(default)]
+    pub transactions: BTreeSet<(Seat, Seat)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -308,6 +310,7 @@ impl State {
             reveal_order,
             rider_cursor: 0,
             rider_passed: BTreeSet::new(),
+            transactions: BTreeSet::new(),
         });
         Ok(())
     }

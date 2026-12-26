@@ -52,6 +52,8 @@ enum Mode {
     Components,
     Component(String),
     TradePartners,
+    AgendaTradeActors,
+    AgendaTradePartners(Seat),
     Trade,
     Strategies,
     Strategy,
@@ -130,6 +132,8 @@ enum Op {
     Psychoarchaeology(Hex, String),
     Component(String),
     TradePartner(Seat),
+    AgendaTradeActor(Seat),
+    AgendaTradePartner(Seat, Seat),
     TradeAmount(u8, i8),
     TradeCard(bool, usize),
     TradeNote(bool, usize),
@@ -315,6 +319,10 @@ impl PlayUi {
     pub fn show_trade(&mut self, partner: Seat) {
         self.mode(Mode::Trade);
         self.form.trade.partner = partner;
+    }
+
+    pub fn show_agenda_trade(&mut self) {
+        self.mode(Mode::AgendaTradeActors);
     }
 
     pub fn show_terraform(&mut self, index: usize) {
@@ -1712,9 +1720,28 @@ impl PlayUi {
                 }
                 "Choose a trading partner".into()
             }
+            Mode::AgendaTradeActors => {
+                for (seat, player) in game.players.iter().enumerate() {
+                    if (0..game.players.len()).any(|p| game.can_trade_as(state, board, seat, p)) {
+                        rows.push(row(player.faction.clone(), Op::AgendaTradeActor(seat)));
+                    }
+                }
+                "Choose the first player for an agenda transaction".into()
+            }
+            Mode::AgendaTradePartners(actor) => {
+                for (partner, player) in game.players.iter().enumerate() {
+                    if game.can_trade_as(state, board, *actor, partner) {
+                        rows.push(row(
+                            player.faction.clone(),
+                            Op::AgendaTradePartner(*actor, partner),
+                        ));
+                    }
+                }
+                "Choose a trading partner".into()
+            }
             Mode::Trade => {
                 let offer = &self.form.trade;
-                let a = game.turns.active();
+                let a = offer.initiator.unwrap_or_else(|| game.turns.active());
                 let b = offer.partner;
                 for (i, label, n) in [
                     (0, "Give trade goods", offer.give_goods),
@@ -2936,7 +2963,7 @@ impl PlayUi {
                     } else {
                         String::new()
                     }
-                )
+                ) + " | T: trade"
             }
             Mode::Status(seat) => {
                 for card in &game.public {
@@ -3894,6 +3921,12 @@ impl PlayUi {
                 self.mode(Mode::Trade);
                 self.form.trade.partner = seat;
             }
+            Op::AgendaTradeActor(actor) => self.mode(Mode::AgendaTradePartners(actor)),
+            Op::AgendaTradePartner(actor, partner) => {
+                self.mode(Mode::Trade);
+                self.form.trade.initiator = Some(actor);
+                self.form.trade.partner = partner;
+            }
             Op::TradeAmount(kind, d) => match kind {
                 0 => self.form.trade.give_goods = adjust16(self.form.trade.give_goods, d),
                 1 => self.form.trade.give_commodities = adjust(self.form.trade.give_commodities, d),
@@ -4717,7 +4750,9 @@ impl PlayUi {
                 return true;
             }
         }
-        if is_key_pressed(KeyCode::Escape) {
+        if matches!(self.mode, Mode::Agenda) && is_key_pressed(KeyCode::T) {
+            self.mode(Mode::AgendaTradeActors);
+        } else if is_key_pressed(KeyCode::Escape) {
             match self.mode.clone() {
                 Mode::TradeAgreement
                 | Mode::ResearchAgreement
@@ -4750,7 +4785,10 @@ impl PlayUi {
                 Mode::Components => self.mode(Mode::Idle),
                 Mode::Terraform(_) => self.mode(Mode::Components),
                 Mode::Component(_) => self.mode(Mode::Components),
-                Mode::TradePartners | Mode::Trade => self.mode(Mode::Idle),
+                Mode::TradePartners
+                | Mode::Trade
+                | Mode::AgendaTradeActors
+                | Mode::AgendaTradePartners(_) => self.mode(Mode::Idle),
                 _ => {}
             }
         } else if is_key_pressed(KeyCode::D) {
@@ -4766,6 +4804,8 @@ impl PlayUi {
                         | Mode::Draft
                         | Mode::DraftRecipient(_)
                         | Mode::Strategies
+                        | Mode::AgendaTradeActors
+                        | Mode::AgendaTradePartners(_)
                         | Mode::ArborecAgent(_)
                         | Mode::NekroAgent(_)
                         | Mode::TradeAgreement

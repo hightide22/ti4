@@ -37,8 +37,17 @@ fn occupied(state: &TacticalState, seat: Seat) -> BTreeSet<Hex> {
 
 impl Game {
     pub fn can_trade(&self, state: &TacticalState, board: &Board, partner: Seat) -> bool {
-        let active = self.turns.active();
-        if self.turns.phase() != &Phase::Action
+        self.can_trade_as(state, board, self.turns.active(), partner)
+    }
+
+    pub fn can_trade_as(
+        &self,
+        state: &TacticalState,
+        _board: &Board,
+        active: Seat,
+        partner: Seat,
+    ) -> bool {
+        if active >= self.players.len()
             || self.pending_peace_accords().is_some()
             || self.pending_resolution().is_some()
             || self.pending_trade_agreement().is_some()
@@ -54,9 +63,35 @@ impl Game {
             || !self.exploration.trait_choices.is_empty()
             || partner == active
             || partner >= self.players.len()
-            || self.traded_with.contains(&partner)
         {
             return false;
+        }
+        match self.turns.phase() {
+            Phase::Action
+                if active == self.turns.active() && !self.traded_with.contains(&partner) => {}
+            Phase::Agenda => {
+                let Some(session) = self.agenda.session.as_ref() else {
+                    return false;
+                };
+                let pair = (active.min(partner), active.max(partner));
+                if session.number == 0
+                    || !session.tied.is_empty()
+                    || session.pending_outcome.is_some()
+                    || session.transactions.contains(&pair)
+                    || self.agenda.current(self.speaker).is_none()
+                    || self.pending_quash().is_some()
+                    || self.pending_keleres_rider().is_some()
+                    || self.pending_odlynn().is_some()
+                    || self.pending_committee().is_some()
+                    || self.pending_action_rider().is_some()
+                    || self.pending_galactic_threat().is_some()
+                    || self.pending_political_secret().is_some()
+                {
+                    return false;
+                }
+                return true;
+            }
+            _ => return false,
         }
         let a = &self.players[active].faction;
         let b = &self.players[partner].faction;
@@ -67,7 +102,7 @@ impl Game {
         {
             return true;
         }
-        self.are_neighbors(state, board, active, partner)
+        self.neighbors_at(state, active, partner)
     }
 
     pub fn are_neighbors(&self, state: &TacticalState, _board: &Board, a: Seat, b: Seat) -> bool {
@@ -193,10 +228,10 @@ impl Game {
         board: &Board,
         offer: TradeOffer,
     ) -> Result<(), &'static str> {
-        if !self.can_trade(state, board, offer.partner) {
+        let a = offer.initiator.unwrap_or_else(|| self.turns.active());
+        if !self.can_trade_as(state, board, a, offer.partner) {
             return Err("Partner is unavailable");
         }
-        let a = self.turns.active();
         let b = offer.partner;
         let pa = &self.players[a];
         let pb = &self.players[b];
@@ -325,7 +360,13 @@ impl Game {
         state.production.trade_good_events.extend([a, b]);
         self.collect_pillage(state);
         self.refresh_commanders(state);
-        self.traded_with.insert(b);
+        if self.turns.phase() == &Phase::Agenda {
+            if let Some(session) = self.agenda.session.as_mut() {
+                session.transactions.insert((a.min(b), a.max(b)));
+            }
+        } else {
+            self.traded_with.insert(b);
+        }
         Ok(())
     }
 }

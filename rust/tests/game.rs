@@ -3088,6 +3088,34 @@ fn transactions_convert_commodities_and_validate_before_transfer() {
 }
 
 #[test]
+fn agenda_transactions_allow_non_neighbors_once_per_pair_and_agenda() {
+    use ti4_core::game::TradeOffer;
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    enter_agenda(&board, &mut state, &mut game);
+    for player in &mut game.players {
+        player.faction = "sol".into();
+        player.actions.clear();
+    }
+    let (a, b) = (0, 1);
+    state.production.trade_goods.insert(a, 3);
+    let offer = TradeOffer {
+        initiator: Some(a),
+        partner: b,
+        give_goods: 1,
+        ..Default::default()
+    };
+    assert!(game.can_trade_as(&state, &board, a, b));
+    game.trade(&mut state, &board, offer).unwrap();
+    assert!(!game.can_trade_as(&state, &board, b, a));
+    let snapshot = ti4_core::save::encode(&board, &game, &state).unwrap();
+    let (game, state) = ti4_core::save::decode(&board, &snapshot).unwrap();
+    assert!(!game.can_trade_as(&state, &board, a, b));
+    assert!(game.can_trade_as(&state, &board, a, 2));
+}
+
+#[test]
 fn transactions_exchange_relic_fragments_atomically() {
     use ti4_core::{exploration::Card, game::TradeOffer};
     let Some((board, mut state, mut game)) = setup() else {

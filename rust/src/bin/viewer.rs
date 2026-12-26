@@ -144,7 +144,9 @@ async fn main() {
     let redistribution_smoke = args.iter().any(|a| a == "--redistribution-smoke-test");
     let classified_smoke = args.iter().any(|a| a == "--classified-smoke-test");
     let action_rider_smoke = args.iter().any(|a| a == "--action-rider-smoke-test");
-    let agenda_smoke = rider_smoke
+    let agenda_trade_smoke = args.iter().any(|a| a == "--agenda-trade-smoke-test");
+    let agenda_smoke = agenda_trade_smoke
+        || rider_smoke
         || xxcha_hero_smoke
         || committee_smoke
         || artifact_smoke
@@ -5440,12 +5442,23 @@ async fn main() {
                 }
                 play = play_ui::PlayUi::default();
             }
+            if agenda_trade_smoke && frames == 8 {
+                let g = game.as_mut().unwrap();
+                for player in &mut g.players {
+                    player.faction = "sol".into();
+                    player.actions.clear();
+                }
+                assert!(g.can_trade_as(&tactical, &board, 0, 1));
+                play.show_agenda_trade();
+            }
             if frames == 12 {
                 let directory = root.join("previews");
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if action_rider_smoke {
+                        .join(if agenda_trade_smoke {
+                            "rust-agenda-trade-smoke.png"
+                        } else if action_rider_smoke {
                             "rust-action-rider-smoke.png"
                         } else if classified_smoke {
                             "rust-classified-smoke.png"
@@ -5649,6 +5662,7 @@ async fn main() {
                     reveal_order: Vec::new(),
                     rider_cursor: 0,
                     rider_passed: Default::default(),
+                    transactions: Default::default(),
                 });
                 human = Some(0);
                 play = play_ui::PlayUi::default();

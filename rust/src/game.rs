@@ -254,6 +254,8 @@ pub struct ScorePayment {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TradeOffer {
     pub partner: Seat,
+    #[serde(default)]
+    pub initiator: Option<Seat>,
     pub give_goods: u16,
     pub give_commodities: u8,
     pub take_goods: u16,
