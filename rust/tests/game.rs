@@ -32,7 +32,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
     for card in &mut decks.actions {
         if matches!(
             card.alias.as_str(),
-            "assassin" | "hack" | "insider" | "veto"
+            "assassin" | "hack" | "insider" | "veto" | "summit"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -2000,7 +2000,7 @@ fn agenda_directives_wait_for_each_player_before_advancing() {
     assert_eq!(game.agenda.advance_after_resolution, Some(2));
     while let Some(choice) = game.pending_resolution().cloned() {
         let ResolutionChoice::PlaceMech { seat } = choice else {
-            panic!("Unexpected directive");
+            panic!("Unexpected directive: {choice:?}");
         };
         let (system, planet) = game
             .directive_mech_targets(&state, &board, seat)
@@ -4961,6 +4961,77 @@ fn yin_indoctrination_replaces_only_participating_infantry_atomically() {
         .units
         .values()
         .any(|u| u.owner == 0 && u.kind == Kind::Mech));
+}
+
+#[test]
+fn divert_funding_returns_only_a_generic_technology_and_researches_atomically() {
+    use ti4_core::game::{Card, Component};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    if !state.technology.has(seat, "st") {
+        state.gain_technology(seat, "st").unwrap();
+    }
+    let technology = state
+        .technology
+        .catalog
+        .cards
+        .keys()
+        .find(|t| {
+            if t.as_str() == "st" {
+                return false;
+            }
+            let mut candidate = state.clone();
+            candidate
+                .technology
+                .owned
+                .get_mut(&seat)
+                .unwrap()
+                .remove("st");
+            candidate.research(seat, t, &[], false).is_ok()
+        })
+        .unwrap()
+        .clone();
+    game.players[seat].actions.push(Card {
+        alias: "divert_funding".into(),
+        name: "Divert Funding".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "pok".into(),
+    });
+    let action = |returned: &str, technology: &str| Component::DivertFunding {
+        card: "divert_funding".into(),
+        returned: returned.into(),
+        technology: technology.into(),
+        specialties: vec![],
+        aida: false,
+    };
+    assert!(game
+        .component(&mut state, &board, action("st", "st"))
+        .is_err());
+    assert!(game
+        .component(&mut state, &board, action("missing", &technology))
+        .is_err());
+    assert!(game
+        .component(&mut state, &board, action("st", "missing"))
+        .is_err());
+    assert!(state.technology.has(seat, "st"));
+    assert!(game.players[seat]
+        .actions
+        .iter()
+        .any(|c| c.alias == "divert_funding"));
+    game.component(&mut state, &board, action("st", &technology))
+        .unwrap();
+    assert!(!state.technology.has(seat, "st"));
+    assert!(!state.production.sarween.contains(&seat));
+    assert!(state.technology.has(seat, &technology));
+    assert!(!game.players[seat]
+        .actions
+        .iter()
+        .any(|c| c.alias == "divert_funding"));
 }
 
 #[test]

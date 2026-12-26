@@ -38,6 +38,7 @@ impl Card {
             self.name.as_str(),
             "War Effort"
                 | "Focused Research"
+                | "Divert Funding"
                 | "Impersonation"
                 | "Scuttle"
                 | "Lucky Shot"
@@ -197,6 +198,7 @@ const ACTION_DECK: &[&str] = &[
     "tactical",
     "meltdown",
     "f_researched",
+    "divert_funding",
     "impersonation",
     "scuttle",
     "lucky",
@@ -469,6 +471,13 @@ pub enum Component {
         aida: bool,
         xander: u16,
     },
+    DivertFunding {
+        card: String,
+        returned: String,
+        technology: String,
+        specialties: Vec<String>,
+        aida: bool,
+    },
     Impersonation {
         card: String,
         payment: Payment,
@@ -552,6 +561,7 @@ impl Component {
             | Component::Refit { card, .. }
             | Component::Plagiarize { card, .. }
             | Component::FocusedResearch { card, .. }
+            | Component::DivertFunding { card, .. }
             | Component::Impersonation { card, .. }
             | Component::Scuttle { card, .. }
             | Component::LuckyShot { card, .. }
@@ -2310,6 +2320,7 @@ impl Game {
                 Component::Refit { .. } => "Refit Troops",
                 Component::Plagiarize { .. } => "Plagiarize",
                 Component::FocusedResearch { .. } => "Focused Research",
+                Component::DivertFunding { .. } => "Divert Funding",
                 Component::Impersonation { .. } => "Impersonation",
                 Component::Scuttle { .. } => "Scuttle",
                 Component::LuckyShot { .. } => "Lucky Shot",
@@ -2756,6 +2767,19 @@ impl Game {
                 game.pay(&mut next, seat, &payment, 5, true)?;
                 next.gain_technology(seat, &technology)?;
                 game.record_technology_gain(&next, seat);
+            }
+            Component::DivertFunding {
+                returned,
+                technology,
+                specialties,
+                aida,
+                ..
+            } => {
+                if returned == technology {
+                    return Err("Research a different technology");
+                }
+                next.return_generic_technology(seat, &returned)?;
+                game.research_technology(&mut next, seat, &technology, &specialties, aida)?;
             }
             Component::FocusedResearch {
                 technology,

@@ -219,6 +219,43 @@ impl crate::game::Game {
 }
 
 impl TacticalState {
+    /// Generic non-unit technologies that Divert Funding can return.
+    pub fn divert_funding_returns(&self, seat: Seat) -> Vec<String> {
+        self.technology
+            .owned
+            .get(&seat)
+            .into_iter()
+            .flatten()
+            .filter(|alias| {
+                self.technology
+                    .catalog
+                    .cards
+                    .get(*alias)
+                    .is_some_and(|card| card.faction.is_none() && !card.is_upgrade())
+            })
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn return_generic_technology(
+        &mut self,
+        seat: Seat,
+        alias: &str,
+    ) -> Result<(), &'static str> {
+        if !self.divert_funding_returns(seat).iter().any(|t| t == alias) {
+            return Err("Choose an owned generic non-unit technology");
+        }
+        self.technology.owned.get_mut(&seat).unwrap().remove(alias);
+        self.technology.exhausted.remove(&(seat, alias.into()));
+        self.technology
+            .assimilators
+            .retain(|(owner, _), technology| *owner != seat || technology != alias);
+        if alias == "st" {
+            self.production.sarween.remove(&seat);
+        }
+        Ok(())
+    }
+
     pub fn technologies_for_specialty(&self, seat: Seat, planet: &(Hex, String)) -> Vec<String> {
         let Some(specialties) = self.technology.specialties.get(planet) else {
             return Vec::new();

@@ -55,7 +55,7 @@ Pass a map path before the options to use another starting map. The viewer reads
 - Hacan's commander can spend trade goods for agenda votes after unlocking. Xxcha's commander adds one vote per exhausted planet and prevents effects from blocking its vote.
 - Untraded commodities remain on the command sheet across rounds.
 - Yin Indoctrination offers a participating enemy infantry at the start of ground combat. Choose an infantry for two influence or a mech for three, then select payment and press **Enter**. Press **D** to decline.
-- Focused Research spends four trade goods to research a technology. Select any specialty planets and AI Development Algorithm as needed. Impersonation spends three influence to draw a secret objective.
+- Focused Research spends four trade goods to research a technology. Divert Funding returns an owned generic non-unit technology and researches a different technology. Select specialty planets and AI Development Algorithm as needed. Impersonation spends three influence to draw a secret objective.
 - Scuttle returns one or two non-fighter ships for trade goods equal to their combined cost. Cargo is reassigned where capacity permits.
 - Lucky Shot destroys an eligible ship in a system with a planet you control. Plague rolls for infantry on an opponent's planet. Spy takes a random action card from another player.
 - Repeal Law removes an active law and its ongoing effects. One-time effects remain resolved.

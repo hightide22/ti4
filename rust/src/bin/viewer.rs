@@ -228,6 +228,7 @@ async fn main() {
     let agency_supply_smoke = args.iter().any(|a| a == "--agency-supply-smoke-test");
     let indoctrination_smoke = args.iter().any(|a| a == "--indoctrination-smoke-test");
     let research_card_smoke = args.iter().any(|a| a == "--research-card-smoke-test");
+    let divert_funding_smoke = args.iter().any(|a| a == "--divert-funding-smoke-test");
     let scuttle_smoke = args.iter().any(|a| a == "--scuttle-smoke-test");
     let plague_smoke = args.iter().any(|a| a == "--plague-smoke-test");
     let repeal_smoke = args.iter().any(|a| a == "--repeal-smoke-test");
@@ -403,6 +404,7 @@ async fn main() {
         || agency_supply_smoke
         || indoctrination_smoke
         || research_card_smoke
+        || divert_funding_smoke
         || scuttle_smoke
         || plague_smoke
         || repeal_smoke
@@ -3742,7 +3744,12 @@ async fn main() {
                 std::process::exit(0);
             }
         }
-        if research_card_smoke || scuttle_smoke || plague_smoke || repeal_smoke || expedition_smoke
+        if research_card_smoke
+            || divert_funding_smoke
+            || scuttle_smoke
+            || plague_smoke
+            || repeal_smoke
+            || expedition_smoke
         {
             frames += 1;
             if frames == 1 {
@@ -3776,6 +3783,11 @@ async fn main() {
                         target: "for".into(),
                     });
                     ("repeal", "Repeal Law")
+                } else if divert_funding_smoke {
+                    if tactical.divert_funding_returns(0).is_empty() {
+                        tactical.gain_technology(0, "st").unwrap();
+                    }
+                    ("divert_funding", "Divert Funding")
                 } else if plague_smoke {
                     ("plague", "Plague")
                 } else if scuttle_smoke {
@@ -3803,6 +3815,8 @@ async fn main() {
                     "rust-expedition-smoke.png"
                 } else if repeal_smoke {
                     "rust-repeal-smoke.png"
+                } else if divert_funding_smoke {
+                    "rust-divert-funding-smoke.png"
                 } else if plague_smoke {
                     "rust-plague-smoke.png"
                 } else if scuttle_smoke {

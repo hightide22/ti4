@@ -2833,6 +2833,61 @@ impl PlayUi {
                             }
                         } else if name == Some("Impersonation") {
                             self.payment_rows(&mut rows, game, state, seat, 5);
+                        } else if name == Some("Divert Funding") {
+                            if let Some(from) = &self.form.swap_from {
+                                rows.push(row(
+                                    format!("Return: {}", state.technology.catalog.cards[from].name),
+                                    Op::CancelSwap,
+                                ));
+                                if let Some(tech) = &self.form.tech {
+                                    rows.push(row(
+                                        format!("Research: {tech}"),
+                                        Op::Tech(tech.clone()),
+                                    ));
+                                    for (key, &owner) in &state.planet_owners {
+                                        if owner == seat
+                                            && state.technology.specialties.contains_key(key)
+                                        {
+                                            rows.push(row(
+                                                format!(
+                                                    "{} Specialty {}",
+                                                    mark(self.form.specialties.contains(&key.1)),
+                                                    key.1
+                                                ),
+                                                Op::Specialty(key.1.clone()),
+                                            ));
+                                        }
+                                    }
+                                    rows.push(row(
+                                        format!(
+                                            "{} AI Development Algorithm",
+                                            mark(self.form.aida)
+                                        ),
+                                        Op::Aida,
+                                    ));
+                                } else {
+                                    for c in state.technology.catalog.cards.values().filter(|c| {
+                                        &c.alias != from
+                                            && state.technology.available(seat, &c.alias)
+                                    }) {
+                                        rows.push(row(
+                                            format!(
+                                                "{} [{}]",
+                                                c.alias,
+                                                c.requirements.as_deref().unwrap_or("-")
+                                            ),
+                                            Op::Tech(c.alias.clone()),
+                                        ));
+                                    }
+                                }
+                            } else {
+                                for from in state.divert_funding_returns(seat) {
+                                    rows.push(row(
+                                        format!("Return: {}", state.technology.catalog.cards[&from].name),
+                                        Op::SwapFrom(from),
+                                    ));
+                                }
+                            }
                         } else if name == Some("Focused Research") {
                             if game.xander_owner(seat, 1).is_some() {
                                 rows.push(row(
@@ -3853,6 +3908,17 @@ impl PlayUi {
                                 payment: self.form.payment.clone(),
                             })
                     }
+                    _ if card_name == Some("Divert Funding") => {
+                        self.form.swap_from.clone().zip(self.form.tech.clone()).map(
+                            |(returned, technology)| Component::DivertFunding {
+                                card: id,
+                                returned,
+                                technology,
+                                specialties: self.form.specialties.clone(),
+                                aida: self.form.aida,
+                            },
+                        )
+                    }
                     _ if card_name == Some("Focused Research") => {
                         self.form
                             .tech
@@ -4805,7 +4871,12 @@ impl PlayUi {
                     self.form.technology_swaps.remove(index);
                 }
             }
-            Op::CancelSwap => self.form.swap_from = None,
+            Op::CancelSwap => {
+                self.form.swap_from = None;
+                self.form.tech = None;
+                self.form.specialties.clear();
+                self.form.aida = false;
+            }
             Op::NekroPlanet(h, p) => {
                 self.form.system = Some(h);
                 self.form.production.planet = Some(p);
