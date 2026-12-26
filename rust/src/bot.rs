@@ -184,8 +184,80 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
-                ResolutionChoice::ImperialArbiter { .. } => ResolutionDecision::Decline,
-                ResolutionChoice::MinisterIndustry { .. } => ResolutionDecision::Decline,
+                ResolutionChoice::ImperialArbiter { .. } => {
+                    let own = game.turns.cards(seat).unwrap_or_default();
+                    let current = own.iter().copied().min().unwrap_or(0);
+                    let mut candidates = Vec::new();
+                    for other in (0..game.players.len()).filter(|&other| other != seat) {
+                        for &theirs in game.turns.cards(other).unwrap_or_default() {
+                            for &card in own {
+                                if theirs < current {
+                                    candidates.push((card, other, theirs));
+                                }
+                            }
+                        }
+                    }
+                    let best = candidates
+                        .into_iter()
+                        .min_by_key(|&(card, _, theirs)| (theirs, std::cmp::Reverse(card)));
+                    best.map_or(ResolutionDecision::Decline, |(own, other, theirs)| {
+                        ResolutionDecision::StrategySwap { own, other, theirs }
+                    })
+                }
+                ResolutionChoice::MinisterIndustry { system, .. } => {
+                    let mut result = ResolutionDecision::Decline;
+                    for kind in [Kind::Carrier, Kind::Destroyer, Kind::Infantry] {
+                        let Some(profile) = state.production.profiles.get(&(seat, kind)) else {
+                            continue;
+                        };
+                        let cost = ((profile.cost_halves + 1) / 2)
+                            .saturating_sub(u16::from(state.production.sarween.contains(&seat)));
+                        let pay = payment(state, seat, cost, false, &BTreeSet::new());
+                        let planet = if kind == Kind::Infantry {
+                            state.units.values().find_map(|u| match &u.location {
+                                Location::Planet { system: h, planet }
+                                    if u.owner == seat
+                                        && h == system
+                                        && state
+                                            .production
+                                            .profiles
+                                            .get(&(seat, u.kind))
+                                            .is_some_and(|p| p.production.is_some()) =>
+                                {
+                                    Some(planet.clone())
+                                }
+                                _ => None,
+                            })
+                        } else {
+                            None
+                        };
+                        if kind == Kind::Infantry && planet.is_none() {
+                            continue;
+                        }
+                        let order = crate::production::Order {
+                            units: [(kind, 1)].into(),
+                            planet,
+                            pay_planets: pay.planets,
+                            trade_goods: pay.goods,
+                            ..Default::default()
+                        };
+                        let mut trial_game = game.clone();
+                        let mut trial_state = state.clone();
+                        if trial_game
+                            .resolve_choice(
+                                &mut trial_state,
+                                board,
+                                seat,
+                                ResolutionDecision::Produce(order.clone()),
+                            )
+                            .is_ok()
+                        {
+                            result = ResolutionDecision::Produce(order);
+                            break;
+                        }
+                    }
+                    result
+                }
                 ResolutionChoice::MinisterWar { .. } => state
                     .tokens
                     .iter()

@@ -67,6 +67,13 @@ fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
         game.pending_resolution(),
         Some(ResolutionChoice::ImperialArbiter { seat: 2 })
     ));
+    let mut bot_game = game.clone();
+    let mut bot_state = state.clone();
+    assert!(ti4_core::bot::Bot::default()
+        .step(&mut bot_game, &mut bot_state, &board, usize::MAX)
+        .unwrap());
+    assert!(!bot_game.agenda.has_law("arbiter"));
+    assert_eq!(bot_game.turns.active(), 2);
     let mut kept = game.clone();
     let mut kept_state = state.clone();
     kept.resolve_choice(&mut kept_state, &board, 2, ResolutionDecision::Decline)
@@ -223,6 +230,13 @@ fn minister_of_industry_uses_production_after_a_dock_is_placed() {
         .is_err());
     *state.production.trade_goods.entry(seat).or_default() += 5;
     state.production.fleet_supply.insert(seat, 8);
+    let mut bot_game = game.clone();
+    let mut bot_state = state.clone();
+    let bot_before = bot_state.units.len();
+    assert!(ti4_core::bot::Bot::default()
+        .step(&mut bot_game, &mut bot_state, &board, usize::MAX)
+        .unwrap());
+    assert!(bot_state.units.len() > bot_before);
     let before = state.units.len();
     let order = Order {
         units: [(Kind::Destroyer, 1)].into(),
