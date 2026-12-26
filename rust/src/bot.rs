@@ -209,6 +209,7 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::PublicDisgrace { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyOperation { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::DecoyPlanet { system, .. } => game
                     .decoy_planets(state, seat, *system)
@@ -1001,10 +1002,7 @@ impl Bot {
                 }
                 let card = [1, 7, 5, 4, 8, 6, 3, 2]
                     .into_iter()
-                    .find(|&card| {
-                        !(0..game.players.len())
-                            .any(|s| game.turns.cards(s).is_some_and(|c| c.contains(&card)))
-                    })
+                    .find(|&card| game.strategy_available(card))
                     .ok_or("No strategy cards")?;
                 game.pick(card)?;
                 Ok(true)

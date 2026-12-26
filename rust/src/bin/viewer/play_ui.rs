@@ -682,9 +682,7 @@ impl PlayUi {
             }
             Mode::Draft => {
                 for card in 1..=8 {
-                    if !(0..game.players.len())
-                        .any(|s| game.turns.cards(s).is_some_and(|c| c.contains(&card)))
-                    {
+                    if game.strategy_available(card) {
                         let goods = game.strategy_trade_goods(card);
                         let label = if goods > 0 {
                             format!("{} | {goods} trade goods", strategy_name(card))
@@ -910,6 +908,16 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::PublicDisgrace { chooser, card, .. } => {
+                            rows.push(row("Play Public Disgrace", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Public Disgrace", Op::DirectivePlace(false)));
+                            format!(
+                                "Seat {} | Seat {} chose {}",
+                                seat + 1,
+                                chooser + 1,
+                                strategy_name(*card)
+                            )
+                        }
                         ResolutionChoice::DecoyOperation { system, .. } => {
                             rows.push(row("Play Decoy Operation", Op::DirectivePlace(true)));
                             rows.push(row("Keep Decoy Operation", Op::DirectivePlace(false)));

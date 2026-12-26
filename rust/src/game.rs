@@ -166,6 +166,7 @@ const ACTION_DECK: &[&str] = &[
     "counterstroke",
     "counterstroke2",
     "decoy",
+    "disgrace",
     "fsb",
     "nav_suite",
     "assassin",
@@ -688,6 +689,8 @@ pub struct Game {
     pub(crate) status_pending: Option<BTreeMap<Seat, u8>>,
     #[serde(default)]
     strategy_trade_goods: BTreeMap<u8, u16>,
+    #[serde(default)]
+    pub(crate) blocked_draft_cards: BTreeSet<u8>,
     scored_status: BTreeSet<Seat>,
     scored_secret_status: BTreeSet<Seat>,
     pub(crate) rng: u64,
@@ -834,6 +837,7 @@ impl Game {
             mitosis: Vec::new(),
             status_pending: None,
             strategy_trade_goods: BTreeMap::new(),
+            blocked_draft_cards: BTreeSet::new(),
             scored_status: BTreeSet::new(),
             scored_secret_status: BTreeSet::new(),
             rng: seed.max(1),
@@ -1208,7 +1212,52 @@ impl Game {
         if !self.draft_recipients().contains(&recipient) {
             return Err("Choose an eligible strategy card recipient");
         }
+        if !self.strategy_available(card) {
+            return Err("Strategy card is unavailable");
+        }
+        let chooser = self.turns.active();
+        let alternatives = (1..=8).any(|other| other != card && self.strategy_available(other));
+        if alternatives {
+            let responders: Vec<_> = (0..self.players.len())
+                .map(|offset| (self.speaker + offset) % self.players.len())
+                .filter(|&s| {
+                    s != chooser
+                        && self.can_play_actions(s)
+                        && self.players[s]
+                            .actions
+                            .iter()
+                            .any(|c| c.name == "Public Disgrace")
+                })
+                .collect();
+            if let Some((&seat, remaining)) = responders.split_first() {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::PublicDisgrace {
+                        seat,
+                        chooser,
+                        card,
+                        recipient,
+                        remaining: remaining.to_vec(),
+                    });
+                return Ok(());
+            }
+        }
+        self.commit_strategy_pick(card, recipient)
+    }
+
+    pub fn strategy_available(&self, card: u8) -> bool {
+        (1..=8).contains(&card)
+            && !self.blocked_draft_cards.contains(&card)
+            && !(0..self.players.len())
+                .any(|s| self.turns.cards(s).is_some_and(|c| c.contains(&card)))
+    }
+
+    pub(crate) fn commit_strategy_pick(
+        &mut self,
+        card: u8,
+        recipient: Seat,
+    ) -> Result<(), &'static str> {
         self.turns.pick_for(card, recipient)?;
+        self.blocked_draft_cards.clear();
         if let Some(amount) = self.strategy_trade_goods.remove(&card).filter(|&n| n > 0) {
             self.resolutions
                 .push_back(crate::resolution::ResolutionChoice::StrategyTradeGoods {

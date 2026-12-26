@@ -17,6 +17,11 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ReactionEffect {
+    PublicDisgrace {
+        chooser: Seat,
+        card: u8,
+        recipient: Seat,
+    },
     DecoyOperation {
         seat: Seat,
         system: Hex,
@@ -56,6 +61,7 @@ pub enum ReactionEffect {
 impl ReactionEffect {
     pub fn name(&self) -> &str {
         match self {
+            Self::PublicDisgrace { .. } => "Public Disgrace",
             Self::DecoyOperation { .. } => "Decoy Operation",
             Self::Counterstroke { .. } => "Counterstroke",
             Self::PoliticalStability { .. } => "Political Stability",
@@ -70,6 +76,13 @@ impl ReactionEffect {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    PublicDisgrace {
+        seat: Seat,
+        chooser: Seat,
+        card: u8,
+        recipient: Seat,
+        remaining: Vec<Seat>,
+    },
     DecoyOperation {
         seat: Seat,
         system: Hex,
@@ -353,7 +366,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::DecoyOperation { seat, .. }
+            Self::PublicDisgrace { seat, .. }
+            | Self::DecoyOperation { seat, .. }
             | Self::DecoyPlanet { seat, .. }
             | Self::DecoyUnit { seat, .. }
             | Self::Counterstroke { seat, .. }
@@ -540,6 +554,13 @@ impl Game {
         effect: ReactionEffect,
     ) -> Result<(), &'static str> {
         match effect {
+            ReactionEffect::PublicDisgrace { chooser, card, .. } => {
+                if self.turns.active() != chooser {
+                    return Err("Strategy chooser changed");
+                }
+                self.blocked_draft_cards.insert(card);
+                Ok(())
+            }
             ReactionEffect::DecoyOperation { seat, system } => {
                 if !self.decoy_planets(state, seat, system).is_empty() {
                     self.resolutions
@@ -757,6 +778,55 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::PublicDisgrace {
+                    chooser,
+                    card,
+                    recipient,
+                    mut remaining,
+                    ..
+                },
+                ResolutionDecision::Place(play),
+            ) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Public Disgrace")
+                        .ok_or("Public Disgrace not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::PublicDisgrace {
+                            chooser,
+                            card,
+                            recipient,
+                        },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                    if remaining.is_empty() {
+                        game.commit_strategy_pick(card, recipient)?;
+                    } else {
+                        let next_seat = remaining.remove(0);
+                        game.resolutions
+                            .push_front(ResolutionChoice::PublicDisgrace {
+                                seat: next_seat,
+                                chooser,
+                                card,
+                                recipient,
+                                remaining,
+                            });
+                    }
+                }
+            }
             (ResolutionChoice::DecoyOperation { system, .. }, ResolutionDecision::Place(play)) => {
                 if play {
                     if !game.can_play_actions(seat) {
@@ -1182,6 +1252,12 @@ impl Game {
                     }
                     game.discard_played_action(seat, &alias)?;
                     game.resolutions.pop_front();
+                    if let ReactionEffect::PublicDisgrace {
+                        card, recipient, ..
+                    } = effect
+                    {
+                        game.commit_strategy_pick(card, recipient)?;
+                    }
                 } else {
                     game.resolutions.pop_front();
                     if remaining.is_empty() {

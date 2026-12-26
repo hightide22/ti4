@@ -1,6 +1,78 @@
 mod common;
 
 #[test]
+fn public_disgrace_interrupts_draft_and_sabotage_preserves_the_pick() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    common::finish_starting_secrets(&mut game);
+    let chooser = game.turns.active();
+    let owner = (0..game.players.len()).find(|&s| s != chooser).unwrap();
+    let saboteur = (0..game.players.len())
+        .find(|&s| s != chooser && s != owner)
+        .unwrap();
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "base".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[owner]
+        .actions
+        .push(card("disgrace", "Public Disgrace"));
+    game.players[saboteur]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    game.pick(1).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::PublicDisgrace { seat, .. }) if *seat == owner)
+    );
+    assert!(game.turns.cards(chooser).unwrap().is_empty());
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            owner,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            saboteur,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(canceled.turns.cards(chooser).unwrap().contains(&1));
+    game.resolve_choice(&mut state, &board, owner, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(
+        &mut state,
+        &board,
+        saboteur,
+        ResolutionDecision::Sabotage(None),
+    )
+    .unwrap();
+    assert!(!game.strategy_available(1));
+    assert!(game.pick(1).is_err());
+    game.pick(2).unwrap();
+    assert!(game.turns.cards(chooser).unwrap().contains(&2));
+    assert!(game.strategy_available(1));
+}
+
+#[test]
 fn decoy_operation_moves_up_to_two_ground_forces_after_sabotage_window() {
     use ti4_core::{
         game::Card,
@@ -638,6 +710,7 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "counterstroke"
                 | "counterstroke2"
                 | "decoy"
+                | "disgrace"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();

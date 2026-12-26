@@ -229,6 +229,7 @@ async fn main() {
     let reparations_smoke = args.iter().any(|a| a == "--reparations-smoke-test");
     let counterstroke_smoke = args.iter().any(|a| a == "--counterstroke-smoke-test");
     let decoy_smoke = args.iter().any(|a| a == "--decoy-smoke-test");
+    let disgrace_smoke = args.iter().any(|a| a == "--disgrace-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -353,6 +354,7 @@ async fn main() {
         || reparations_smoke
         || counterstroke_smoke
         || decoy_smoke
+        || disgrace_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -5369,6 +5371,39 @@ async fn main() {
                         .join("rust-investments-smoke.png")
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if disgrace_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Public Disgrace smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "disgrace".into(),
+                    name: "Public Disgrace".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "base".into(),
+                });
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::PublicDisgrace {
+                        seat: 0,
+                        chooser: 1,
+                        card: 7,
+                        recipient: 1,
+                        remaining: Vec::new(),
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-disgrace-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }
