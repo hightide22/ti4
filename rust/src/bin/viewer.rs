@@ -170,6 +170,7 @@ async fn main() {
     let yin_agent_smoke = args.iter().any(|a| a == "--yin-agent-smoke-test");
     let duranium_smoke = args.iter().any(|a| a == "--duranium-smoke-test");
     let magen_smoke = args.iter().any(|a| a == "--magen-smoke-test");
+    let assault_smoke = args.iter().any(|a| a == "--assault-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -328,6 +329,7 @@ async fn main() {
         || yin_agent_smoke
         || duranium_smoke
         || magen_smoke
+        || assault_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -435,6 +437,7 @@ async fn main() {
     let mut kuuasi_returns = BTreeSet::new();
     let mut kuuasi_cursor = 0usize;
     let mut duranium_cursor = 0usize;
+    let mut assault_cursor = 0usize;
     let mut magen_cursor = 0usize;
     let mut kuuasi_fleet = false;
     let mut harrow_picker = false;
@@ -1483,6 +1486,31 @@ async fn main() {
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
         let yin_agent_input = battle.as_ref().is_some_and(|b| b.yin_agent().is_some());
+        let assault_input = battle
+            .as_ref()
+            .and_then(|b| b.assault_side().map(|side| (side, b.assault_targets())));
+        if let Some((_, targets)) = assault_input.as_ref() {
+            if !targets.is_empty() {
+                assault_cursor %= targets.len();
+                if is_key_pressed(KeyCode::Down) {
+                    assault_cursor = (assault_cursor + 1) % targets.len();
+                }
+                if is_key_pressed(KeyCode::Up) {
+                    assault_cursor = (assault_cursor + targets.len() - 1) % targets.len();
+                }
+                if is_key_pressed(KeyCode::Enter) {
+                    if let Some(b) = battle.as_mut() {
+                        match b.resolve_assault(targets[assault_cursor]) {
+                            Ok(()) => {
+                                assault_cursor = 0;
+                                notice = "Assault Cannon resolved".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
+        }
         let magen_input = battle.as_ref().and_then(|b| b.magen_pending());
         if magen_input.is_some() {
             if let Some(b) = battle.as_mut() {
@@ -1668,6 +1696,7 @@ async fn main() {
             || kuuasi_input
             || yin_agent_input
             || duranium_input.is_some()
+            || assault_input.is_some()
             || magen_input.is_some()
             || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
@@ -1989,6 +2018,7 @@ async fn main() {
             if !ambush_resolved
                 && !harrow_resolved
                 && !b.harrow_ready()
+                && b.assault_side().is_none()
                 && b.ambush_side().is_none()
                 && !retreat_picker
                 && b.retreat_stage().is_none()
@@ -2918,6 +2948,33 @@ async fn main() {
                         SKYBLUE,
                     );
                 }
+            } else if let Some((side, units)) = assault_input.as_ref() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("ASSAULT CANNON | DESTROY A SHIP", 32.0, 42.0, 28.0, SKYBLUE);
+                for (i, id) in units.iter().enumerate() {
+                    let kind = tactical
+                        .units
+                        .get(id)
+                        .map_or_else(|| "Ship".into(), |u| format!("{:?}", u.kind));
+                    draw_text(
+                        &format!(
+                            "{} Side {} | {kind} #{id}",
+                            if i == assault_cursor { ">" } else { " " },
+                            2 - side
+                        ),
+                        32.0,
+                        100.0 + i as f32 * 27.0,
+                        20.0,
+                        if i == assault_cursor { GOLD } else { WHITE },
+                    );
+                }
+                draw_text(
+                    "Up/Down: select | Enter: destroy",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
             } else if let Some((side, units)) = duranium_input.as_ref() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("DURANIUM ARMOR | REPAIR A UNIT", 32.0, 42.0, 28.0, SKYBLUE);
@@ -5585,6 +5642,66 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if assault_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game
+                    .as_mut()
+                    .expect("Assault Cannon smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let mut unit = tactical
+                    .units
+                    .values()
+                    .find(|u| matches!(u.location, Location::Space(_)) && u.kind.is_ship())
+                    .unwrap()
+                    .clone();
+                let Location::Space(system) = unit.location else {
+                    unreachable!()
+                };
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                tactical.technology.factions.insert(0, "sol".into());
+                tactical.technology.factions.insert(1, "sol".into());
+                tactical
+                    .technology
+                    .owned
+                    .entry(0)
+                    .or_default()
+                    .insert("asc".into());
+                for (id, owner, kind) in [
+                    (10000, 0, Kind::Cruiser),
+                    (10001, 0, Kind::Cruiser),
+                    (10002, 0, Kind::Cruiser),
+                    (10003, 1, Kind::Dreadnought),
+                    (10004, 1, Kind::Cruiser),
+                ] {
+                    unit.id = id;
+                    unit.owner = owner;
+                    unit.kind = kind;
+                    tactical.units.insert(id, unit.clone());
+                }
+                let b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                assert_eq!(b.assault_side(), Some(0));
+                battle = Some(b);
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-assault-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

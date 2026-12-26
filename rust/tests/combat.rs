@@ -2,6 +2,101 @@ use std::collections::{BTreeMap, BTreeSet};
 use ti4_core::combat::{Battle, Combatant, Outcome};
 
 #[test]
+fn assault_cannon_resolves_in_order_and_rechecks_fleet_size() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    for seat in 0..2 {
+        state.technology.owned.insert(seat, ["asc".into()].into());
+        for (offset, kind) in [
+            Kind::Cruiser,
+            Kind::Dreadnought,
+            Kind::Carrier,
+            Kind::Fighter,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = (seat * 10 + offset + 1) as u64;
+            state.units.insert(
+                id,
+                Unit {
+                    id,
+                    owner: seat,
+                    kind,
+                    location: Location::Space(h),
+                    move_value: 1,
+                    capacity: 0,
+                    capacity_used: 0,
+                    damaged: false,
+                    combat_hits_on: 8,
+                    combat_dice: 1,
+                    sustain: kind == Kind::Dreadnought,
+                },
+            );
+        }
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert_eq!(battle.assault_side(), Some(0));
+    assert!(!battle.assault_targets().contains(&14));
+    assert!(battle.roll([&[1; 4], &[1; 4]], [0, 0]).is_err());
+    assert!(battle.resolve_assault(14).is_err());
+    battle.resolve_assault(12).unwrap();
+    assert!(battle.side(1).unwrap().get(&12).is_none());
+    assert_eq!(battle.assault_side(), None);
+    assert!(battle.retreat_stage().is_some());
+    assert!(battle.take_destroyed_sides().contains(&1));
+
+    state.units.remove(&14);
+    state.units.remove(&13);
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    battle.resolve_assault(12).unwrap();
+    assert_eq!(battle.assault_side(), None);
+}
+
+#[test]
+fn assault_cannon_allows_active_mentak_to_ambush_before_defender_acts() {
+    use ti4_core::{
+        hex::Hex,
+        tactical::{Kind, Location, TacticalState, Unit},
+    };
+    let h = Hex { q: 0, r: 0 };
+    let mut state = TacticalState::new(BTreeMap::new());
+    state.technology.factions.insert(0, "mentak".into());
+    state.technology.owned.insert(1, ["asc".into()].into());
+    for seat in 0..2 {
+        for offset in 0..3 {
+            let id = (seat * 10 + offset + 1) as u64;
+            state.units.insert(
+                id,
+                Unit {
+                    id,
+                    owner: seat,
+                    kind: Kind::Cruiser,
+                    location: Location::Space(h),
+                    move_value: 1,
+                    capacity: 0,
+                    capacity_used: 0,
+                    damaged: false,
+                    combat_hits_on: 7,
+                    combat_dice: 1,
+                    sustain: false,
+                },
+            );
+        }
+    }
+    let mut battle = Battle::space(&state, h, 0).unwrap().unwrap();
+    assert_eq!(battle.ambush_side(), Some(0));
+    assert_eq!(battle.assault_side(), None);
+    battle.roll_ambush(&[1], &[10]).unwrap();
+    battle.assign_hit(1, 11, false).unwrap();
+    assert_eq!(battle.assault_side(), None);
+}
+
+#[test]
 fn x89_omega_omega_doubles_ground_combat_hits() {
     use ti4_core::{
         hex::Hex,

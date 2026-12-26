@@ -121,6 +121,7 @@ pub struct Battle {
     sol_reinforcement: Option<(usize, Hex, String)>,
     kuuasi_side: Option<usize>,
     kuuasi_decided_round: Option<u32>,
+    assault_cannon: [bool; 2],
 }
 
 impl Battle {
@@ -276,6 +277,9 @@ impl Battle {
             }
         }
         battle.barrage_pending = battle.barrage.iter().any(|a| !a.is_empty());
+        battle.assault_cannon = battle
+            .owners
+            .map(|owner| owner.is_some_and(|s| state.technology.has(s, "asc")));
         for side in 0..2 {
             if battle.owners[side]
                 .and_then(|s| state.technology.factions.get(&s))
@@ -372,6 +376,7 @@ impl Battle {
             sol_reinforcement: None,
             kuuasi_side: None,
             kuuasi_decided_round: None,
+            assault_cannon: [false; 2],
         })
     }
 
@@ -985,7 +990,8 @@ impl Battle {
     }
 
     pub fn retreat_stage(&self) -> Option<usize> {
-        if self.yin_agent.is_some()
+        if self.assault_side().is_some()
+            || self.yin_agent.is_some()
             || self.kuuasi_pending().is_some()
             || self.barrage_pending()
             || self.ambush_side.is_some()
@@ -1007,6 +1013,7 @@ impl Battle {
     pub fn kuuasi_pending(&self) -> Option<usize> {
         if self.yin_agent.is_none()
             && self.space
+            && self.assault_side().is_none()
             && self.retreat_stage == Some(1)
             && !self.barrage_pending
             && self.ambush_side.is_none()
@@ -1140,6 +1147,7 @@ impl Battle {
     ) -> Vec<Hex> {
         if !self.space
             || side > 1
+            || self.assault_side().is_some()
             || self.barrage_pending()
             || self.ambush_side.is_some()
             || self.round_end_pending
@@ -1397,6 +1405,7 @@ impl Battle {
 
     pub fn card_effect(&mut self, side: usize, name: &str) -> Result<(), &'static str> {
         if side > 1
+            || self.assault_side().is_some()
             || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
@@ -1539,6 +1548,7 @@ impl Battle {
 
     pub fn barrage_pending(&self) -> bool {
         self.barrage_pending
+            && self.assault_side().is_none()
             && self.ambush_side.is_none()
             && self.pending == [0; 2]
             && self.last_sustain.is_none()
@@ -1550,8 +1560,54 @@ impl Battle {
             })
     }
 
+    /// The active player resolves start-of-combat abilities before the defender.
+    pub fn assault_side(&self) -> Option<usize> {
+        if !self.space || self.round != 0 || self.pending != [0; 2] || self.last_sustain.is_some() {
+            return None;
+        }
+        (0..2).find(|&side| {
+            self.assault_cannon[side]
+                && !(side == 1 && self.ambush_side == Some(0))
+                && self.sides[side]
+                    .keys()
+                    .filter(|id| !self.fighters.contains(id))
+                    .count()
+                    >= 3
+                && self.sides[1 - side]
+                    .keys()
+                    .any(|id| !self.fighters.contains(id))
+        })
+    }
+
+    pub fn assault_targets(&self) -> Vec<UnitId> {
+        self.assault_side().map_or_else(Vec::new, |side| {
+            self.sides[1 - side]
+                .keys()
+                .filter(|id| !self.fighters.contains(id))
+                .copied()
+                .collect()
+        })
+    }
+
+    /// The opponent destroys a non-fighter ship without using Sustain Damage.
+    pub fn resolve_assault(&mut self, target: UnitId) -> Result<(), &'static str> {
+        let side = self.assault_side().ok_or("Assault Cannon unavailable")?;
+        if !self.assault_targets().contains(&target) {
+            return Err("Choose an opposing non-fighter ship");
+        }
+        self.assault_cannon[side] = false;
+        self.sides[1 - side].remove(&target);
+        self.record_destruction(1 - side, target);
+        self.ambush_units.remove(&target);
+        if self.ambush_units.is_empty() {
+            self.ambush_side = None;
+        }
+        Ok(())
+    }
+
     pub fn ambush_side(&self) -> Option<usize> {
         self.ambush_side
+            .filter(|side| self.assault_side().is_none_or(|s| s > *side))
     }
     pub fn ambush_candidates(&self) -> Vec<UnitId> {
         self.ambush_units.keys().copied().collect()
@@ -1564,7 +1620,7 @@ impl Battle {
     }
     /// Resolve up to two selected cruisers or destroyers before anti-fighter barrage.
     pub fn roll_ambush(&mut self, ships: &[UnitId], dice: &[u8]) -> Result<u32, &'static str> {
-        let side = self.ambush_side.ok_or("Ambush unavailable")?;
+        let side = self.ambush_side().ok_or("Ambush unavailable")?;
         if ships.len() > 2
             || ships.len() != dice.len()
             || ships.iter().collect::<BTreeSet<_>>().len() != ships.len()
@@ -1674,7 +1730,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.magen_pending().is_some()
+        if self.assault_side().is_some()
+            || self.magen_pending().is_some()
             || self.duranium_pending().is_some()
             || self.yin_agent.is_some()
             || self.sol_reinforcement.is_some()
