@@ -88,6 +88,34 @@ impl TurnOrder {
         }
     }
 
+    pub(crate) fn swap_strategy_cards(
+        &mut self,
+        seat: usize,
+        own: u8,
+        other: usize,
+        theirs: u8,
+    ) -> Result<(), &'static str> {
+        if self.phase != Phase::Action || self.actions != 0 || seat == other {
+            return Err("Strategy cards cannot be swapped now");
+        }
+        let a = self
+            .cards
+            .get(seat)
+            .and_then(|cards| cards.iter().position(|&c| c == own))
+            .ok_or("Strategy card unavailable")?;
+        let b = self
+            .cards
+            .get(other)
+            .and_then(|cards| cards.iter().position(|&c| c == theirs))
+            .ok_or("Strategy card unavailable")?;
+        self.cards[seat][a] = theirs;
+        self.cards[other][b] = own;
+        self.initiative
+            .sort_by_key(|&s| self.cards[s].iter().min().copied().unwrap_or(99));
+        self.active = self.initiative[0];
+        Ok(())
+    }
+
     pub fn passed(&self, seat: usize) -> bool {
         self.passed.get(seat).copied().unwrap_or(false)
     }

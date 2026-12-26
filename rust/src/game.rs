@@ -1151,12 +1151,23 @@ impl Game {
         }
         self.turns.pick_for(card, recipient)?;
         if self.turns.phase() == &Phase::Action {
-            if let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") {
-                self.turns.prioritize(seat);
+            if let Some(seat) =
+                (0..self.players.len()).find(|&s| self.agenda.owned_by("arbiter", s))
+            {
+                self.resolutions
+                    .push_back(crate::resolution::ResolutionChoice::ImperialArbiter { seat });
+            } else {
+                self.finish_strategy_phase();
             }
-            self.queue_start_turn_notes();
         }
         Ok(())
+    }
+
+    pub(crate) fn finish_strategy_phase(&mut self) {
+        if let Some(seat) = self.players.iter().position(|p| p.faction == "naalu") {
+            self.turns.prioritize(seat);
+        }
+        self.queue_start_turn_notes();
     }
 
     pub fn can_act(&self, state: &TacticalState) -> bool {

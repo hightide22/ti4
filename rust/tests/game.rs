@@ -42,6 +42,71 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
     Some((board, state, game))
 }
 
+#[test]
+fn imperial_arbiter_swaps_cards_before_action_order_and_can_be_kept() {
+    use ti4_core::{
+        agenda::Law,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let card = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "arbiter")
+        .unwrap()
+        .clone();
+    game.agenda.laws.push(Law {
+        card,
+        target: "player:2".into(),
+    });
+    draft(&mut game);
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::ImperialArbiter { seat: 2 })
+    ));
+    let mut kept = game.clone();
+    let mut kept_state = state.clone();
+    kept.resolve_choice(&mut kept_state, &board, 2, ResolutionDecision::Decline)
+        .unwrap();
+    assert!(kept.agenda.owned_by("arbiter", 2));
+    assert_eq!(kept.turns.active(), 0);
+    assert!(game
+        .resolve_choice(&mut state, &board, 1, ResolutionDecision::Decline)
+        .is_err());
+    assert!(game
+        .resolve_choice(
+            &mut state,
+            &board,
+            2,
+            ResolutionDecision::StrategySwap {
+                own: 3,
+                other: 1,
+                theirs: 1,
+            }
+        )
+        .is_err());
+    assert!(game.agenda.owned_by("arbiter", 2));
+    game.resolve_choice(
+        &mut state,
+        &board,
+        2,
+        ResolutionDecision::StrategySwap {
+            own: 3,
+            other: 0,
+            theirs: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(game.turns.cards(0).unwrap(), &[3, 4]);
+    assert_eq!(game.turns.cards(2).unwrap(), &[1, 6]);
+    assert_eq!(game.turns.active(), 2);
+    assert!(!game.agenda.has_law("arbiter"));
+    assert!(game.agenda.discard.iter().any(|c| c.alias == "arbiter"));
+}
+
 fn draft(game: &mut Game) {
     common::finish_starting_secrets(game);
     for card in [1, 2, 3, 4, 5, 6] {

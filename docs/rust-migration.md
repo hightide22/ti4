@@ -121,6 +121,8 @@ The Empyrean agent Acamar may grant a command token after ships enter a system w
 
 Wormhole Research offers eligible players a technology before removing ships in alpha and beta wormhole systems. Its against outcome lets each opposing voter choose a command token to return.
 
+Imperial Arbiter can be discarded after the strategy draft to exchange strategy cards. The action initiative is recalculated before start-of-turn effects are queued.
+
 Transactions can exchange relic fragments alongside trade goods, commodities and promissory notes. Select fragments in the trade form before confirming the offer.
 
 Combat applies Sardakk Norr's Unrelenting and Jol-Nar's Fragile modifiers. It also handles the combat effects of the Sardakk, Jol-Nar, Mentak, Letnev and Naaz-Rokha flagships in their applicable systems.
@@ -172,6 +174,7 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --veto-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --acamar-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --wormhole-research-smoke-test
+cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --arbiter-smoke-test
 cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --invasion-card-smoke-test
 ```
 

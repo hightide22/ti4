@@ -184,6 +184,7 @@ impl Bot {
                 return Ok(false);
             }
             let decision = match choice {
+                ResolutionChoice::ImperialArbiter { .. } => ResolutionDecision::Decline,
                 ResolutionChoice::ArborecCommander { .. }
                 | ResolutionChoice::ArborecHero { .. } => ResolutionDecision::Decline,
                 ResolutionChoice::MuaatProduction { system, .. } => {

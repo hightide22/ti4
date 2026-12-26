@@ -154,6 +154,8 @@ enum Op {
     DirectivePlayer(Seat),
     DirectiveSystem(Hex),
     DirectiveCommands,
+    DirectiveSwap(u8, Seat, u8),
+    DirectiveDecline,
     ChooseRider(String),
     PlayRider(String, String),
     PassRider,
@@ -1596,6 +1598,26 @@ impl PlayUi {
                         ResolutionChoice::WormholeCleanup { .. } => {
                             rows.push(row("Resolve ship destruction", Op::DirectivePlace(true)));
                             format!("Wormhole Research | Resolve remaining effect")
+                        }
+                        ResolutionChoice::ImperialArbiter { .. } => {
+                            for &own in game.turns.cards(seat).unwrap_or_default() {
+                                for other in 0..game.players.len() {
+                                    if other == seat {
+                                        continue;
+                                    }
+                                    for &theirs in game.turns.cards(other).unwrap_or_default() {
+                                        rows.push(row(
+                                            format!(
+                                                "Swap strategy {own} for {theirs} with seat {}",
+                                                other + 1
+                                            ),
+                                            Op::DirectiveSwap(own, other, theirs),
+                                        ));
+                                    }
+                                }
+                            }
+                            rows.push(row("Keep Imperial Arbiter", Op::DirectiveDecline));
+                            format!("Seat {} | Imperial Arbiter", seat + 1)
                         }
                         ResolutionChoice::InsiderInformation { cards, .. } => {
                             for card in cards {
@@ -4152,6 +4174,36 @@ impl PlayUi {
                         board,
                         seat,
                         ti4_core::resolution::ResolutionDecision::Allocation(self.form.allocation),
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveSwap(own, other, theirs) => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::StrategySwap {
+                            own,
+                            other,
+                            theirs,
+                        },
+                    ) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
+            Op::DirectiveDecline => {
+                if let Some(seat) = game.pending_resolution().map(|c| c.seat()) {
+                    match game.resolve_choice(
+                        state,
+                        board,
+                        seat,
+                        ti4_core::resolution::ResolutionDecision::Decline,
                     ) {
                         Ok(()) => self.mode(Mode::Idle),
                         Err(e) => self.error = e.into(),

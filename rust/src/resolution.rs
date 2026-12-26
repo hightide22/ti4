@@ -17,6 +17,9 @@ pub enum TokenPool {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    ImperialArbiter {
+        seat: Seat,
+    },
     RemoveTokens {
         seat: Seat,
         remaining: u8,
@@ -222,7 +225,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::RemoveTokens { seat, .. }
+            Self::ImperialArbiter { seat }
+            | Self::RemoveTokens { seat, .. }
             | Self::PlaceMech { seat }
             | Self::DestroyShip { seat, .. }
             | Self::DestroyPds { seat, .. }
@@ -276,6 +280,11 @@ impl ResolutionChoice {
 }
 
 pub enum ResolutionDecision {
+    StrategySwap {
+        own: u8,
+        other: Seat,
+        theirs: u8,
+    },
     Produce(crate::production::Order),
     Token(TokenPool),
     DiscardAction(usize),
@@ -420,6 +429,22 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::ImperialArbiter { .. },
+                ResolutionDecision::StrategySwap { own, other, theirs },
+            ) => {
+                if !game.agenda.owned_by("arbiter", seat) {
+                    return Err("Imperial Arbiter is unavailable");
+                }
+                game.turns.swap_strategy_cards(seat, own, other, theirs)?;
+                game.repeal_law(&mut next, "arbiter")?;
+                game.resolutions.pop_front();
+                game.finish_strategy_phase();
+            }
+            (ResolutionChoice::ImperialArbiter { .. }, ResolutionDecision::Decline) => {
+                game.resolutions.pop_front();
+                game.finish_strategy_phase();
+            }
             (ResolutionChoice::WormholeCleanup { .. }, ResolutionDecision::Place(true)) => {
                 let destroyed: Vec<_> = next.units.values().filter(|u| {
                     matches!(u.location, Location::Space(h) if next.terrain.get(&h).is_some_and(|t| t.wormholes.contains("ALPHA") || t.wormholes.contains("BETA")))

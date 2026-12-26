@@ -235,6 +235,7 @@ async fn main() {
     let insider_smoke = args.iter().any(|a| a == "--insider-smoke-test");
     let acamar_smoke = args.iter().any(|a| a == "--acamar-smoke-test");
     let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
+    let arbiter_smoke = args.iter().any(|a| a == "--arbiter-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
     let sol_hero_smoke = args.iter().any(|a| a == "--sol-hero-smoke-test");
@@ -380,6 +381,7 @@ async fn main() {
         || insider_smoke
         || acamar_smoke
         || wormhole_research_smoke
+        || arbiter_smoke
         || invasion_smoke
         || component_smoke
         || secret_discard_smoke
@@ -4981,6 +4983,28 @@ async fn main() {
                     "rust-component-card-smoke.png"
                 };
                 get_screen_data().export_png(&directory.join(filename).to_string_lossy());
+                std::process::exit(0);
+            }
+        }
+        if arbiter_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Imperial Arbiter smoke test needs a game");
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.turns.pick(card).unwrap();
+                }
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::ImperialArbiter { seat: 0 });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-arbiter-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

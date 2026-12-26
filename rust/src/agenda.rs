@@ -78,6 +78,7 @@ const SUPPORTED: &[&str] = &[
     "redistribution",
     "classified",
     "wormhole_research",
+    "arbiter",
 ];
 
 // The expansion replaces or removes these base-game agendas during setup.
@@ -2363,7 +2364,8 @@ impl Game {
                 free -= f;
                 self.players[seat].strategic += (2 - self.players[seat].strategic).min(free as u8);
             }
-            "minister_policy"
+            "arbiter"
+            | "minister_policy"
             | "minister_sciences"
             | "minister_exploration"
             | "minister_commerce"
