@@ -1475,6 +1475,9 @@ impl Bot {
             }
             return Ok(true);
         }
+        if game.resume_agenda_secrets(state, board)? {
+            return Ok(true);
+        }
         if let Some((seat, system, ships)) = state.fleet_violation() {
             if seat == human {
                 return Ok(false);
@@ -2145,9 +2148,7 @@ impl Bot {
             if card.phase != "Status" {
                 continue;
             }
-            if let Some(n) =
-                crate::secrets::requirement(&card.alias, state, board, seat, game.players.len())
-            {
+            if let Some(n) = game.secret_status_cost(state, board, seat, &card.alias) {
                 let discard: Vec<_> = game.players[seat]
                     .actions
                     .iter()

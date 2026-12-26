@@ -1,6 +1,148 @@
 mod common;
 
 #[test]
+fn status_secrets_can_purge_fragments_or_use_a_promissory_note() {
+    use ti4_core::{exploration, game::Card};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    loop {
+        let seat = game.turns.active();
+        if let Some(card) = game
+            .turns
+            .cards(seat)
+            .unwrap()
+            .iter()
+            .copied()
+            .find(|&c| !game.turns.used(seat, c))
+        {
+            game.turns.use_strategy(card, false).unwrap();
+        }
+        game.end_turn(&mut state).unwrap();
+        if game.turns.phase() == &Phase::Status {
+            break;
+        }
+    }
+    let seat = 0;
+    let card = |alias: &str| Card {
+        alias: alias.into(),
+        name: alias.into(),
+        text: String::new(),
+        points: 1,
+        phase: "Status".into(),
+        source: "pok".into(),
+    };
+    game.players[seat].secrets = vec![card("dhw"), card("sb")];
+    let fragment = |id: &str| exploration::Card {
+        id: id.into(),
+        name: id.into(),
+        trait_name: "CULTURAL".into(),
+        resolution: "Fragment".into(),
+        text: String::new(),
+    };
+    game.exploration.fragments.insert(
+        seat,
+        vec![fragment("cf1"), fragment("cf2"), fragment("cf3")],
+    );
+    assert!(game
+        .score_secret_with_fragments(&state, &board, seat, "dhw", &[], &[1, 1])
+        .is_err());
+    assert_eq!(game.exploration.fragments[&seat].len(), 3);
+    let mut notes_game = game.clone();
+    let note = notes_game
+        .notes
+        .iter_mut()
+        .find(|n| n.owner != seat && n.kind.available())
+        .unwrap();
+    note.holder = seat;
+    note.in_play = true;
+    notes_game
+        .score_secret(&state, &board, seat, "sb", &[])
+        .unwrap();
+    game.score_secret_with_fragments(&state, &board, seat, "dhw", &[], &[0, 2])
+        .unwrap();
+    assert_eq!(game.exploration.fragments[&seat][0].id, "cf2");
+    assert_eq!(game.players[seat].points, notes_game.players[seat].points);
+}
+
+#[test]
+fn agenda_secrets_score_before_election_and_after_the_third_law() {
+    use ti4_core::{agenda::Law, game::Card};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    for p in &mut game.players {
+        p.secrets.clear();
+    }
+    let agenda = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "minister_peace")
+        .unwrap()
+        .clone();
+    for alias in ["minister_war", "minister_industry"] {
+        let card = game
+            .agenda
+            .deck
+            .iter()
+            .find(|c| c.alias == alias)
+            .unwrap()
+            .clone();
+        game.agenda.laws.push(Law {
+            card,
+            target: "player:1".into(),
+        });
+    }
+    game.agenda.deck = vec![agenda.clone(), agenda];
+    enter_agenda(&board, &mut state, &mut game);
+    let seat = 0;
+    let card = |alias: &str| Card {
+        alias: alias.into(),
+        name: alias.into(),
+        text: String::new(),
+        points: 1,
+        phase: "Agenda".into(),
+        source: "pok".into(),
+    };
+    game.players[seat].secrets = vec![card("dtd"), card("dp")];
+    let first = game.agenda.current(game.speaker).unwrap();
+    let planet = state
+        .planet_owners
+        .iter()
+        .find(|(k, &s)| s == first && state.production.influence.get(*k).copied().unwrap_or(0) > 0)
+        .unwrap()
+        .0
+         .1
+        .clone();
+    game.cast_vote(
+        &mut state,
+        &board,
+        first,
+        Some("player:0"),
+        &[planet].into(),
+    )
+    .unwrap();
+    while game.agenda.current(game.speaker).is_some() {
+        let voter = game.agenda.current(game.speaker).unwrap();
+        game.cast_vote(&mut state, &board, voter, None, &Default::default())
+            .unwrap();
+    }
+    assert_eq!(game.action_secret_window().unwrap().1, &["dtd"]);
+    assert_eq!(game.agenda.laws.len(), 2);
+    game.score_action_secret(&mut state, &board, seat, "dtd")
+        .unwrap();
+    assert!(game.resume_agenda_secrets(&mut state, &board).unwrap());
+    assert_eq!(game.agenda.laws.len(), 3);
+    assert_eq!(game.action_secret_window().unwrap().1, &["dp"]);
+    game.score_action_secret(&mut state, &board, seat, "dp")
+        .unwrap();
+    assert!(game.resume_agenda_secrets(&mut state, &board).unwrap());
+    assert!(game.agenda.session.is_some());
+}
+
+#[test]
 fn minister_of_peace_interrupts_before_activation_effects() {
     use ti4_core::{
         agenda::Law,

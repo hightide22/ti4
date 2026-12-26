@@ -202,6 +202,8 @@ pub struct Session {
     #[serde(default, alias = "pending_election")]
     pub pending_agenda_outcome: Option<(String, Option<Seat>)>,
     #[serde(default)]
+    pub secrets_checked: bool,
+    #[serde(default)]
     pub deadly_plot_checked: bool,
     #[serde(default)]
     pub deadly_plot_played: bool,
@@ -297,6 +299,8 @@ pub struct State {
     #[serde(alias = "advance_after_directives")]
     pub advance_after_resolution: Option<u8>,
     #[serde(default)]
+    pub advance_after_secrets: Option<u8>,
+    #[serde(default)]
     pub exhaust_specialties: bool,
     #[serde(default)]
     pub ready_three: bool,
@@ -367,6 +371,7 @@ impl State {
             tied: Vec::new(),
             pending_outcome: None,
             pending_agenda_outcome: None,
+            secrets_checked: false,
             deadly_plot_checked: false,
             deadly_plot_played: false,
             prediction_decided: false,
@@ -2163,6 +2168,32 @@ impl Game {
                 return Ok(());
             }
         }
+        if self
+            .agenda
+            .session
+            .as_ref()
+            .is_some_and(|s| !s.secrets_checked)
+        {
+            let elected = outcome
+                .strip_prefix("player:")
+                .and_then(|s| s.parse::<Seat>().ok())
+                .or_else(|| {
+                    let planet = outcome.strip_prefix("planet:")?;
+                    state
+                        .planet_owners
+                        .iter()
+                        .find_map(|((_, p), &owner)| (p == planet).then_some(owner))
+                });
+            self.agenda.session.as_mut().unwrap().secrets_checked = true;
+            if let Some(seat) = elected {
+                self.open_action_secrets(&[(seat, "dtd")]);
+                if self.action_secret_window().is_some() {
+                    self.agenda.session.as_mut().unwrap().pending_agenda_outcome =
+                        Some((outcome.into(), award));
+                    return Ok(());
+                }
+            }
+        }
         self.resolve_agenda_inner(state, board, outcome, award)
     }
 
@@ -2877,7 +2908,52 @@ impl Game {
         self.finish_agenda(state, board, session.number)
     }
 
+    /// Continue an agenda after its secret-objective scoring windows close.
+    pub fn resume_agenda_secrets(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+    ) -> Result<bool, &'static str> {
+        if self.winner.is_some()
+            || self.action_secret_window().is_some()
+            || !self.resolutions.is_empty()
+            || self.strategy.is_some()
+        {
+            return Ok(false);
+        }
+        if let Some(session) = self.agenda.session.as_mut() {
+            if session.secrets_checked {
+                if let Some((outcome, award)) = session.pending_agenda_outcome.take() {
+                    self.finish_pending_agenda(state, board, &outcome, award)?;
+                    return Ok(true);
+                }
+            }
+        }
+        if let Some(number) = self.agenda.advance_after_secrets.take() {
+            self.finish_agenda_inner(state, board, number)?;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     pub(crate) fn finish_agenda(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        number: u8,
+    ) -> Result<(), &'static str> {
+        if self.agenda.laws.len() >= 3 {
+            let events: Vec<_> = (0..self.players.len()).map(|seat| (seat, "dp")).collect();
+            self.open_action_secrets(&events);
+            if self.action_secret_window().is_some() {
+                self.agenda.advance_after_secrets = Some(number);
+                return Ok(());
+            }
+        }
+        self.finish_agenda_inner(state, board, number)
+    }
+
+    pub(crate) fn finish_agenda_inner(
         &mut self,
         state: &mut TacticalState,
         board: &Board,

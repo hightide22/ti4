@@ -278,6 +278,7 @@ async fn main() {
     let arbiter_smoke = args.iter().any(|a| a == "--arbiter-smoke-test");
     let minister_war_smoke = args.iter().any(|a| a == "--minister-war-smoke-test");
     let minister_peace_smoke = args.iter().any(|a| a == "--minister-peace-smoke-test");
+    let secret_fragment_smoke = args.iter().any(|a| a == "--secret-fragment-smoke-test");
     let minister_industry_smoke = args.iter().any(|a| a == "--minister-industry-smoke-test");
     let targeted_smoke = args.iter().any(|a| a == "--targeted-card-smoke-test");
     let stall_smoke = args.iter().any(|a| a == "--stall-smoke-test");
@@ -446,6 +447,7 @@ async fn main() {
         || arbiter_smoke
         || minister_war_smoke
         || minister_peace_smoke
+        || secret_fragment_smoke
         || minister_industry_smoke
         || invasion_smoke
         || component_smoke
@@ -741,7 +743,7 @@ async fn main() {
             }
             clear_background(Color::from_rgba(8, 13, 23, 255));
             draw_text(
-                &format!("PLAYER {} | ACTION SECRET OBJECTIVE", owner + 1),
+                &format!("PLAYER {} | SECRET OBJECTIVE", owner + 1),
                 32.0,
                 45.0,
                 28.0,
@@ -791,6 +793,16 @@ async fn main() {
             }
             next_frame().await;
             continue;
+        }
+        if let Some(g) = game.as_mut() {
+            match g.resume_agenda_secrets(&mut tactical, &board) {
+                Ok(true) => {
+                    next_frame().await;
+                    continue;
+                }
+                Ok(false) => {}
+                Err(e) => notice = e.into(),
+            }
         }
         let panel = 280.0_f32.min(size.x * 0.32);
         let area = size.x - panel;
@@ -5423,6 +5435,37 @@ async fn main() {
                 std::process::exit(0);
             }
         }
+        if secret_fragment_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game
+                    .as_mut()
+                    .expect("Secret fragment smoke test needs a game");
+                let fragment = |id: &str| ti4_core::exploration::Card {
+                    id: id.into(),
+                    name: id.into(),
+                    trait_name: "CULTURAL".into(),
+                    resolution: "Fragment".into(),
+                    text: String::new(),
+                };
+                g.exploration
+                    .fragments
+                    .insert(0, vec![fragment("cf1"), fragment("cf2"), fragment("cf3")]);
+                human = None;
+                play = play_ui::PlayUi::default();
+                play.show_secret_score(0, "dhw".into());
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-secret-fragment-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
         if minister_peace_smoke {
             frames += 1;
             if frames == 1 {
@@ -7033,6 +7076,7 @@ async fn main() {
                     tied: vec![],
                     pending_outcome: None,
                     pending_agenda_outcome: None,
+                    secrets_checked: false,
                     deadly_plot_checked: false,
                     deadly_plot_played: false,
                     prediction_decided: false,

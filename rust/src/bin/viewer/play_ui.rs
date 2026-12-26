@@ -297,6 +297,10 @@ impl PlayUi {
     pub fn show_public_secrets(&mut self) {
         self.mode(Mode::PublicSecrets);
     }
+
+    pub fn show_secret_score(&mut self, seat: Seat, alias: String) {
+        self.mode(Mode::SecretScore(seat, alias));
+    }
     pub fn show_draft_recipient(&mut self, card: u8) {
         self.mode(Mode::DraftRecipient(card));
     }
@@ -3711,6 +3715,20 @@ impl PlayUi {
                 format!("Seat {} | Score {alias}", seat + 1)
             }
             Mode::SecretScore(seat, alias) => {
+                if alias == "dhw" {
+                    if let Some(fragments) = game.exploration.fragments.get(seat) {
+                        for (index, card) in fragments.iter().enumerate() {
+                            rows.push(row(
+                                format!(
+                                    "{} Purge {}",
+                                    mark(self.form.fragments.contains(&index)),
+                                    card.name
+                                ),
+                                Op::Fragment(index),
+                            ));
+                        }
+                    }
+                }
                 if alias == "fsn" {
                     for card in &game.players[*seat].actions {
                         rows.push(row(
@@ -4099,7 +4117,15 @@ impl PlayUi {
                 game.score_public(state, board, seat, &alias, &self.form.score)
             }
             Mode::SecretScore(seat, alias) => {
-                game.score_secret(state, board, seat, &alias, &self.form.discard)
+                let fragments: Vec<_> = self.form.fragments.iter().copied().collect();
+                game.score_secret_with_fragments(
+                    state,
+                    board,
+                    seat,
+                    &alias,
+                    &self.form.discard,
+                    &fragments,
+                )
             }
             Mode::Allocate(seat, _) => game.allocate_status(state, seat, self.form.allocation),
             Mode::Agenda => (|| -> Result<(), &'static str> {

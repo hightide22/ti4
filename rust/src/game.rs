@@ -4831,16 +4831,18 @@ impl Game {
         Ok(())
     }
 
-    fn open_action_secrets(&mut self, events: &[(Seat, &str)]) {
+    pub(crate) fn open_action_secrets(&mut self, events: &[(Seat, &str)]) {
         if !self.action_secret_windows.is_empty() {
             return;
         }
         let mut by_seat = BTreeMap::<Seat, Vec<String>>::new();
         for &(seat, alias) in events {
             if self.players.get(seat).is_some_and(|p| {
-                p.secrets
-                    .iter()
-                    .any(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+                p.secrets.iter().any(|c| {
+                    c.alias == alias
+                        && (c.phase.eq_ignore_ascii_case("action")
+                            || c.phase.eq_ignore_ascii_case("agenda"))
+                })
             }) {
                 let aliases = by_seat.entry(seat).or_default();
                 if !aliases.iter().any(|a| a == alias) {
@@ -4987,13 +4989,21 @@ impl Game {
             let index = player
                 .secrets
                 .iter()
-                .position(|c| c.alias == alias && c.phase.eq_ignore_ascii_case("action"))
+                .position(|c| {
+                    c.alias == alias
+                        && (c.phase.eq_ignore_ascii_case("action")
+                            || c.phase.eq_ignore_ascii_case("agenda"))
+                })
                 .ok_or("Secret objective unavailable")?;
             let card = player.secrets.remove(index);
             player.points = player.points.saturating_add(card.points);
             player.scored_secrets.push(card);
         }
-        self.action_secret_windows.remove(0);
+        if matches!(alias, "dp" | "dtd") && self.action_secret_windows[0].1.len() > 1 {
+            self.action_secret_windows[0].1.retain(|a| a != alias);
+        } else {
+            self.action_secret_windows.remove(0);
+        }
         if self.players[seat].points >= 10 {
             self.winner = Some(seat);
             self.action_secret_windows.clear();
@@ -5557,6 +5567,30 @@ impl Game {
         Ok(())
     }
 
+    /// Return the number of action cards to discard for a status secret.
+    pub fn secret_status_cost(
+        &self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+        alias: &str,
+    ) -> Option<usize> {
+        match alias {
+            "dhw" => self
+                .exploration
+                .fragments
+                .get(&seat)
+                .is_some_and(|f| f.len() >= 2)
+                .then_some(0),
+            "sb" => self
+                .notes
+                .iter()
+                .any(|n| n.holder == seat && n.owner != seat && n.in_play)
+                .then_some(0),
+            _ => secrets::requirement(alias, state, board, seat, self.players.len()),
+        }
+    }
+
     pub fn score_secret(
         &mut self,
         state: &TacticalState,
@@ -5564,6 +5598,23 @@ impl Game {
         seat: Seat,
         alias: &str,
         discard: &[String],
+    ) -> Result<(), &'static str> {
+        let fragments: Vec<_> = if alias == "dhw" {
+            vec![0, 1]
+        } else {
+            Vec::new()
+        };
+        self.score_secret_with_fragments(state, board, seat, alias, discard, &fragments)
+    }
+
+    pub fn score_secret_with_fragments(
+        &mut self,
+        state: &TacticalState,
+        board: &Board,
+        seat: Seat,
+        alias: &str,
+        discard: &[String],
+        fragments: &[usize],
     ) -> Result<(), &'static str> {
         if self.pending_mitosis().is_some()
             || self.has_pending_discards()
@@ -5581,8 +5632,22 @@ impl Game {
             .iter()
             .position(|c| c.alias == alias && c.phase == "Status")
             .ok_or("Secret objective unavailable")?;
-        let cost = secrets::requirement(alias, state, board, seat, self.players.len())
+        let cost = self
+            .secret_status_cost(state, board, seat, alias)
             .ok_or("Secret objective requirement not met")?;
+        let fragment_count = if alias == "dhw" { 2 } else { 0 };
+        if fragments.len() != fragment_count
+            || fragments.iter().collect::<BTreeSet<_>>().len() != fragment_count
+            || fragments.iter().any(|&i| {
+                !self
+                    .exploration
+                    .fragments
+                    .get(&seat)
+                    .is_some_and(|f| i < f.len())
+            })
+        {
+            return Err("Choose the required relic fragments");
+        }
         if discard.len() != cost
             || discard.iter().collect::<BTreeSet<_>>().len() != cost
             || discard
@@ -5611,6 +5676,14 @@ impl Game {
         }
         for action in discarded {
             self.discard_card(seat, action);
+        }
+        if !fragments.is_empty() {
+            let mut indices = fragments.to_vec();
+            indices.sort_unstable_by(|a, b| b.cmp(a));
+            let held = self.exploration.fragments.get_mut(&seat).unwrap();
+            for index in indices {
+                held.remove(index);
+            }
         }
         Ok(())
     }
@@ -5808,6 +5881,10 @@ impl Game {
                     }
                 }
                 self.queue_political_secrets();
+                if self.agenda.laws.len() >= 3 {
+                    let events: Vec<_> = (0..self.players.len()).map(|seat| (seat, "dp")).collect();
+                    self.open_action_secrets(&events);
+                }
                 return Ok(());
             }
         }
