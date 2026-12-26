@@ -105,6 +105,10 @@ pub struct Battle {
     destroyed_sides: BTreeSet<usize>,
     destroyed_units: VecDeque<(usize, UnitId)>,
     yin_agent: Option<(Seat, usize, crate::tactical::Kind, Location)>,
+    sustain_hits: [u32; 2],
+    duranium: [bool; 2],
+    duranium_resolved: [bool; 2],
+    sustained_round: BTreeSet<UnitId>,
     profile_stats: BTreeMap<UnitId, (u8, u8, bool)>,
     barrage_resolved: bool,
     devotion_enabled: [bool; 2],
@@ -325,6 +329,10 @@ impl Battle {
             destroyed_sides: BTreeSet::new(),
             destroyed_units: VecDeque::new(),
             yin_agent: None,
+            sustain_hits: [1; 2],
+            duranium: [false; 2],
+            duranium_resolved: [false; 2],
+            sustained_round: BTreeSet::new(),
             profile_stats: BTreeMap::new(),
             barrage_resolved: false,
             devotion_enabled: [false; 2],
@@ -605,6 +613,8 @@ impl Battle {
 
     fn set_faction_bonuses(&mut self, state: &TacticalState) {
         for side in 0..2 {
+            self.sustain_hits[side] = self.owners[side].map_or(1, |s| state.sustain_hits(s));
+            self.duranium[side] = self.owners[side].is_some_and(|s| state.technology.has(s, "da"));
             self.faction_bonus[side] = match self.owners[side]
                 .and_then(|owner| state.technology.factions.get(&owner))
                 .map(String::as_str)
@@ -699,7 +709,13 @@ impl Battle {
     fn hit_points(&self, side: usize) -> u32 {
         self.sides[side]
             .values()
-            .map(|u| 1 + u32::from(self.sustain_allowed(side, u)))
+            .map(|u| {
+                1 + if self.sustain_allowed(side, u) {
+                    self.sustain_hits[side]
+                } else {
+                    0
+                }
+            })
             .sum()
     }
 
@@ -711,6 +727,42 @@ impl Battle {
                 }
             }
         }
+    }
+
+    /// Damaged units eligible for Duranium Armor after this round's hits.
+    pub fn duranium_pending(&self) -> Option<(usize, Vec<UnitId>)> {
+        if self.round == 0
+            || self.pending != [0; 2]
+            || self.last_sustain.is_some()
+            || self.munitions.iter().any(|&v| v)
+            || self.yin_agent.is_some()
+        {
+            return None;
+        }
+        (0..2).find_map(|side| {
+            if !self.duranium[side] || self.duranium_resolved[side] {
+                return None;
+            }
+            let units: Vec<_> = self.sides[side]
+                .iter()
+                .filter_map(|(id, u)| {
+                    (u.damaged && !self.sustained_round.contains(id)).then_some(*id)
+                })
+                .collect();
+            (!units.is_empty()).then_some((side, units))
+        })
+    }
+
+    pub fn resolve_duranium(&mut self, side: usize, repair: UnitId) -> Result<(), &'static str> {
+        let (owner, units) = self
+            .duranium_pending()
+            .ok_or("Duranium Armor unavailable")?;
+        if side != owner || !units.contains(&repair) {
+            return Err("Choose an eligible damaged unit");
+        }
+        self.sides[side].get_mut(&repair).unwrap().damaged = false;
+        self.duranium_resolved[side] = true;
+        Ok(())
     }
 
     pub fn salvage_opponent(&self, side: usize) -> Option<Seat> {
@@ -1084,7 +1136,11 @@ impl Battle {
         state: &mut TacticalState,
         board: &Board,
     ) -> Result<Option<(Seat, Hex)>, &'static str> {
-        if !self.round_end_pending || self.pending != [0, 0] || self.munitions.iter().any(|&v| v) {
+        if !self.round_end_pending
+            || self.duranium_pending().is_some()
+            || self.pending != [0, 0]
+            || self.munitions.iter().any(|&v| v)
+        {
             return Err("Space round is not ready");
         }
         self.round_end_pending = false;
@@ -1245,6 +1301,7 @@ impl Battle {
 
     pub fn round_needs_finish(&self) -> bool {
         self.round_end_pending
+            && self.duranium_pending().is_none()
             && self.pending == [0, 0]
             && self.last_sustain.is_none()
             && !self.munitions.iter().any(|&v| v)
@@ -1302,7 +1359,8 @@ impl Battle {
     }
 
     pub fn outcome(&self) -> Outcome {
-        if self.yin_agent.is_some()
+        if self.duranium_pending().is_some()
+            || self.yin_agent.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
         {
@@ -1514,7 +1572,8 @@ impl Battle {
 
     /// Dice order is ascending unit ID. Both sides roll before casualties.
     pub fn roll(&mut self, dice: [&[u8]; 2], modifiers: [i8; 2]) -> Result<(), &'static str> {
-        if self.yin_agent.is_some()
+        if self.duranium_pending().is_some()
+            || self.yin_agent.is_some()
             || self.sol_reinforcement.is_some()
             || self.devotion_side.is_some()
             || self.devotion_target.is_some()
@@ -1559,6 +1618,8 @@ impl Battle {
             self.pending[side] = hits[1 - side].min(hp);
         }
         self.round += 1;
+        self.duranium_resolved = [false; 2];
+        self.sustained_round.clear();
         self.barrage_resolved = true;
         self.played_cards.clear();
         self.space_rolls =
@@ -1589,6 +1650,7 @@ impl Battle {
                 return Err("Cannot sustain damage");
             }
             self.sides[side].get_mut(&id).unwrap().damaged = true;
+            self.sustained_round.insert(id);
             if self.space && !self.direct_hit_immune.contains(&id) {
                 self.last_sustain = Some((side, id));
             }
@@ -1596,7 +1658,8 @@ impl Battle {
             self.sides[side].remove(&id);
             self.record_destruction(side, id);
         }
-        self.pending[side] -= 1;
+        self.pending[side] =
+            self.pending[side].saturating_sub(if sustain { self.sustain_hits[side] } else { 1 });
         self.ground_rolls = None;
         Ok(())
     }

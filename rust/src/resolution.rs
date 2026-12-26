@@ -162,6 +162,11 @@ pub enum ResolutionChoice {
         seat: Seat,
         recipient: Seat,
     },
+    Dacxive {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+    },
     MuaatTarget {
         seat: Seat,
     },
@@ -223,6 +228,7 @@ impl ResolutionChoice {
             | Self::MentakAgent { seat, .. }
             | Self::MentakCommander { seat, .. }
             | Self::MentakNote { seat, .. }
+            | Self::Dacxive { seat, .. }
             | Self::MuaatTarget { seat }
             | Self::MuaatSystem { seat }
             | Self::MuaatProduction { seat, .. }
@@ -441,6 +447,20 @@ impl Game {
                     return Err("Choose a promissory note from your hand");
                 }
                 game.receive_note(index, recipient);
+                game.resolutions.pop_front();
+            }
+            (
+                ResolutionChoice::Dacxive { system, planet, .. },
+                ResolutionDecision::Place(place),
+            ) => {
+                if place {
+                    Self::place_unit(
+                        &mut next,
+                        seat,
+                        crate::tactical::Kind::Infantry,
+                        Location::Planet { system, planet },
+                    )?;
+                }
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::MuaatTarget { .. }, ResolutionDecision::Player(target)) => {

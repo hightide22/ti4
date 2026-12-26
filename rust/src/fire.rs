@@ -504,7 +504,13 @@ impl FireWindow {
             .targets(state)
             .iter()
             .filter_map(|id| state.units.get(id))
-            .map(|u| 1 + u32::from(state.can_sustain(u)))
+            .map(|u| {
+                1 + if state.can_sustain(u) {
+                    state.sustain_hits(u.owner)
+                } else {
+                    0
+                }
+            })
             .sum();
         self.pending = hits.min(hp);
         if state.technology.has(shooter, "ps") {
@@ -549,7 +555,15 @@ impl FireWindow {
                 .units
                 .retain(|_, u| u.location != (Location::Cargo { carrier: id }));
         }
-        self.pending -= 1;
+        let canceled = if sustain {
+            state
+                .units
+                .get(&id)
+                .map_or(1, |u| state.sustain_hits(u.owner))
+        } else {
+            1
+        };
+        self.pending = self.pending.saturating_sub(canceled);
         self.advance(state);
         Ok(())
     }

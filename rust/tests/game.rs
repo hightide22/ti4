@@ -8978,6 +8978,130 @@ fn activation_triggers_eres_siphons_and_neuroglaive_before_movement() {
 }
 
 #[test]
+fn dacxive_animators_places_infantry_after_a_ground_victory() {
+    use ti4_core::{
+        combat::Battle,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    state
+        .technology
+        .owned
+        .entry(0)
+        .or_default()
+        .insert("dxa".into());
+    let mut unit = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    let Location::Planet { system, planet } = unit.location.clone() else {
+        panic!("Expected planet")
+    };
+    state.units.retain(|_, u| u.location != unit.location);
+    for (id, owner) in [(10000, 0), (10001, 1)] {
+        unit.id = id;
+        unit.owner = owner;
+        unit.combat_dice = 1;
+        unit.combat_hits_on = 8;
+        state.units.insert(id, unit.clone());
+    }
+    let mut battle = Battle::ground(&state, system, &planet, 0).unwrap().unwrap();
+    game.prepare_battle(&state, &board, &mut battle);
+    battle.roll([&[10], &[1]], [0, 0]).unwrap();
+    battle.assign_hit(1, 10001, false).unwrap();
+    game.record_combat_end(&state, &board, &battle);
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::Dacxive { seat: 0, .. })
+    ));
+    battle.apply(&mut state).unwrap();
+    let before = state.units.len();
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    assert_eq!(state.units.len(), before + 1);
+    assert_eq!(
+        state
+            .units
+            .values()
+            .filter(|u| u.owner == 0
+                && u.kind == Kind::Infantry
+                && u.location
+                    == (Location::Planet {
+                        system,
+                        planet: planet.clone()
+                    }))
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn shielding_cancels_two_hits_and_duranium_repairs_only_in_a_later_round() {
+    use ti4_core::{
+        combat::Battle,
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, _)) = setup() else {
+        return;
+    };
+    let system = board.tiles().next().unwrap().position;
+    state.technology.factions.insert(0, "sol".into());
+    state.technology.factions.insert(1, "sol".into());
+    state
+        .technology
+        .owned
+        .entry(1)
+        .or_default()
+        .extend(["nes".into(), "da".into()]);
+    let mut ship = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Cruiser)
+        .unwrap()
+        .clone();
+    state
+        .units
+        .retain(|_, u| u.location != Location::Space(system));
+    for (id, owner, kind, dice, sustain) in [
+        (10000, 0, Kind::Cruiser, 2, false),
+        (10001, 1, Kind::Dreadnought, 1, true),
+    ] {
+        ship.id = id;
+        ship.owner = owner;
+        ship.kind = kind;
+        ship.location = Location::Space(system);
+        ship.combat_dice = dice;
+        ship.combat_hits_on = 8;
+        ship.sustain = sustain;
+        ship.damaged = false;
+        state.units.insert(id, ship.clone());
+    }
+    let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[10, 10], &[1]], [0, 0]).unwrap();
+    assert_eq!(battle.pending(1), Some(2));
+    battle.assign_hit(1, 10001, true).unwrap();
+    assert_eq!(battle.pending(1), Some(0));
+    battle.close_sustain_reaction();
+    assert!(battle.duranium_pending().is_none());
+    battle.finish_space_round(&mut state, &board).unwrap();
+    battle.decline_retreat(1).unwrap();
+    battle.decline_retreat(0).unwrap();
+    battle.roll([&[1, 1], &[1]], [0, 0]).unwrap();
+    assert_eq!(battle.duranium_pending(), Some((1, vec![10001])));
+    assert!(battle.finish_space_round(&mut state, &board).is_err());
+    battle.resolve_duranium(1, 10001).unwrap();
+    assert!(!battle.side(1).unwrap()[&10001].damaged);
+    battle.finish_space_round(&mut state, &board).unwrap();
+}
+
+#[test]
 fn nekro_commander_can_draw_after_gaining_a_third_technology() {
     use ti4_core::resolution::{ResolutionChoice, ResolutionDecision};
     let Some((board, mut state, mut game)) = setup() else {

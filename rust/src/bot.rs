@@ -275,6 +275,7 @@ impl Bot {
                 ResolutionChoice::KeleresUnlock { .. }
                 | ResolutionChoice::MentakAgent { .. }
                 | ResolutionChoice::MentakCommander { .. }
+                | ResolutionChoice::Dacxive { .. }
                 | ResolutionChoice::KeleresAdditionalAction { .. } => {
                     ResolutionDecision::Place(true)
                 }

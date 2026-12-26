@@ -168,6 +168,7 @@ async fn main() {
     let sol_commander_smoke = args.iter().any(|a| a == "--sol-commander-smoke-test");
     let kuuasi_smoke = args.iter().any(|a| a == "--kuuasi-smoke-test");
     let yin_agent_smoke = args.iter().any(|a| a == "--yin-agent-smoke-test");
+    let duranium_smoke = args.iter().any(|a| a == "--duranium-smoke-test");
     let warrant_smoke = args.iter().any(|a| a == "--warrant-smoke-test");
     let grant_smoke = args.iter().any(|a| a == "--grant-smoke-test");
     let commander_reward_smoke = args.iter().any(|a| a == "--commander-reward-smoke-test");
@@ -324,6 +325,7 @@ async fn main() {
         || sol_commander_smoke
         || kuuasi_smoke
         || yin_agent_smoke
+        || duranium_smoke
         || warrant_smoke
         || grant_smoke
         || commander_reward_smoke
@@ -430,6 +432,7 @@ async fn main() {
     let mut kuuasi_selection = BTreeSet::new();
     let mut kuuasi_returns = BTreeSet::new();
     let mut kuuasi_cursor = 0usize;
+    let mut duranium_cursor = 0usize;
     let mut kuuasi_fleet = false;
     let mut harrow_picker = false;
     let mut harrow_selection = BTreeSet::new();
@@ -1477,6 +1480,29 @@ async fn main() {
             .as_ref()
             .and_then(|b| (0..2).find(|&s| b.munitions_dice(s).is_some()));
         let yin_agent_input = battle.as_ref().is_some_and(|b| b.yin_agent().is_some());
+        let duranium_input = battle.as_ref().and_then(|b| b.duranium_pending());
+        if let Some((side, units)) = duranium_input.as_ref() {
+            if !units.is_empty() {
+                duranium_cursor %= units.len();
+                if is_key_pressed(KeyCode::Down) {
+                    duranium_cursor = (duranium_cursor + 1) % units.len();
+                }
+                if is_key_pressed(KeyCode::Up) {
+                    duranium_cursor = (duranium_cursor + units.len() - 1) % units.len();
+                }
+                if is_key_pressed(KeyCode::Enter) {
+                    if let Some(b) = battle.as_mut() {
+                        match b.resolve_duranium(*side, units[duranium_cursor]) {
+                            Ok(()) => {
+                                duranium_cursor = 0;
+                                notice = "Duranium Armor resolved".into();
+                            }
+                            Err(e) => notice = e.into(),
+                        }
+                    }
+                }
+            }
+        }
         if yin_agent_input {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
                 if is_key_pressed(KeyCode::D) || is_key_pressed(KeyCode::Enter) {
@@ -1605,6 +1631,7 @@ async fn main() {
             || sol_input
             || kuuasi_input
             || yin_agent_input
+            || duranium_input.is_some()
             || indoctrination_open;
         if !combat_input && is_key_pressed(KeyCode::U) {
             if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
@@ -2804,7 +2831,30 @@ async fn main() {
                 "R: roll combat dice | K: cards"
             };
             draw_text(hint, 32.0, size.y - 30.0, 20.0, SKYBLUE);
-            if yin_agent_input && b.yin_agent().is_some() {
+            if let Some((side, units)) = duranium_input.as_ref() {
+                draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
+                draw_text("DURANIUM ARMOR | REPAIR A UNIT", 32.0, 42.0, 28.0, SKYBLUE);
+                for (i, id) in units.iter().enumerate() {
+                    draw_text(
+                        &format!(
+                            "{} Side {} | unit #{id}",
+                            if i == duranium_cursor { ">" } else { " " },
+                            side + 1
+                        ),
+                        32.0,
+                        100.0 + i as f32 * 27.0,
+                        20.0,
+                        if i == duranium_cursor { GOLD } else { WHITE },
+                    );
+                }
+                draw_text(
+                    "Up/Down: select | Enter: repair",
+                    32.0,
+                    size.y - 30.0,
+                    20.0,
+                    SKYBLUE,
+                );
+            } else if yin_agent_input && b.yin_agent().is_some() {
                 draw_rectangle(0.0, 0.0, size.x, size.y, Color::from_rgba(8, 13, 23, 250));
                 draw_text("YIN AGENT | BROTHER MILOR", 32.0, 42.0, 28.0, SKYBLUE);
                 if let (Some(g), Some((_, side, kind, _))) = (game.as_ref(), b.yin_agent()) {
@@ -5448,6 +5498,68 @@ async fn main() {
                         })
                         .to_string_lossy(),
                 );
+                std::process::exit(0);
+            }
+        }
+        if duranium_smoke {
+            frames += 1;
+            if frames == 3 {
+                let g = game.as_mut().expect("Duranium smoke test requires a game");
+                while let Some((seat, cards)) = g.starting_secret_choice() {
+                    let alias = cards[0].alias.clone();
+                    g.choose_starting_secret(seat, &alias).unwrap();
+                }
+                for card in [1, 2, 3, 4, 5, 6] {
+                    g.pick(card).unwrap();
+                }
+                let system = board.tiles().next().unwrap().position;
+                let mut ship = tactical
+                    .units
+                    .values()
+                    .find(|u| u.kind == Kind::Cruiser)
+                    .unwrap()
+                    .clone();
+                tactical
+                    .units
+                    .retain(|_, u| u.location != Location::Space(system));
+                tactical.technology.factions.insert(0, "sol".into());
+                tactical.technology.factions.insert(1, "sol".into());
+                tactical
+                    .technology
+                    .owned
+                    .entry(1)
+                    .or_default()
+                    .insert("da".into());
+                for (id, owner) in [(10000, 0), (10001, 1)] {
+                    ship.id = id;
+                    ship.owner = owner;
+                    ship.kind = if owner == 1 {
+                        Kind::Dreadnought
+                    } else {
+                        Kind::Cruiser
+                    };
+                    ship.location = Location::Space(system);
+                    ship.combat_dice = 1;
+                    ship.combat_hits_on = 8;
+                    ship.sustain = owner == 1;
+                    ship.damaged = owner == 1;
+                    tactical.units.insert(id, ship.clone());
+                }
+                let mut b = Battle::space(&tactical, system, 0).unwrap().unwrap();
+                b.decline_retreat(1).unwrap();
+                b.decline_retreat(0).unwrap();
+                b.roll([&[1], &[1]], [0, 0]).unwrap();
+                assert!(b.duranium_pending().is_some());
+                battle = Some(b);
+                human = Some(0);
+                play = play_ui::PlayUi::default();
+                play.human = human;
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data()
+                    .export_png(&directory.join("rust-duranium-smoke.png").to_string_lossy());
                 std::process::exit(0);
             }
         }

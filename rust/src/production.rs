@@ -145,6 +145,14 @@ pub(crate) fn limit(kind: Kind) -> Option<usize> {
 }
 
 impl TacticalState {
+    /// Number of hits canceled by a use of SUSTAIN DAMAGE.
+    pub fn sustain_hits(&self, owner: Seat) -> u32 {
+        if self.technology.has(owner, "nes") {
+            2
+        } else {
+            1
+        }
+    }
     /// The number of non-fighter ships permitted in each system.
     pub fn fleet_limit(&self, owner: Seat) -> u16 {
         if self.letnev_hero_active.contains(&owner) {

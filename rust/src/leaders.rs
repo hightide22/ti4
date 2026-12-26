@@ -13,12 +13,32 @@ impl Game {
     /// Resolve effects triggered by the outcome before the battle is applied.
     pub fn record_combat_end(&mut self, state: &TacticalState, board: &Board, battle: &Battle) {
         self.record_combat_secrets(state, board, battle);
-        if !battle.is_space() {
-            return;
-        }
         let crate::combat::Outcome::Winner(side) = battle.outcome() else {
             return;
         };
+        if !battle.is_space() {
+            if let Some(winner) = battle.owner(side) {
+                if state.technology.has(winner, "dxa") {
+                    let location = battle
+                        .side(side)
+                        .into_iter()
+                        .flat_map(|s| s.keys())
+                        .find_map(|id| match &state.units.get(id)?.location {
+                            Location::Planet { system, planet } => Some((*system, planet.clone())),
+                            _ => None,
+                        });
+                    if let Some((system, planet)) = location {
+                        self.resolutions
+                            .push_back(crate::resolution::ResolutionChoice::Dacxive {
+                                seat: winner,
+                                system,
+                                planet,
+                            });
+                    }
+                }
+            }
+            return;
+        }
         let (Some(winner), Some(opponent)) = (battle.owner(side), battle.owner(1 - side)) else {
             return;
         };

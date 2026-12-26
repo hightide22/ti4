@@ -1122,6 +1122,14 @@ impl PlayUi {
                             rows.push(row("Decline commander", Op::DirectivePlace(false)));
                             format!("Seat {} | S'ula Mentarion", seat + 1)
                         }
+                        ResolutionChoice::Dacxive { planet, .. } => {
+                            rows.push(row(
+                                format!("Place 1 infantry on {planet}"),
+                                Op::DirectivePlace(true),
+                            ));
+                            rows.push(row("Decline Dacxive Animators", Op::DirectivePlace(false)));
+                            format!("Seat {} | Dacxive Animators", seat + 1)
+                        }
                         ResolutionChoice::MuaatTarget { .. } => {
                             for target in 0..game.players.len() {
                                 if !game.muaat_agent_systems(state, target).is_empty() {
