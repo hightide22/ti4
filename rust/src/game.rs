@@ -226,6 +226,8 @@ const ACTION_DECK: &[&str] = &[
     "bribery4",
     "distinguished",
     "distinguished2",
+    "infiltrate",
+    "infiltrate2",
     "const_rider",
     "diplo_rider",
     "imp_rider",
@@ -1928,6 +1930,46 @@ impl Game {
             self.purged_heroes.insert(seat);
         }
         Ok(units)
+    }
+
+    /// Claim a planet and open effects that depend on its previous structures.
+    pub fn claim_planet(
+        &mut self,
+        state: &mut TacticalState,
+        activation: &Activation,
+        planet: &str,
+    ) -> Result<(), &'static str> {
+        let seat = activation.owner();
+        let system = activation.target();
+        let changed = state.planet_owners.get(&(system, planet.into())) != Some(&seat);
+        let structures: Vec<_> = state.units.values().filter(|u| {
+            u.owner != seat && matches!(u.kind, Kind::Pds | Kind::SpaceDock)
+                && matches!(&u.location, Location::Planet { system: h, planet: p } if *h == system && p == planet)
+        }).map(|u| u.kind).collect();
+        state.claim(activation, planet)?;
+        let assimilated = state
+            .technology
+            .factions
+            .get(&seat)
+            .is_some_and(|f| f == "l1z1x");
+        if changed
+            && !assimilated
+            && !structures.is_empty()
+            && self.can_play_actions(seat)
+            && self.players[seat]
+                .actions
+                .iter()
+                .any(|c| c.name == "Infiltrate")
+        {
+            self.resolutions
+                .push_back(crate::resolution::ResolutionChoice::Infiltrate {
+                    seat,
+                    system,
+                    planet: planet.into(),
+                    structures,
+                });
+        }
+        Ok(())
     }
 
     /// Commit ground forces, requesting the custodians payment before landing

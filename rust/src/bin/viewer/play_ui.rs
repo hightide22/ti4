@@ -910,6 +910,18 @@ impl PlayUi {
                 if let Some(choice) = game.pending_resolution() {
                     let seat = choice.seat();
                     match choice {
+                        ResolutionChoice::Infiltrate {
+                            planet, structures, ..
+                        } => {
+                            rows.push(row("Play Infiltrate", Op::DirectivePlace(true)));
+                            rows.push(row("Keep Infiltrate", Op::DirectivePlace(false)));
+                            format!(
+                                "Seat {} | Infiltrate {} ({} structures)",
+                                seat + 1,
+                                planet,
+                                structures.len()
+                            )
+                        }
                         ResolutionChoice::AgendaVoteCard { kind, .. } => {
                             let amount = self.form.payment.goods;
                             let available = state

@@ -1,6 +1,103 @@
 mod common;
 
 #[test]
+fn infiltrate_replaces_captured_structures_and_can_be_sabotaged() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+        tactical::{Kind, Location},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let (system, planet) = state
+        .planet_owners
+        .iter()
+        .find_map(|(key, &owner)| (owner == 1).then(|| key.clone()))
+        .unwrap();
+    let location = Location::Planet {
+        system,
+        planet: planet.clone(),
+    };
+    let template = state
+        .units
+        .values()
+        .find(|u| u.kind == Kind::Infantry)
+        .unwrap()
+        .clone();
+    state.units.retain(|_, u| u.location != location);
+    for (id, owner, kind) in [
+        (90001, 0, Kind::Infantry),
+        (90002, 1, Kind::Pds),
+        (90003, 1, Kind::SpaceDock),
+    ] {
+        let mut unit = template.clone();
+        unit.id = id;
+        unit.owner = owner;
+        unit.kind = kind;
+        unit.location = location.clone();
+        state.units.insert(id, unit);
+    }
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Action".into(),
+        source: "pok".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[0]
+        .actions
+        .push(card("infiltrate", "Infiltrate"));
+    game.players[1]
+        .actions
+        .push(card("sabotage_test", "Sabotage"));
+    let activation = state.activate(&board, 0, system).unwrap();
+    game.claim_planet(&mut state, &activation, &planet).unwrap();
+    assert!(
+        matches!(game.pending_resolution(), Some(ResolutionChoice::Infiltrate { seat: 0, structures, .. }) if structures.len() == 2)
+    );
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            0,
+            ResolutionDecision::Place(true),
+        )
+        .unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            1,
+            ResolutionDecision::Sabotage(Some("sabotage_test".into())),
+        )
+        .unwrap();
+    assert!(!canceled_state.units.values().any(|u| u.owner == 0
+        && u.location == location
+        && matches!(u.kind, Kind::Pds | Kind::SpaceDock)));
+    game.resolve_choice(&mut state, &board, 0, ResolutionDecision::Place(true))
+        .unwrap();
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Sabotage(None))
+        .unwrap();
+    for kind in [Kind::Pds, Kind::SpaceDock] {
+        assert_eq!(
+            state
+                .units
+                .values()
+                .filter(|u| u.owner == 0 && u.kind == kind && u.location == location)
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn vote_cards_resolve_before_tally_and_sabotage_preserves_trade_goods() {
     use ti4_core::{
         agenda::VoteCardKind,
@@ -176,6 +273,8 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
                 | "bribery4"
                 | "distinguished"
                 | "distinguished2"
+                | "infiltrate"
+                | "infiltrate2"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();

@@ -12,6 +12,27 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
+fn claim_for_bot(
+    game: &mut Game,
+    state: &mut TacticalState,
+    board: &Board,
+    activation: &crate::tactical::Activation,
+    planet: &str,
+) -> Result<(), &'static str> {
+    game.claim_planet(state, activation, planet)?;
+    if let Some(ResolutionChoice::Infiltrate { seat, .. }) = game.pending_resolution() {
+        let seat = *seat;
+        // The baseline bot avoids spending the card into a visible cancellation threat.
+        let play = !game.players.iter().enumerate().any(|(other, p)| {
+            other != seat
+                && game.can_play_actions(other)
+                && p.actions.iter().any(|c| c.name == "Sabotage")
+        });
+        game.resolve_choice(state, board, seat, ResolutionDecision::Place(play))?;
+    }
+    Ok(())
+}
+
 #[derive(Default)]
 pub struct Bot {
     scored_round: Option<u32>,
@@ -571,7 +592,8 @@ impl Bot {
                 ResolutionChoice::CommanderTradeGood { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::CommanderActionCard { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Summit { .. } => ResolutionDecision::Place(true),
-                ResolutionChoice::PoliticalStability { .. } => ResolutionDecision::Place(true),
+                ResolutionChoice::PoliticalStability { .. }
+                | ResolutionChoice::Infiltrate { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::StrategyTradeGoods { .. } => ResolutionDecision::Place(true),
                 ResolutionChoice::Investments { .. } => {
                     ResolutionDecision::StrategyGoods(vec![(1, 2), (2, 2), (3, 1)])
@@ -1846,7 +1868,13 @@ impl Bot {
                                     {
                                         resolve_cannon(&mut next_game, &mut next, window)?;
                                     }
-                                    let _ = next.claim(&activation, planet);
+                                    claim_for_bot(
+                                        &mut next_game,
+                                        &mut next,
+                                        board,
+                                        &activation,
+                                        planet,
+                                    )?;
                                     continue;
                                 }
                             }
@@ -1871,7 +1899,7 @@ impl Bot {
                         if let Some(window) = FireWindow::defense(&next, target, planet, seat) {
                             resolve_cannon(&mut next_game, &mut next, window)?;
                         }
-                        let _ = next.claim(&activation, planet);
+                        claim_for_bot(&mut next_game, &mut next, board, &activation, planet)?;
                     }
                 }
                 if next_game.finish_tactical(&mut next, activation).is_ok() {

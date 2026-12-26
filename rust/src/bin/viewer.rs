@@ -85,8 +85,20 @@ fn resolve_landing(
             battle, game, state, board,
         )));
     }
-    state.claim(activation, planet)?;
+    claim_planet(state, activation, planet, game)?;
     Ok(LandingResolution::Claimed)
+}
+
+fn claim_planet(
+    state: &mut TacticalState,
+    activation: &Activation,
+    planet: &str,
+    game: Option<&mut Game>,
+) -> Result<(), &'static str> {
+    match game {
+        Some(game) => game.claim_planet(state, activation, planet),
+        None => state.claim(activation, planet),
+    }
 }
 
 fn sprite_code(kind: Kind) -> &'static str {
@@ -213,6 +225,7 @@ async fn main() {
     let waylay_smoke = args.iter().any(|a| a == "--waylay-smoke-test");
     let rout_smoke = args.iter().any(|a| a == "--rout-smoke-test");
     let vote_card_smoke = args.iter().any(|a| a == "--vote-card-smoke-test");
+    let infiltrate_smoke = args.iter().any(|a| a == "--infiltrate-smoke-test");
     let bombard_smoke = args.iter().any(|a| a == "--bombard-smoke-test");
     let retreat_smoke = args.iter().any(|a| a == "--retreat-smoke-test");
     let skilled_smoke = args.iter().any(|a| a == "--skilled-retreat-smoke-test");
@@ -333,6 +346,7 @@ async fn main() {
         || waylay_smoke
         || rout_smoke
         || vote_card_smoke
+        || infiltrate_smoke
         || hacan_hero_smoke
         || sardakk_agent_smoke
         || yssaril_hero_smoke
@@ -2200,16 +2214,20 @@ async fn main() {
                     g.record_combat_end(&tactical, &board, &b);
                 }
                 if b.apply(&mut tactical).is_ok() {
+                    notice = "Combat resolved".into();
                     if let Some(planet) = ground_battle.take() {
                         if outcome == Outcome::Winner(0) {
                             if let Some(a) = activation.as_ref() {
-                                let _ = tactical.claim(a, &planet);
+                                if let Err(e) =
+                                    claim_planet(&mut tactical, a, &planet, game.as_mut())
+                                {
+                                    notice = e.into();
+                                }
                             }
                         }
                     } else {
                         space_ready = true;
                     }
-                    notice = "Combat resolved".into();
                 }
             }
         }
@@ -2343,7 +2361,9 @@ async fn main() {
                             ground_battle = Some(planet);
                         }
                         Ok(None) => {
-                            let _ = tactical.claim(a, &planet);
+                            if let Err(e) = claim_planet(&mut tactical, a, &planet, game.as_mut()) {
+                                notice = e.into();
+                            }
                         }
                         Err(e) => notice = e.into(),
                     }
@@ -5341,6 +5361,44 @@ async fn main() {
                 get_screen_data().export_png(
                     &directory
                         .join("rust-investments-smoke.png")
+                        .to_string_lossy(),
+                );
+                std::process::exit(0);
+            }
+        }
+        if infiltrate_smoke {
+            frames += 1;
+            if frames == 1 {
+                let g = game.as_mut().expect("Infiltrate smoke test needs a game");
+                g.players[0].actions.push(ti4_core::game::Card {
+                    alias: "infiltrate".into(),
+                    name: "Infiltrate".into(),
+                    text: String::new(),
+                    points: 0,
+                    phase: "Action".into(),
+                    source: "pok".into(),
+                });
+                let (system, planet) = tactical
+                    .planet_owners
+                    .iter()
+                    .find_map(|(key, &owner)| (owner == 0).then(|| key.clone()))
+                    .unwrap();
+                g.resolutions
+                    .push_back(ti4_core::resolution::ResolutionChoice::Infiltrate {
+                        seat: 0,
+                        system,
+                        planet,
+                        structures: vec![Kind::Pds, Kind::SpaceDock],
+                    });
+                human = None;
+                play = play_ui::PlayUi::default();
+            }
+            if frames == 12 {
+                let directory = root.join("previews");
+                fs::create_dir_all(&directory).unwrap();
+                get_screen_data().export_png(
+                    &directory
+                        .join("rust-infiltrate-smoke.png")
                         .to_string_lossy(),
                 );
                 std::process::exit(0);

@@ -742,6 +742,9 @@ impl Activation {
     pub fn target(&self) -> Hex {
         self.target
     }
+    pub fn owner(&self) -> Seat {
+        self.owner
+    }
     pub fn newly_controlled(&self, state: &TacticalState) -> Vec<(Hex, String)> {
         state
             .planet_owners

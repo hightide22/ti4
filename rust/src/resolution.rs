@@ -33,6 +33,12 @@ pub enum ReactionEffect {
         goods: u16,
         name: String,
     },
+    Infiltrate {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+        structures: Vec<Kind>,
+    },
 }
 
 impl ReactionEffect {
@@ -42,12 +48,19 @@ impl ReactionEffect {
             Self::Investments { .. } => "Manipulate Investments",
             Self::DiplomaticPressure { .. } => "Diplomatic Pressure",
             Self::AgendaVotes { name, .. } => name,
+            Self::Infiltrate { .. } => "Infiltrate",
         }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum ResolutionChoice {
+    Infiltrate {
+        seat: Seat,
+        system: Hex,
+        planet: String,
+        structures: Vec<Kind>,
+    },
     AgendaVoteCard {
         seat: Seat,
         kind: crate::agenda::VoteCardKind,
@@ -299,7 +312,8 @@ pub struct TechnologyGain {
 impl ResolutionChoice {
     pub fn seat(&self) -> Seat {
         match *self {
-            Self::AgendaVoteCard { seat, .. }
+            Self::Infiltrate { seat, .. }
+            | Self::AgendaVoteCard { seat, .. }
             | Self::ImperialArbiter { seat }
             | Self::MinisterWar { seat }
             | Self::MinisterIndustry { seat, .. }
@@ -474,6 +488,39 @@ impl Game {
                 *state.production.trade_goods.entry(seat).or_default() -= goods;
                 Ok(())
             }
+            ReactionEffect::Infiltrate {
+                seat,
+                system,
+                planet,
+                structures,
+            } => {
+                if state.planet_owners.get(&(system, planet.clone())) != Some(&seat) {
+                    return Err("Infiltrate planet is no longer controlled");
+                }
+                let location = Location::Planet { system, planet };
+                for kind in structures {
+                    let supply = crate::production::limit(kind).is_none_or(|max| {
+                        state
+                            .units
+                            .values()
+                            .filter(|u| u.owner == seat && u.kind == kind)
+                            .count()
+                            < max
+                    });
+                    let pds_limit = kind == Kind::Pds
+                        && !state.unlimited_pds
+                        && state
+                            .units
+                            .values()
+                            .filter(|u| u.owner == seat && u.kind == kind && u.location == location)
+                            .count()
+                            >= 2;
+                    if supply && !pds_limit {
+                        Self::place_unit(state, seat, kind, location.clone())?;
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
@@ -593,6 +640,42 @@ impl Game {
         let mut next = state.clone();
         let arborec_action = matches!(&choice, ResolutionChoice::ArborecAgent { .. });
         match (choice, decision) {
+            (
+                ResolutionChoice::Infiltrate {
+                    system,
+                    planet,
+                    structures,
+                    ..
+                },
+                ResolutionDecision::Place(play),
+            ) => {
+                if play {
+                    if !game.can_play_actions(seat) {
+                        return Err("Action cards are unavailable");
+                    }
+                    let alias = game.players[seat]
+                        .actions
+                        .iter()
+                        .find(|c| c.name == "Infiltrate")
+                        .ok_or("Infiltrate not in hand")?
+                        .alias
+                        .clone();
+                    game.discard_played_action(seat, &alias)?;
+                    game.resolutions.pop_front();
+                    game.resolve_reaction(
+                        &mut next,
+                        seat,
+                        ReactionEffect::Infiltrate {
+                            seat,
+                            system,
+                            planet,
+                            structures,
+                        },
+                    )?;
+                } else {
+                    game.resolutions.pop_front();
+                }
+            }
             (ResolutionChoice::AgendaVoteCard { kind, .. }, ResolutionDecision::VoteCard(card)) => {
                 if let Some((alias, amount)) = card {
                     let voted = game
