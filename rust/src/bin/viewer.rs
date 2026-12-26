@@ -1559,7 +1559,7 @@ async fn main() {
                 .zip(battle.as_ref())
                 .is_some_and(|(g, b)| g.indoctrination_options(&tactical, b).is_some());
         if indoctrination_open {
-            if let (Some(g), Some(b)) = (game.as_ref(), battle.as_mut()) {
+            if let (Some(g), Some(b)) = (game.as_mut(), battle.as_mut()) {
                 if let Some(message) = indoctrination.update(g, &mut tactical, b) {
                     notice = message;
                 }
@@ -3802,6 +3802,7 @@ async fn main() {
                         technology: tech,
                         specialties: vec![],
                         aida: false,
+                        xander: 0,
                     },
                 )
                 .unwrap();
@@ -6192,6 +6193,7 @@ async fn main() {
                     .expect("Smoke activation failed");
                 let smoke_order = Order {
                     hacan_hero: false,
+                    xander: 0,
                     ground_placements: Vec::new(),
                     units: BTreeMap::from([(Kind::Infantry, 2)]),
                     planet: Some(planet.clone()),

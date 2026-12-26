@@ -96,6 +96,9 @@ pub struct Order {
     pub planet: Option<String>,
     pub pay_planets: BTreeSet<String>,
     pub trade_goods: u16,
+    /// Commodities authorized by Xander for this production payment.
+    #[serde(default)]
+    pub xander: u16,
     #[serde(default)]
     pub hacan_hero: bool,
     /// Optional destinations for individual ground forces during special production.
@@ -359,7 +362,9 @@ impl TacticalState {
         if order.hacan_hero && !self.effects.hacan_hero {
             return Err("Hacan hero is not available for this production");
         }
-        if order.hacan_hero && (order.trade_goods != 0 || !order.pay_planets.is_empty()) {
+        if order.hacan_hero
+            && (order.trade_goods != 0 || order.xander != 0 || !order.pay_planets.is_empty())
+        {
             return Err("Free production does not require payment");
         }
         if !self.effects.special_production && !self.active_at(owner, target) {
@@ -714,6 +719,9 @@ impl TacticalState {
         target: Hex,
         order: &Order,
     ) -> Result<Vec<u64>, &'static str> {
+        if order.xander != 0 {
+            return Err("Xander payment requires game authorization");
+        }
         self.quote_production(owner, target, order)?;
         let last = self.units.keys().next_back().copied().unwrap_or(0);
         let total: u64 = order.units.values().map(|&n| u64::from(n)).sum();

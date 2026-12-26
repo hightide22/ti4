@@ -11,6 +11,7 @@ enum Row {
     Kind(Kind),
     Planet(String),
     Goods(i8),
+    Xander(i8),
 }
 
 #[derive(Default)]
@@ -25,6 +26,7 @@ pub struct IndoctrinationUi {
 impl IndoctrinationUi {
     fn rows(
         &self,
+        game: &Game,
         state: &TacticalState,
         seat: usize,
         targets: &[UnitId],
@@ -83,12 +85,22 @@ impl IndoctrinationUi {
             format!("Trade goods - ({})", self.payment.goods),
             Row::Goods(-1),
         ));
+        if game.xander_owner(seat, 1).is_some() {
+            rows.push((
+                format!("Xander commodities + ({})", self.payment.xander),
+                Row::Xander(1),
+            ));
+            rows.push((
+                format!("Xander commodities - ({})", self.payment.xander),
+                Row::Xander(-1),
+            ));
+        }
         rows
     }
 
     pub fn update(
         &mut self,
-        game: &Game,
+        game: &mut Game,
         state: &mut TacticalState,
         battle: &mut Battle,
     ) -> Option<String> {
@@ -96,7 +108,7 @@ impl IndoctrinationUi {
         let seat = battle.owner(side)?;
         self.target.get_or_insert(targets[0]);
         self.kind.get_or_insert(kinds[0]);
-        let rows = self.rows(state, seat, &targets, &kinds);
+        let rows = self.rows(game, state, seat, &targets, &kinds);
         if is_key_pressed(KeyCode::Down) {
             self.cursor = (self.cursor + 1) % rows.len();
         }
@@ -125,6 +137,13 @@ impl IndoctrinationUi {
                         self.payment.goods.saturating_add(1)
                     } else {
                         self.payment.goods.saturating_sub(1)
+                    };
+                }
+                Row::Xander(d) => {
+                    self.payment.xander = if d > 0 {
+                        self.payment.xander.saturating_add(1)
+                    } else {
+                        self.payment.xander.saturating_sub(1)
                     };
                 }
             }
@@ -158,7 +177,7 @@ impl IndoctrinationUi {
         let Some(seat) = battle.owner(side) else {
             return;
         };
-        let rows = self.rows(state, seat, &targets, &kinds);
+        let rows = self.rows(game, state, seat, &targets, &kinds);
         draw_rectangle(
             0.0,
             0.0,

@@ -84,6 +84,7 @@ fn plagiarize_requires_a_neighbor_and_pays_influence_without_prerequisites() {
         payment: Payment {
             planets: BTreeSet::new(),
             goods: 5,
+            xander: 0,
         },
     };
     assert!(game.component(&mut state, &board, choice()).is_err());

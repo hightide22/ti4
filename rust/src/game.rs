@@ -233,6 +233,9 @@ pub struct Player {
 pub struct Payment {
     pub planets: BTreeSet<String>,
     pub goods: u16,
+    /// Commodities spent as trade goods using Xander Alexin Victori III.
+    #[serde(default)]
+    pub xander: u16,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -240,6 +243,8 @@ pub struct ScorePayment {
     pub resources: Payment,
     pub influence: Payment,
     pub goods: u16,
+    #[serde(default)]
+    pub xander: u16,
     pub tactical: u8,
     pub strategic: u8,
     #[serde(default)]
@@ -439,6 +444,7 @@ pub enum Component {
         technology: String,
         specialties: Vec<String>,
         aida: bool,
+        xander: u16,
     },
     Impersonation {
         card: String,
@@ -1586,7 +1592,7 @@ impl Game {
     }
 
     /// Apply leader effects only after the complete production order succeeds.
-    fn produce_order(
+    pub(crate) fn produce_order(
         &mut self,
         state: &mut TacticalState,
         seat: Seat,
@@ -1596,10 +1602,23 @@ impl Game {
         if order.hacan_hero && !self.can_use_hacan_hero(seat) {
             return Err("Hacan hero is not available");
         }
-        state.effects.hacan_hero = order.hacan_hero;
-        let result = state.produce(seat, system, order);
-        state.effects.hacan_hero = false;
-        let units = result?;
+        if order.xander > 0 && (order.hacan_hero || self.xander_owner(seat, order.xander).is_none())
+        {
+            return Err("Xander cannot authorize this production payment");
+        }
+        let mut next = state.clone();
+        let mut authorized = order.clone();
+        authorized.trade_goods = authorized
+            .trade_goods
+            .checked_add(order.xander)
+            .ok_or("Payment too large")?;
+        authorized.xander = 0;
+        *next.production.trade_goods.entry(seat).or_default() += order.xander;
+        next.effects.hacan_hero = order.hacan_hero;
+        let units = next.produce(seat, system, &authorized)?;
+        next.effects.hacan_hero = false;
+        self.spend_xander(seat, order.xander)?;
+        *state = next;
         if order.hacan_hero {
             self.purged_heroes.insert(seat);
         }
@@ -2390,10 +2409,15 @@ impl Game {
                 technology,
                 specialties,
                 aida,
+                xander,
                 ..
             } => {
+                if xander > 4 {
+                    return Err("Focused Research costs four trade goods");
+                }
                 let payment = Payment {
-                    goods: 4,
+                    goods: 4 - xander,
+                    xander,
                     ..Default::default()
                 };
                 game.pay(&mut next, seat, &payment, 4, false)?;
@@ -2957,7 +2981,12 @@ impl Game {
             })
             .map(|(key, _)| u32::from(state.production.planet_value(seat, key, true).unwrap_or(0)))
             .sum::<u32>()
-            + u32::from(*state.production.trade_goods.get(&seat).unwrap_or(&0));
+            + u32::from(*state.production.trade_goods.get(&seat).unwrap_or(&0))
+            + if self.xander_owner(seat, 1).is_some() {
+                u32::from(self.players[seat].commodities)
+            } else {
+                0
+            };
         let kinds: Vec<_> = [(Kind::Infantry, 2), (Kind::Mech, 3)]
             .into_iter()
             .filter(|&(kind, cost)| {
@@ -2979,7 +3008,7 @@ impl Game {
     }
 
     pub fn resolve_indoctrination(
-        &self,
+        &mut self,
         state: &mut TacticalState,
         battle: &mut crate::combat::Battle,
         choice: Option<(UnitId, Kind, Payment)>,
@@ -2996,7 +3025,8 @@ impl Game {
         }
         let seat = battle.owner(side).ok_or("No combat participant")?;
         let mut next = state.clone();
-        self.pay(
+        let mut game = self.clone();
+        game.pay(
             &mut next,
             seat,
             &payment,
@@ -3014,6 +3044,7 @@ impl Game {
         let mut next_battle = battle.clone();
         next.units.remove(&target);
         next_battle.replace_indoctrinated(&next, side, target, &next.units[&id])?;
+        *self = game;
         *state = next;
         *battle = next_battle;
         Ok(())
@@ -3026,14 +3057,15 @@ impl Game {
         side: usize,
     ) -> bool {
         battle.owner(side).is_some_and(|seat| {
+            let goods = state
+                .production
+                .trade_goods
+                .get(&seat)
+                .copied()
+                .unwrap_or(0);
+            let missing = 2u16.saturating_sub(goods);
             self.players[seat].faction == "letnev"
-                && state
-                    .production
-                    .trade_goods
-                    .get(&seat)
-                    .copied()
-                    .unwrap_or(0)
-                    >= 2
+                && (missing == 0 || self.xander_owner(seat, missing).is_some())
                 && battle.can_use_munitions(side)
         })
     }
@@ -3048,8 +3080,17 @@ impl Game {
             return Err("Munitions Reserves unavailable");
         }
         let seat = battle.owner(side).unwrap();
+        let goods = state
+            .production
+            .trade_goods
+            .get(&seat)
+            .copied()
+            .unwrap_or(0)
+            .min(2);
+        let commodities = 2 - goods;
         battle.enable_munitions(side)?;
-        *state.production.trade_goods.get_mut(&seat).unwrap() -= 2;
+        *state.production.trade_goods.entry(seat).or_default() -= goods;
+        self.spend_xander(seat, commodities)?;
         Ok(())
     }
 
@@ -3196,7 +3237,7 @@ impl Game {
     }
 
     fn pay(
-        &self,
+        &mut self,
         state: &mut TacticalState,
         seat: Seat,
         payment: &Payment,
@@ -3206,7 +3247,10 @@ impl Game {
         if payment.goods > *state.production.trade_goods.get(&seat).unwrap_or(&0) {
             return Err("Not enough trade goods");
         }
-        let mut value = u32::from(payment.goods);
+        if payment.xander > 0 && self.xander_owner(seat, payment.xander).is_none() {
+            return Err("Xander cannot authorize these commodities");
+        }
+        let mut value = u32::from(payment.goods) + u32::from(payment.xander);
         for planet in &payment.planets {
             if state.production.exhausted.contains(&(seat, planet.clone())) {
                 return Err("Planet exhausted");
@@ -3227,6 +3271,7 @@ impl Game {
             return Err("Insufficient payment");
         }
         *state.production.trade_goods.entry(seat).or_default() -= payment.goods;
+        self.spend_xander(seat, payment.xander)?;
         for p in &payment.planets {
             state.production.exhausted.insert((seat, p.clone()));
         }
@@ -3583,8 +3628,11 @@ impl Game {
                     || !payment.influence.planets.is_empty()
                     || !payment.discard.is_empty()
                     || payment.resources.goods != 0
+                    || payment.resources.xander != 0
                     || payment.influence.goods != 0
+                    || payment.influence.xander != 0
                     || payment.goods != 0
+                    || payment.xander != 0
                     || payment.tactical != 0
                     || payment.strategic != 0
                 {
@@ -3616,8 +3664,11 @@ impl Game {
                     || !payment.influence.planets.is_empty()
                     || !payment.discard.is_empty()
                     || payment.resources.goods != 0
+                    || payment.resources.xander != 0
                     || payment.influence.goods != 0
+                    || payment.influence.xander != 0
                     || payment.goods != 0
+                    || payment.xander != 0
                     || payment.tactical != 0
                     || payment.strategic != 0
                 {
@@ -3860,7 +3911,9 @@ impl Game {
         if let Some(payment) = payment {
             let mut next = state.clone();
             let cost = self.custodians_cost(seat);
-            if cost == 0 && (payment.goods != 0 || !payment.planets.is_empty()) {
+            if cost == 0
+                && (payment.goods != 0 || payment.xander != 0 || !payment.planets.is_empty())
+            {
                 return Err("Blood Ties requires no payment");
             }
             self.pay(&mut next, seat, payment, cost, true)?;
@@ -4236,10 +4289,14 @@ impl Game {
             return Err("A planet cannot pay twice");
         }
         if (cost.resources == 0
-            && (!payment.resources.planets.is_empty() || payment.resources.goods != 0))
+            && (!payment.resources.planets.is_empty()
+                || payment.resources.goods != 0
+                || payment.resources.xander != 0))
             || (cost.influence == 0
-                && (!payment.influence.planets.is_empty() || payment.influence.goods != 0))
-            || payment.goods != cost.goods
+                && (!payment.influence.planets.is_empty()
+                    || payment.influence.goods != 0
+                    || payment.influence.xander != 0))
+            || u32::from(payment.goods) + u32::from(payment.xander) != u32::from(cost.goods)
             || u16::from(payment.tactical) + u16::from(payment.strategic)
                 != u16::from(cost.commands)
         {
@@ -4256,6 +4313,7 @@ impl Game {
             return Err("Not enough trade goods");
         }
         *state.production.trade_goods.entry(seat).or_default() -= payment.goods;
+        self.spend_xander(seat, payment.xander)?;
         *state.reserves.entry(seat).or_default() -= payment.tactical;
         for _ in 0..payment.strategic {
             self.spend_strategy_token(seat)?;

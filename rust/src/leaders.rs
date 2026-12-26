@@ -10,6 +10,33 @@ use crate::{
 use std::collections::BTreeSet;
 
 impl Game {
+    /// Xander can authorize one instance of spending another player's commodities.
+    pub fn xander_owner(&self, beneficiary: Seat, amount: u16) -> Option<Seat> {
+        if amount == 0 || self.players.get(beneficiary)?.commodities < u8::try_from(amount).ok()? {
+            return None;
+        }
+        self.players.iter().enumerate().find_map(|(seat, player)| {
+            (player.faction.starts_with("keleres") && !self.exhausted_agents.contains(&seat))
+                .then_some(seat)
+        })
+    }
+
+    pub(crate) fn spend_xander(
+        &mut self,
+        beneficiary: Seat,
+        amount: u16,
+    ) -> Result<(), &'static str> {
+        if amount == 0 {
+            return Ok(());
+        }
+        let owner = self
+            .xander_owner(beneficiary, amount)
+            .ok_or("Xander cannot authorize these commodities")?;
+        self.players[beneficiary].commodities -= amount as u8;
+        self.exhausted_agents.insert(owner);
+        Ok(())
+    }
+
     pub fn can_use_titans_hero(&self, state: &TacticalState, seat: Seat) -> bool {
         self.players
             .get(seat)
@@ -70,7 +97,7 @@ impl Game {
             return Err("Free production is unavailable");
         }
         state.effects.special_production = true;
-        let result = state.produce(seat, system, order);
+        let result = self.produce_order(state, seat, system, order);
         state.effects.special_production = false;
         let units = result?;
         self.resolve_prophecy_production(state, seat, order)?;

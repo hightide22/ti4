@@ -1820,6 +1820,7 @@ fn revolution_requires_a_ship_after_research_and_exhausts_planets_against() {
             technology: tech,
             specialties: vec![],
             aida: false,
+            xander: 0,
         },
     )
     .unwrap();
@@ -3537,6 +3538,7 @@ fn research_agreement_only_triggers_on_research_and_returns_to_owner() {
             technology: technology.clone(),
             specialties: vec![],
             aida: false,
+            xander: 0,
         },
     )
     .unwrap();
@@ -3689,6 +3691,7 @@ fn custodians_payment_is_atomic() {
     let pay = Payment {
         planets: [planet].into(),
         goods: 0,
+        xander: 0,
     };
     game.resolve_custodians(&mut state, Some(&pay)).unwrap();
     assert!(game.custodians_removed);
@@ -3827,6 +3830,7 @@ fn focused_research_and_impersonation_use_their_required_payments() {
         technology: technology.clone(),
         specialties: vec![],
         aida: false,
+        xander: 0,
     };
     assert!(game
         .component(&mut state, &board, research.clone())
@@ -3856,6 +3860,57 @@ fn focused_research_and_impersonation_use_their_required_payments() {
     .unwrap();
     assert_eq!(game.players[seat].secrets.len(), before + 1);
     assert_eq!(state.production.trade_goods[&seat], 0);
+}
+
+#[test]
+fn xander_authorizes_one_commodity_payment_without_creating_trade_goods() {
+    use ti4_core::game::{Card, Component};
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    draft(&mut game);
+    let seat = game.turns.active();
+    let owner = (seat + 1) % game.players.len();
+    game.players[owner].faction = "keleresx".into();
+    game.players[seat].commodities = 4;
+    state.production.trade_goods.insert(seat, 0);
+    game.players[seat].actions.push(Card {
+        alias: "focused".into(),
+        name: "Focused Research".into(),
+        text: String::new(),
+        points: 0,
+        phase: String::new(),
+        source: "base".into(),
+    });
+    let technology = state
+        .technology
+        .catalog
+        .cards
+        .keys()
+        .find(|t| {
+            let mut candidate = state.clone();
+            candidate.research(seat, t, &[], false).is_ok()
+        })
+        .unwrap()
+        .clone();
+    assert_eq!(game.xander_owner(seat, 4), Some(owner));
+    game.component(
+        &mut state,
+        &board,
+        Component::FocusedResearch {
+            card: "focused".into(),
+            technology: technology.clone(),
+            specialties: vec![],
+            aida: false,
+            xander: 4,
+        },
+    )
+    .unwrap();
+    assert!(state.technology.has(seat, &technology));
+    assert_eq!(game.players[seat].commodities, 0);
+    assert_eq!(state.production.trade_goods[&seat], 0);
+    game.players[seat].commodities = 1;
+    assert_eq!(game.xander_owner(seat, 1), None);
 }
 
 #[test]

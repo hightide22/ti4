@@ -1429,6 +1429,20 @@ impl Game {
         goods: u16,
         bonus: u8,
     ) -> Result<(), &'static str> {
+        self.cast_vote_with_spend(state, board, seat, outcome, planets, goods, bonus, 0)
+    }
+
+    pub fn cast_vote_with_spend(
+        &mut self,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+        outcome: Option<&str>,
+        planets: &BTreeSet<String>,
+        goods: u16,
+        bonus: u8,
+        xander: u16,
+    ) -> Result<(), &'static str> {
         if self.has_pending_discards()
             || self.pending_political_secret().is_some()
             || self.pending_pillage().is_some()
@@ -1438,7 +1452,9 @@ impl Game {
         let mut game = self.clone();
         let mut next = state.clone();
         game.refresh_commanders(&next);
-        game.cast_vote_inner(&mut next, board, seat, outcome, planets, goods, bonus)?;
+        game.cast_vote_inner(
+            &mut next, board, seat, outcome, planets, goods, bonus, xander,
+        )?;
         game.refresh_commanders(&next);
         game.collect_pillage(&mut next);
         *self = game;
@@ -1455,6 +1471,7 @@ impl Game {
         planets: &BTreeSet<String>,
         goods: u16,
         bonus: u8,
+        xander: u16,
     ) -> Result<(), &'static str> {
         if self.pending_quash().is_some() {
             return Err("Resolve Quash first");
@@ -1513,13 +1530,14 @@ impl Game {
                 return Err("Invalid agenda outcome");
             }
             let single_vote = self.agenda.single_vote();
-            if single_vote && (!planets.is_empty() || goods > 0 || bonus > 0) {
+            if single_vote && (!planets.is_empty() || goods > 0 || bonus > 0 || xander > 0) {
                 return Err("Additional votes are prohibited under Representative Government");
             }
             let hacan = self.can_use_commander(state, seat, "hacan");
             let xxcha = self.can_use_commander(state, seat, "xxcha");
-            if goods > 0
+            if (goods > 0 || xander > 0)
                 && (!hacan
+                    || (xander > 0 && self.xander_owner(seat, xander).is_none())
                     || state
                         .production
                         .trade_goods
@@ -1548,7 +1566,7 @@ impl Game {
                 );
                 votes += u32::from(xxcha);
             }
-            votes += u32::from(goods) * 2;
+            votes += (u32::from(goods) + u32::from(xander)) * 2;
             if votes == 0 {
                 return Err("Select planets with influence or abstain");
             }
@@ -1564,9 +1582,10 @@ impl Game {
             if goods > 0 {
                 *state.production.trade_goods.entry(seat).or_default() -= goods;
             }
+            self.spend_xander(seat, xander)?;
             votes
         } else {
-            if !planets.is_empty() || goods > 0 || bonus > 0 {
+            if !planets.is_empty() || goods > 0 || bonus > 0 || xander > 0 {
                 return Err("Abstaining cannot exhaust planets");
             }
             0

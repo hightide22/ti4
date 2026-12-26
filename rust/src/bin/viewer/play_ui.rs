@@ -186,6 +186,7 @@ enum Op {
     Extra(i8),
     PayPlanet(String, u8),
     Goods(u8, i8),
+    Xander(u8, i8),
     Commands(bool, i8),
     Tech(String),
     Specialty(String),
@@ -324,7 +325,14 @@ impl PlayUi {
         self.error.clear();
     }
 
-    fn payment_rows(&self, rows: &mut Vec<Row>, state: &TacticalState, seat: Seat, kind: u8) {
+    fn payment_rows(
+        &self,
+        rows: &mut Vec<Row>,
+        game: &Game,
+        state: &TacticalState,
+        seat: Seat,
+        kind: u8,
+    ) {
         let pay = match kind {
             0 | 5 => &self.form.payment,
             1 => &self.form.score.resources,
@@ -362,6 +370,16 @@ impl PlayUi {
             format!("{label} trade goods - ({})", pay.goods),
             Op::Goods(kind, -1),
         ));
+        if game.xander_owner(seat, 1).is_some() {
+            rows.push(row(
+                format!("{label} Xander commodities + ({})", pay.xander),
+                Op::Xander(kind, 1),
+            ));
+            rows.push(row(
+                format!("{label} Xander commodities - ({})", pay.xander),
+                Op::Xander(kind, -1),
+            ));
+        }
     }
 
     fn allocation_rows(&self, rows: &mut Vec<Row>) {
@@ -379,12 +397,41 @@ impl PlayUi {
         }
     }
 
-    fn score_rows(&self, rows: &mut Vec<Row>, state: &TacticalState, seat: Seat) {
-        self.payment_rows(rows, state, seat, 1);
-        self.payment_rows(rows, state, seat, 2);
+    fn production_xander_rows(&self, rows: &mut Vec<Row>, game: &Game, seat: Seat) {
+        if game.xander_owner(seat, 1).is_some() {
+            rows.push(row(
+                format!("Xander commodities + ({})", self.form.production.xander),
+                Op::Xander(4, 1),
+            ));
+            rows.push(row(
+                format!("Xander commodities - ({})", self.form.production.xander),
+                Op::Xander(4, -1),
+            ));
+        }
+    }
+
+    fn score_rows(&self, rows: &mut Vec<Row>, game: &Game, state: &TacticalState, seat: Seat) {
+        self.payment_rows(rows, game, state, seat, 1);
+        self.payment_rows(rows, game, state, seat, 2);
         for (label, kind, n) in [("Trade goods", 3, self.form.score.goods)] {
             rows.push(row(format!("{label} + ({n})"), Op::Goods(kind, 1)));
             rows.push(row(format!("{label} - ({n})"), Op::Goods(kind, -1)));
+        }
+        if game.xander_owner(seat, 1).is_some() {
+            rows.push(row(
+                format!(
+                    "Objective Xander commodities + ({})",
+                    self.form.score.xander
+                ),
+                Op::Xander(3, 1),
+            ));
+            rows.push(row(
+                format!(
+                    "Objective Xander commodities - ({})",
+                    self.form.score.xander
+                ),
+                Op::Xander(3, -1),
+            ));
         }
         for (tactical, n) in [
             (true, self.form.score.tactical),
@@ -621,7 +668,7 @@ impl PlayUi {
                         ));
                         format!("Seat {} | Custodians: Blood Ties", seat + 1)
                     } else {
-                        self.payment_rows(&mut rows, state, seat, 5);
+                        self.payment_rows(&mut rows, game, state, seat, 5);
                         format!("Seat {} | Custodians: spend 6 influence", seat + 1)
                     }
                 } else {
@@ -842,6 +889,7 @@ impl PlayUi {
                             }
                             rows.push(row("Trade goods +", Op::Goods(4, 1)));
                             rows.push(row("Trade goods -", Op::Goods(4, -1)));
+                            self.production_xander_rows(&mut rows, game, seat);
                             rows.push(row("Confirm production", Op::DirectiveProduce));
                             rows.push(row("Skip this system", Op::DirectiveGain(None)));
                             format!(
@@ -904,6 +952,7 @@ impl PlayUi {
                             }
                             rows.push(row("Trade goods +", Op::Goods(4, 1)));
                             rows.push(row("Trade goods -", Op::Goods(4, -1)));
+                            self.production_xander_rows(&mut rows, game, seat);
                             if self.form.unit.is_some() {
                                 rows.push(row("Confirm production", Op::DirectiveProduce));
                             }
@@ -969,7 +1018,7 @@ impl PlayUi {
                         }
                         ResolutionChoice::KeleresUnlock { .. } => {
                             rows.push(row(
-                                "Spend 1 trade good to unlock Suffi An",
+                                "Spend 1 trade good to unlock Suffi An (Xander may substitute)",
                                 Op::DirectivePlace(true),
                             ));
                             rows.push(row("Keep the trade good", Op::DirectivePlace(false)));
@@ -1470,6 +1519,7 @@ impl PlayUi {
                     ));
                     self.payment_rows(
                         &mut rows,
+                        game,
                         state,
                         offer.seat,
                         if self.form.influence { 5 } else { 0 },
@@ -2373,8 +2423,18 @@ impl PlayUi {
                                 ));
                             }
                         } else if name == Some("Impersonation") {
-                            self.payment_rows(&mut rows, state, seat, 5);
+                            self.payment_rows(&mut rows, game, state, seat, 5);
                         } else if name == Some("Focused Research") {
+                            if game.xander_owner(seat, 1).is_some() {
+                                rows.push(row(
+                                    format!("Xander commodities + ({})", self.form.payment.xander),
+                                    Op::Xander(0, 1),
+                                ));
+                                rows.push(row(
+                                    format!("Xander commodities - ({})", self.form.payment.xander),
+                                    Op::Xander(0, -1),
+                                ));
+                            }
                             if let Some(tech) = &self.form.tech {
                                 rows.push(row(format!("Research: {tech}"), Op::Tech(tech.clone())));
                                 for (key, &owner) in &state.planet_owners {
@@ -2655,6 +2715,22 @@ impl PlayUi {
                             format!("Commander trade goods - ({goods})"),
                             Op::Goods(5, -1),
                         ));
+                        if game.xander_owner(seat, 1).is_some() {
+                            rows.push(row(
+                                format!(
+                                    "Commander Xander commodities + ({})",
+                                    self.form.payment.xander
+                                ),
+                                Op::Xander(5, 1),
+                            ));
+                            rows.push(row(
+                                format!(
+                                    "Commander Xander commodities - ({})",
+                                    self.form.payment.xander
+                                ),
+                                Op::Xander(5, -1),
+                            ));
+                        }
                     }
                 }
                 format!(
@@ -2699,7 +2775,7 @@ impl PlayUi {
                 format!("Seat {} | Score public objective", seat + 1)
             }
             Mode::Score(seat, alias) => {
-                self.score_rows(&mut rows, state, *seat);
+                self.score_rows(&mut rows, game, state, *seat);
                 self.score_discard_rows(&mut rows, game, *seat, alias);
                 format!("Seat {} | Score {alias}", seat + 1)
             }
@@ -2737,7 +2813,7 @@ impl PlayUi {
                             format!("Buy command - ({})", self.form.extra),
                             Op::Extra(-1),
                         ));
-                        self.payment_rows(&mut rows, state, seat, 5);
+                        self.payment_rows(&mut rows, game, state, seat, 5);
                         self.allocation_rows(&mut rows);
                     }
                     2 => {
@@ -2898,6 +2974,7 @@ impl PlayUi {
                         }
                         rows.push(row("Trade goods +", Op::Goods(4, 1)));
                         rows.push(row("Trade goods -", Op::Goods(4, -1)));
+                        self.production_xander_rows(&mut rows, game, seat);
                     }
                     7 if game.players[seat].faction == "nekro" => {
                         self.allocation_rows(&mut rows);
@@ -2924,7 +3001,7 @@ impl PlayUi {
                                 format!("{} AI Development Algorithm", mark(self.form.aida)),
                                 Op::Aida,
                             ));
-                            self.payment_rows(&mut rows, state, seat, 0);
+                            self.payment_rows(&mut rows, game, state, seat, 0);
                             rows.push(row("Add research to order", Op::AddTech));
                         } else {
                             let mut cards: Vec<_> = state
@@ -2962,7 +3039,7 @@ impl PlayUi {
                             ));
                         }
                         if self.form.public.is_some() {
-                            self.score_rows(&mut rows, state, seat);
+                            self.score_rows(&mut rows, game, state, seat);
                             self.score_discard_rows(
                                 &mut rows,
                                 game,
@@ -3096,7 +3173,7 @@ impl PlayUi {
                     let outcome = self.form.public.as_deref().ok_or("Choose a tied outcome")?;
                     game.break_agenda_tie(state, board, seat, outcome)
                 } else {
-                    game.cast_vote_with_bonus(
+                    game.cast_vote_with_spend(
                         state,
                         board,
                         seat,
@@ -3104,6 +3181,7 @@ impl PlayUi {
                         &self.form.payment.planets,
                         self.form.payment.goods,
                         self.form.odlynn_votes,
+                        self.form.payment.xander,
                     )
                 }
             })(),
@@ -3321,6 +3399,7 @@ impl PlayUi {
                                 technology,
                                 specialties: self.form.specialties.clone(),
                                 aida: self.form.aida,
+                                xander: self.form.payment.xander,
                             })
                     }
                     _ if card_name == Some("Impersonation") => Some(Component::Impersonation {
@@ -4071,6 +4150,16 @@ impl PlayUi {
                 };
                 *n = adjust16(*n, d);
             }
+            Op::Xander(kind, d) => {
+                let n = match kind {
+                    0 | 5 => &mut self.form.payment.xander,
+                    1 => &mut self.form.score.resources.xander,
+                    2 => &mut self.form.score.influence.xander,
+                    3 => &mut self.form.score.xander,
+                    _ => &mut self.form.production.xander,
+                };
+                *n = adjust16(*n, d);
+            }
             Op::AgentTarget(seat) => self.form.agent_target = Some(seat),
             Op::UseXxchaAgent(seat, system, planet, infantry) => {
                 match game.use_xxcha_agent(state, board, seat, (system, planet), infantry) {
@@ -4132,6 +4221,7 @@ impl PlayUi {
                 if self.form.production.hacan_hero {
                     self.form.production.pay_planets.clear();
                     self.form.production.trade_goods = 0;
+                    self.form.production.xander = 0;
                 }
             }
             Op::SwapFrom(from) => self.form.swap_from = Some(from),

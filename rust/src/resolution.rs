@@ -362,7 +362,11 @@ impl Game {
             (ResolutionChoice::KeleresUnlock { .. }, ResolutionDecision::Place(spend)) => {
                 if spend {
                     let goods = next.production.trade_goods.entry(seat).or_default();
-                    *goods = goods.checked_sub(1).ok_or("One trade good is required")?;
+                    if *goods > 0 {
+                        *goods -= 1;
+                    } else {
+                        game.spend_xander(seat, 1)?;
+                    }
                     game.unlocked_commanders.insert(seat);
                 }
                 game.resolutions.pop_front();

@@ -107,6 +107,7 @@ fn score_payment(
         resources,
         influence,
         goods: cost.goods,
+        xander: 0,
         strategic: strategic.min(cost.commands),
         tactical: cost.commands.saturating_sub(strategic),
         discard: Vec::new(),
@@ -1145,6 +1146,7 @@ impl Bot {
                 planet: Some(planet),
                 pay_planets: pay.planets,
                 trade_goods: pay.goods,
+                xander: 0,
             };
             if next.produce(seat, site, &order).is_ok()
                 && next_game.finish_tactical(&mut next, activation).is_ok()
@@ -1308,6 +1310,7 @@ impl Bot {
                                     planet: Some(p.clone()),
                                     pay_planets: pay.planets,
                                     trade_goods: pay.goods,
+                                    xander: 0,
                                 },
                             });
                         }
