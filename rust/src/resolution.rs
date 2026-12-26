@@ -19,6 +19,7 @@ pub enum TokenPool {
 pub enum ReactionEffect {
     PoliticalStability { seat: Seat },
     Investments { placements: Vec<(u8, u8)> },
+    DiplomaticPressure { recipient: Seat, giver: Seat },
 }
 
 impl ReactionEffect {
@@ -26,6 +27,7 @@ impl ReactionEffect {
         match self {
             Self::PoliticalStability { .. } => "Political Stability",
             Self::Investments { .. } => "Manipulate Investments",
+            Self::DiplomaticPressure { .. } => "Diplomatic Pressure",
         }
     }
 }
@@ -113,6 +115,10 @@ pub enum ResolutionChoice {
     StrategyTradeGoods {
         seat: Seat,
         amount: u16,
+    },
+    GiveNote {
+        seat: Seat,
+        recipient: Seat,
     },
     ReactionSabotage {
         seat: Seat,
@@ -296,6 +302,7 @@ impl ResolutionChoice {
             | Self::PoliticalStability { seat }
             | Self::Investments { seat }
             | Self::StrategyTradeGoods { seat, .. }
+            | Self::GiveNote { seat, .. }
             | Self::ReactionSabotage { seat, .. }
             | Self::InsiderInformation { seat, .. }
             | Self::FreeResearch { seat, .. }
@@ -414,11 +421,18 @@ impl Game {
                 }
                 Ok(())
             }
+            ReactionEffect::DiplomaticPressure { recipient, giver } => {
+                self.resolutions.push_front(ResolutionChoice::GiveNote {
+                    seat: giver,
+                    recipient,
+                });
+                Ok(())
+            }
         }
     }
 
     /// Open cancellation opportunities after a reaction card has been played.
-    fn resolve_reaction(
+    pub(crate) fn resolve_reaction(
         &mut self,
         actor: Seat,
         effect: ReactionEffect,
@@ -645,6 +659,17 @@ impl Game {
                 game.resolutions.pop_front();
             }
             (ResolutionChoice::InsiderInformation { .. }, ResolutionDecision::Place(true)) => {
+                game.resolutions.pop_front();
+            }
+            (ResolutionChoice::GiveNote { recipient, .. }, ResolutionDecision::Note(index)) => {
+                if !game
+                    .notes
+                    .get(index)
+                    .is_some_and(|n| n.holder == seat && !n.in_play && n.kind.available())
+                {
+                    return Err("Choose a promissory note from your hand");
+                }
+                game.receive_note(index, recipient);
                 game.resolutions.pop_front();
             }
             (

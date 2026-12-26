@@ -238,6 +238,7 @@ async fn main() {
     let summit_smoke = args.iter().any(|a| a == "--summit-smoke-test");
     let stability_smoke = args.iter().any(|a| a == "--political-stability-smoke-test");
     let investments_smoke = args.iter().any(|a| a == "--investments-smoke-test");
+    let pressure_smoke = args.iter().any(|a| a == "--diplomatic-pressure-smoke-test");
     let insider_smoke = args.iter().any(|a| a == "--insider-smoke-test");
     let acamar_smoke = args.iter().any(|a| a == "--acamar-smoke-test");
     let wormhole_research_smoke = args.iter().any(|a| a == "--wormhole-research-smoke-test");
@@ -388,6 +389,7 @@ async fn main() {
         || summit_smoke
         || stability_smoke
         || investments_smoke
+        || pressure_smoke
         || insider_smoke
         || acamar_smoke
         || wormhole_research_smoke
@@ -5606,6 +5608,7 @@ async fn main() {
             }
         }
         if agenda_smoke
+            || pressure_smoke
             || commander_vote_smoke
             || political_smoke
             || zeal_smoke
@@ -5647,7 +5650,24 @@ async fn main() {
                     }
                 }
                 g.custodians_removed = true;
+                if pressure_smoke {
+                    for player in &mut g.players {
+                        player.actions.clear();
+                        player.faction = "sol".into();
+                    }
+                }
                 g.finish_status(&mut tactical).unwrap();
+                if pressure_smoke {
+                    while let Some(choice) = g.pending_resolution().cloned() {
+                        g.resolve_choice(
+                            &mut tactical,
+                            &board,
+                            choice.seat(),
+                            ti4_core::resolution::ResolutionDecision::Place(false),
+                        )
+                        .unwrap();
+                    }
+                }
                 while let Some((seat, count)) = g.pending_allocation() {
                     g.allocate_status(
                         &mut tactical,
@@ -5783,6 +5803,19 @@ async fn main() {
                     None
                 };
                 g.next_round(&board, &mut tactical).unwrap();
+                if pressure_smoke {
+                    for player in &mut g.players {
+                        player.actions.clear();
+                    }
+                    g.players[0].actions.push(ti4_core::game::Card {
+                        alias: "dp1".into(),
+                        name: "Diplomatic Pressure".into(),
+                        text: String::new(),
+                        points: 0,
+                        phase: "Agenda".into(),
+                        source: "pok".into(),
+                    });
+                }
                 if xxcha_hero_smoke {
                     let order = &mut g.agenda.session.as_mut().unwrap().order;
                     order.retain(|&seat| seat != 0);
@@ -5902,7 +5935,9 @@ async fn main() {
                 fs::create_dir_all(&directory).expect("Cannot create preview directory");
                 get_screen_data().export_png(
                     &directory
-                        .join(if assassin_smoke {
+                        .join(if pressure_smoke {
+                            "rust-diplomatic-pressure-smoke.png"
+                        } else if assassin_smoke {
                             "rust-assassin-smoke.png"
                         } else if agenda_trade_smoke {
                             "rust-agenda-trade-smoke.png"
@@ -6123,6 +6158,8 @@ async fn main() {
                     rider_passed: Default::default(),
                     when_cursor: 0,
                     veto_passed: Default::default(),
+                    pressure_passed: Default::default(),
+                    pressure_targets: Default::default(),
                     transactions: Default::default(),
                 });
                 human = Some(0);

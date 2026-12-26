@@ -32,7 +32,19 @@ fn setup() -> Option<(Board, ti4_core::tactical::TacticalState, Game)> {
     for card in &mut decks.actions {
         if matches!(
             card.alias.as_str(),
-            "assassin" | "hack" | "insider" | "veto" | "summit" | "stability" | "investments"
+            "assassin"
+                | "hack"
+                | "insider"
+                | "veto"
+                | "veto3"
+                | "veto4"
+                | "dp1"
+                | "dp2"
+                | "dp3"
+                | "dp4"
+                | "summit"
+                | "stability"
+                | "investments"
         ) || ti4_core::agenda::RiderKind::from_alias(&card.alias).is_some()
         {
             *card = replacement.clone();
@@ -682,6 +694,89 @@ fn draft(game: &mut Game) {
         game.pick(card).unwrap();
     }
     assert_eq!(game.turns.phase(), &Phase::Action);
+}
+
+#[test]
+fn diplomatic_pressure_chooses_a_note_and_can_be_sabotaged() {
+    use ti4_core::{
+        game::Card,
+        resolution::{ResolutionChoice, ResolutionDecision},
+    };
+    let Some((board, mut state, mut game)) = setup() else {
+        return;
+    };
+    let agenda = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "economic_equality")
+        .unwrap()
+        .clone();
+    let next = game
+        .agenda
+        .deck
+        .iter()
+        .find(|c| c.alias == "revolution")
+        .unwrap()
+        .clone();
+    game.agenda.deck = vec![next, agenda];
+    enter_agenda(&board, &mut state, &mut game);
+    let card = |alias: &str, name: &str| Card {
+        alias: alias.into(),
+        name: name.into(),
+        text: String::new(),
+        points: 0,
+        phase: "Agenda".into(),
+        source: "pok".into(),
+    };
+    for p in &mut game.players {
+        p.actions.retain(|c| c.name != "Sabotage");
+    }
+    game.players[0]
+        .actions
+        .push(card("dp3", "Diplomatic Pressure"));
+    game.players[2]
+        .actions
+        .push(card("test_sabotage", "Sabotage"));
+    assert_eq!(game.pending_pressure(), Some(0));
+    assert!(game.resolve_pressure(0, Some(0)).is_err());
+    let mut canceled = game.clone();
+    let mut canceled_state = state.clone();
+    canceled.resolve_pressure(0, Some(1)).unwrap();
+    canceled
+        .resolve_choice(
+            &mut canceled_state,
+            &board,
+            2,
+            ResolutionDecision::Sabotage(Some("test_sabotage".into())),
+        )
+        .unwrap();
+    assert!(!matches!(
+        canceled.pending_resolution(),
+        Some(ResolutionChoice::GiveNote { .. })
+    ));
+    game.resolve_pressure(0, Some(1)).unwrap();
+    game.resolve_choice(&mut state, &board, 2, ResolutionDecision::Sabotage(None))
+        .unwrap();
+    assert!(matches!(
+        game.pending_resolution(),
+        Some(ResolutionChoice::GiveNote {
+            seat: 1,
+            recipient: 0
+        })
+    ));
+    let index = game
+        .notes
+        .iter()
+        .position(|n| n.holder == 1 && !n.in_play && n.kind.available())
+        .unwrap();
+    assert!(game
+        .resolve_choice(&mut state, &board, 2, ResolutionDecision::Note(index))
+        .is_err());
+    game.resolve_choice(&mut state, &board, 1, ResolutionDecision::Note(index))
+        .unwrap();
+    assert_eq!(game.notes[index].holder, 0);
+    assert!(game.pending_pressure().is_none());
 }
 
 #[test]
@@ -6317,7 +6412,9 @@ fn veto_replaces_the_agenda_and_returns_political_secrets() {
         .clone();
     game.agenda.deck = vec![second.clone(), first.clone()];
     enter_agenda(&board, &mut state, &mut game);
-    game.players[2].actions.push(rider_card("veto"));
+    let mut veto = rider_card("veto4");
+    veto.name = "Veto".into();
+    game.players[2].actions.push(veto);
     let session = game.agenda.session.as_mut().unwrap();
     session.reveal_order = vec![0, 1, 2];
     session.when_cursor = 0;
@@ -6338,7 +6435,7 @@ fn veto_replaces_the_agenda_and_returns_political_secrets() {
     assert_eq!(game.notes[index].holder, 0);
     assert!(!game.notes[index].in_play);
     assert!(!game.political_secret_blocks(0));
-    assert!(!game.players[2].actions.iter().any(|c| c.alias == "veto"));
+    assert!(!game.players[2].actions.iter().any(|c| c.alias == "veto4"));
     assert_eq!(game.pending_quash(), Some(0));
 }
 

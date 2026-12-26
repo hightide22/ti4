@@ -417,7 +417,9 @@ impl Bot {
                         Location::Space(system) => ResolutionDecision::System(system),
                         _ => ResolutionDecision::Decline,
                     }),
-                ResolutionChoice::NaaluNote { .. } | ResolutionChoice::MentakNote { .. } => {
+                ResolutionChoice::NaaluNote { .. }
+                | ResolutionChoice::MentakNote { .. }
+                | ResolutionChoice::GiveNote { .. } => {
                     let index = game
                         .notes
                         .iter()
@@ -712,6 +714,14 @@ impl Bot {
                     matches!(s.card.alias.as_str(), "fleet_regulations" | "mutiny")
                 });
             game.resolve_veto(board, state, seat, play)?;
+            return Ok(true);
+        }
+        if let Some(seat) = game.pending_pressure() {
+            if seat == human {
+                return Ok(false);
+            }
+            let target = game.pressure_targets(seat).into_iter().next();
+            game.resolve_pressure(seat, target)?;
             return Ok(true);
         }
         if let Some(seat) = game.pending_quash() {

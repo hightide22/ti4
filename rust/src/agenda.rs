@@ -202,6 +202,10 @@ pub struct Session {
     #[serde(default)]
     pub veto_passed: BTreeSet<Seat>,
     #[serde(default)]
+    pub pressure_passed: BTreeSet<Seat>,
+    #[serde(default)]
+    pub pressure_targets: BTreeSet<(Seat, Seat)>,
+    #[serde(default)]
     pub transactions: BTreeSet<(Seat, Seat)>,
 }
 
@@ -209,6 +213,7 @@ pub struct Session {
 pub(crate) enum WhenAgenda {
     Quash(Seat),
     Veto(Seat),
+    Pressure(Seat),
     PoliticalSecret(usize),
 }
 
@@ -327,6 +332,8 @@ impl State {
             rider_passed: BTreeSet::new(),
             when_cursor: 0,
             veto_passed: BTreeSet::new(),
+            pressure_passed: BTreeSet::new(),
+            pressure_targets: BTreeSet::new(),
             transactions: BTreeSet::new(),
         });
         Ok(())
@@ -999,6 +1006,9 @@ impl Game {
 
     /// Resolve abilities that trigger when an agenda is revealed in speaker order.
     pub(crate) fn pending_when_agenda(&self) -> Option<WhenAgenda> {
+        if self.pending_resolution().is_some() {
+            return None;
+        }
         let session = self.agenda.session.as_ref()?;
         if !session.votes.is_empty() || session.prediction_decided || !session.tied.is_empty() {
             return None;
@@ -1022,9 +1032,19 @@ impl Game {
             }
             if !session.veto_passed.contains(&seat)
                 && self.can_play_actions(seat)
-                && player.actions.iter().any(|c| c.alias == "veto")
+                && player.actions.iter().any(|c| c.name == "Veto")
             {
                 return Some(WhenAgenda::Veto(seat));
+            }
+            if !session.pressure_passed.contains(&seat)
+                && self.can_play_actions(seat)
+                && player
+                    .actions
+                    .iter()
+                    .any(|c| c.name == "Diplomatic Pressure")
+                && !self.pressure_targets(seat).is_empty()
+            {
+                return Some(WhenAgenda::Pressure(seat));
             }
             if let Some(&index) = self.pending_political_secrets.iter().find(|&&index| {
                 self.notes
@@ -1051,6 +1071,72 @@ impl Game {
         }
     }
 
+    pub fn pending_pressure(&self) -> Option<Seat> {
+        match self.pending_when_agenda()? {
+            WhenAgenda::Pressure(seat) => Some(seat),
+            _ => None,
+        }
+    }
+
+    pub fn pressure_targets(&self, seat: Seat) -> Vec<Seat> {
+        let Some(session) = self.agenda.session.as_ref() else {
+            return Vec::new();
+        };
+        (0..self.players.len())
+            .filter(|&target| {
+                target != seat
+                    && !session.pressure_targets.contains(&(seat, target))
+                    && self
+                        .notes
+                        .iter()
+                        .any(|n| n.holder == target && !n.in_play && n.kind.available())
+            })
+            .collect()
+    }
+
+    pub fn resolve_pressure(
+        &mut self,
+        seat: Seat,
+        target: Option<Seat>,
+    ) -> Result<(), &'static str> {
+        if self.pending_pressure() != Some(seat) {
+            return Err("Diplomatic Pressure unavailable");
+        }
+        if let Some(target) = target {
+            if !self.pressure_targets(seat).contains(&target) {
+                return Err("Choose another player with a promissory note in hand");
+            }
+            let alias = self.players[seat]
+                .actions
+                .iter()
+                .find(|c| c.name == "Diplomatic Pressure")
+                .ok_or("Diplomatic Pressure unavailable")?
+                .alias
+                .clone();
+            self.discard_played_action(seat, &alias)?;
+            let session = self.agenda.session.as_mut().unwrap();
+            session.pressure_targets.insert((seat, target));
+            if let Some(index) = session.reveal_order.iter().position(|&s| s == seat) {
+                session.when_cursor = (index + 1) % session.reveal_order.len();
+            }
+            self.resolve_reaction(
+                seat,
+                crate::resolution::ReactionEffect::DiplomaticPressure {
+                    recipient: seat,
+                    giver: target,
+                },
+            )?;
+        } else {
+            self.agenda
+                .session
+                .as_mut()
+                .unwrap()
+                .pressure_passed
+                .insert(seat);
+        }
+        Ok(())
+    }
+
     pub fn resolve_veto(
         &mut self,
         board: &Board,
@@ -1072,7 +1158,14 @@ impl Game {
         }
         let mut next = self.clone();
         let old = next.agenda.session.take().ok_or("No agenda")?;
-        next.discard_played_action(seat, "veto")?;
+        let alias = next.players[seat]
+            .actions
+            .iter()
+            .find(|c| c.name == "Veto")
+            .ok_or("Veto unavailable")?
+            .alias
+            .clone();
+        next.discard_played_action(seat, &alias)?;
         next.return_political_secrets();
         next.open_agenda(board, state, old.number)?;
         next.agenda.discard.push(old.card);

@@ -173,6 +173,7 @@ enum Op {
     OdlynnVotes(i8),
     Committee(Option<Seat>),
     Quash(bool),
+    Pressure(Option<Seat>),
     Foresight(Option<Hex>),
     Pillage(Option<bool>),
     PlayPromiseOfProtection(usize),
@@ -1207,6 +1208,17 @@ impl PlayUi {
                                 ));
                             }
                             format!("Seat {} | The Oracle | Choose a promissory note", seat + 1)
+                        }
+                        ResolutionChoice::GiveNote { recipient, .. } => {
+                            for (index, note) in game.notes.iter().enumerate().filter(|(_, n)| {
+                                n.holder == seat && !n.in_play && n.kind.available()
+                            }) {
+                                rows.push(row(
+                                    format!("Give {} to seat {}", note.kind.name(), recipient + 1),
+                                    Op::DirectiveNote(index),
+                                ));
+                            }
+                            format!("Seat {} | Choose a promissory note", seat + 1)
                         }
                         ResolutionChoice::MentakNote { recipient, .. } => {
                             for (index, note) in game.notes.iter().enumerate().filter(|(_, n)| {
@@ -3146,6 +3158,16 @@ impl PlayUi {
                 }
             }
             Mode::Quash => {
+                if let Some(seat) = game.pending_pressure() {
+                    for target in game.pressure_targets(seat) {
+                        rows.push(row(
+                            format!("Play Diplomatic Pressure on seat {}", target + 1),
+                            Op::Pressure(Some(target)),
+                        ));
+                    }
+                    rows.push(row("Keep Diplomatic Pressure", Op::Pressure(None)));
+                    return (format!("Seat {} | Diplomatic Pressure", seat + 1), rows);
+                }
                 if let Some(seat) = game.pending_veto() {
                     rows.push(row("Play Veto to reveal a new agenda", Op::Quash(true)));
                     rows.push(row("Keep Veto", Op::Quash(false)));
@@ -4697,6 +4719,14 @@ impl PlayUi {
                     }
                 }
             }
+            Op::Pressure(target) => {
+                if let Some(seat) = game.pending_pressure() {
+                    match game.resolve_pressure(seat, target) {
+                        Ok(()) => self.mode(Mode::Idle),
+                        Err(e) => self.error = e.into(),
+                    }
+                }
+            }
             Op::Quash(play) => {
                 if let Some(seat) = game.pending_veto() {
                     match game.resolve_veto(board, state, seat, play) {
@@ -5121,7 +5151,9 @@ impl PlayUi {
         {
             self.mode(Mode::PoliticalSecret);
         }
-        if (game.pending_quash().is_some() || game.pending_veto().is_some())
+        if (game.pending_quash().is_some()
+            || game.pending_veto().is_some()
+            || game.pending_pressure().is_some())
             && !matches!(self.mode, Mode::Quash)
         {
             self.mode(Mode::Quash);
