@@ -513,6 +513,9 @@ impl Battle {
             return Err("Choose an opposing ship");
         }
         self.record_destruction(side, id);
+        // Courageous can destroy a ship while combat hits are still awaiting
+        // assignment. Hits in excess of the remaining ships are discarded.
+        self.pending[side] = self.pending[side].min(self.hit_points(side));
         self.courageous_targets = if count > 1 && !self.sides[side].is_empty() {
             Some((side, count - 1))
         } else {
@@ -2069,8 +2072,9 @@ impl Battle {
             self.sides[side].remove(&id);
             self.record_destruction(side, id);
         }
-        self.pending[side] =
-            self.pending[side].saturating_sub(if sustain { self.sustain_hits[side] } else { 1 });
+        self.pending[side] = self.pending[side]
+            .saturating_sub(if sustain { self.sustain_hits[side] } else { 1 })
+            .min(self.hit_points(side));
         if self.pending == [0, 0] {
             self.barrage_casualties = false;
         }
@@ -2084,6 +2088,70 @@ impl Battle {
 mod munitions_tests {
     use super::*;
     use crate::tactical::{Kind, Unit};
+
+    #[test]
+    fn courageous_discards_hits_without_remaining_targets() {
+        let system = Hex { q: 0, r: 0 };
+        let mut state = TacticalState::new(BTreeMap::new());
+        for (id, owner) in [(1, 0), (2, 1)] {
+            state.units.insert(
+                id,
+                Unit {
+                    id,
+                    owner,
+                    kind: Kind::Cruiser,
+                    location: Location::Space(system),
+                    move_value: 1,
+                    capacity: 0,
+                    capacity_used: 1,
+                    combat_hits_on: 5,
+                    combat_dice: 1,
+                    sustain: false,
+                    damaged: false,
+                },
+            );
+        }
+        let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+        battle.decline_retreat(1).unwrap();
+        battle.decline_retreat(0).unwrap();
+        battle.roll([&[10], &[10]], [0, 0]).unwrap();
+        battle.assign_hit(0, 1, false).unwrap();
+        battle.courageous_targets = Some((1, 1));
+        battle.resolve_courageous_target(2).unwrap();
+        assert_eq!(battle.pending(1), Some(0));
+        assert_eq!(battle.outcome(), Outcome::MutualDestruction);
+    }
+
+    #[test]
+    fn excess_hits_are_discarded_when_last_ship_is_destroyed_without_sustaining() {
+        let system = Hex { q: 0, r: 0 };
+        let mut state = TacticalState::new(BTreeMap::new());
+        for (id, owner, dice, sustain) in [(1, 0, 2, false), (2, 1, 1, true)] {
+            state.units.insert(
+                id,
+                Unit {
+                    id,
+                    owner,
+                    kind: Kind::Dreadnought,
+                    location: Location::Space(system),
+                    move_value: 1,
+                    capacity: 0,
+                    capacity_used: 1,
+                    combat_hits_on: 5,
+                    combat_dice: dice,
+                    sustain,
+                    damaged: false,
+                },
+            );
+        }
+        let mut battle = Battle::space(&state, system, 0).unwrap().unwrap();
+        battle.decline_retreat(1).unwrap();
+        battle.decline_retreat(0).unwrap();
+        battle.roll([&[10, 10], &[1]], [0, 0]).unwrap();
+        assert_eq!(battle.pending(1), Some(2));
+        battle.assign_hit(1, 2, false).unwrap();
+        assert_eq!(battle.pending(1), Some(0));
+    }
 
     #[test]
     fn thalnos_adds_one_and_destroys_units_without_a_rerolled_hit() {

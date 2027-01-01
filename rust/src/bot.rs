@@ -11,7 +11,11 @@ use crate::{
     tactical::{Kind, Location, Seat, TacticalState},
     turns::Phase,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
+
+mod economy;
+mod fleet;
+mod style;
 
 fn claim_for_bot(
     game: &mut Game,
@@ -37,6 +41,8 @@ fn claim_for_bot(
 #[derive(Default)]
 pub struct Bot {
     policy: Option<crate::neural::NeuralPolicy>,
+    policy_seat: Option<Seat>,
+    profiles: style::Profiles,
     scored_round: Option<u32>,
     attack: Option<BotAttack>,
     offered_battle: Option<Battle>,
@@ -45,7 +51,7 @@ pub struct Bot {
 
 struct BotAttack {
     activation: crate::tactical::Activation,
-    pending_move: Option<(u64, Vec<u64>)>,
+    pending_moves: VecDeque<(u64, Vec<u64>)>,
     space_started: bool,
     planet: Option<String>,
     landing_started: bool,
@@ -192,6 +198,15 @@ fn fabrication(game: &Game, state: &TacticalState, seat: Seat) -> Option<Compone
 }
 
 impl Bot {
+    fn biases(&self, game: &Game, state: &TacticalState, seat: Seat) -> [f64; 7] {
+        let policy = if self.policy_seat.is_none() || self.policy_seat == Some(seat) {
+            self.policy.as_ref()
+        } else {
+            None
+        };
+        self.profiles.biases(game, state, seat, policy)
+    }
+
     pub fn resolve_thalnos(
         game: &mut Game,
         battle: &mut Battle,
@@ -215,6 +230,12 @@ impl Bot {
         Self {
             policy,
             ..Self::default()
+        }
+    }
+    pub fn with_policy_for_seat(policy: Option<crate::neural::NeuralPolicy>, seat: Seat) -> Self {
+        Self {
+            policy_seat: Some(seat),
+            ..Self::with_policy(policy)
         }
     }
     /// The viewer owns the interactive battle until it has been applied.
@@ -473,7 +494,7 @@ impl Bot {
             }
             return Ok(true);
         }
-        if let Some((ship, pickup)) = attack.pending_move.take() {
+        if let Some((ship, pickup)) = attack.pending_moves.pop_front() {
             let abilities = state.technology.movement(seat);
             if game
                 .move_tactical_ship(
@@ -614,6 +635,80 @@ impl Bot {
         Ok(true)
     }
 
+    fn start_fleet_attack(
+        &mut self,
+        game: &mut Game,
+        state: &mut TacticalState,
+        board: &Board,
+        seat: Seat,
+    ) -> Result<bool, &'static str> {
+        let abilities = state.technology.movement(seat);
+        for plan in fleet::plans(state, board, seat, self.biases(game, state, seat)) {
+            let mut next = state.clone();
+            let mut next_game = game.clone();
+            let Ok(mut activation) = activate_system(&mut next_game, &mut next, board, plan.target)
+            else {
+                continue;
+            };
+            if matches!(
+                next_game.pending_resolution(),
+                Some(ResolutionChoice::MinisterPeace { .. })
+            ) {
+                *state = next;
+                *game = next_game;
+                self.attack = Some(BotAttack {
+                    activation,
+                    pending_moves: plan.moves.into(),
+                    space_started: false,
+                    planet: plan.planet,
+                    landing_started: false,
+                    ground_planet: None,
+                });
+                return Ok(true);
+            }
+            if activation.movement_blocked() || next_game.pending_resolution().is_some() {
+                continue;
+            }
+            let mut valid = true;
+            for (ship, pickup) in &plan.moves {
+                if next_game
+                    .move_tactical_ship(
+                        &mut next,
+                        board,
+                        &mut activation,
+                        *ship,
+                        pickup,
+                        &abilities,
+                        false,
+                    )
+                    .is_err()
+                    || next_game.pending_resolution().is_some()
+                {
+                    valid = false;
+                    break;
+                }
+            }
+            if !valid
+                || next.fleet_violation().is_some()
+                || next_game.check_movement_capacity(&next, seat)
+            {
+                continue;
+            }
+            *state = next;
+            *game = next_game;
+            self.attack = Some(BotAttack {
+                activation,
+                pending_moves: VecDeque::new(),
+                space_started: false,
+                planet: plan.planet,
+                landing_started: false,
+                ground_planet: None,
+            });
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
     fn start_attack(
         &mut self,
         game: &mut Game,
@@ -622,6 +717,7 @@ impl Bot {
         seat: Seat,
     ) -> Result<bool, &'static str> {
         let abilities = state.technology.movement(seat);
+        let bias = self.biases(game, state, seat);
         let mut targets = Vec::new();
         let systems: BTreeSet<_> = state
             .units
@@ -662,7 +758,13 @@ impl Bot {
                     continue;
                 }
                 if defense > 0 {
-                    targets.push((strength(ship) - defense, target, ship.id, None, Vec::new()));
+                    targets.push((
+                        f64::from(strength(ship) - defense) * (1.0 + bias[3]),
+                        target,
+                        ship.id,
+                        None,
+                        Vec::new(),
+                    ));
                 }
                 let occupied: u16 = state
                     .units
@@ -728,7 +830,8 @@ impl Bot {
                         .sum();
                     if ground_strength * 2 >= defense {
                         targets.push((
-                            ground_strength - defense + 20,
+                            f64::from(ground_strength - defense) * (1.0 + bias[4])
+                                + 20.0 * (1.0 + bias[2]),
                             target,
                             ship.id,
                             Some(planet.clone()),
@@ -738,8 +841,9 @@ impl Bot {
                 }
             }
         }
-        targets.sort_by_key(|(score, target, ship, planet, _)| {
-            (std::cmp::Reverse(*score), *target, *ship, planet.clone())
+        targets.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| (a.1, a.2, &a.3).cmp(&(b.1, b.2, &b.3)))
         });
         for (_, target, ship, planet, pickup) in targets {
             let mut next = state.clone();
@@ -756,7 +860,7 @@ impl Bot {
                 *game = next_game;
                 self.attack = Some(BotAttack {
                     activation,
-                    pending_move: Some((ship, pickup)),
+                    pending_moves: [(ship, pickup)].into(),
                     space_started: false,
                     planet,
                     landing_started: false,
@@ -787,7 +891,7 @@ impl Bot {
             *game = next_game;
             self.attack = Some(BotAttack {
                 activation,
-                pending_move: None,
+                pending_moves: VecDeque::new(),
                 space_started: false,
                 planet,
                 landing_started: false,
@@ -1758,9 +1862,7 @@ impl Bot {
                 if game.turns.active() == human {
                     return Ok(false);
                 }
-                let preferences = self.policy.as_ref().map_or([0.0; 7], |p| {
-                    p.preferences(game, state, game.turns.active())
-                });
+                let preferences = self.biases(game, state, game.turns.active());
                 let priorities = [
                     (1, 0),
                     (7, 5),
@@ -1944,6 +2046,9 @@ impl Bot {
                     return Ok(true);
                 }
                 if self.start_attack(game, state, board, seat)? {
+                    return Ok(true);
+                }
+                if self.start_fleet_attack(game, state, board, seat)? {
                     return Ok(true);
                 }
                 if game.can_use_keleres_harka_hero(state, seat) {
@@ -2240,32 +2345,47 @@ impl Bot {
             .filter(|u| u.owner == seat && u.kind == Kind::SpaceDock)
             .filter_map(|u| match &u.location {
                 Location::Planet { system, planet } => Some((*system, planet.clone())),
+                Location::Space(system) => Some((
+                    *system,
+                    state
+                        .planet_owners
+                        .iter()
+                        .find(|((h, _), owner)| h == system && **owner == seat)
+                        .map(|((_, p), _)| p.clone())
+                        .unwrap_or_default(),
+                )),
                 _ => None,
             })
             .collect();
+        let mut plans = Vec::new();
         for (site, planet) in sites {
             let mut next = state.clone();
             let mut next_game = game.clone();
             let Ok(activation) = activate_system(&mut next_game, &mut next, board, site) else {
                 continue;
             };
-            let pay = payment(&next, seat, 1, false, &BTreeSet::new());
-            let order = crate::production::Order {
-                hacan_hero: false,
-                ground_placements: Vec::new(),
-                units: [(Kind::Infantry, 2)].into(),
-                planet: Some(planet),
-                pay_planets: pay.planets,
-                trade_goods: pay.goods,
-                xander: 0,
+            let Some((order, value)) = economy::plan(
+                &next,
+                seat,
+                site,
+                &planet,
+                false,
+                self.biases(&next_game, &next, seat),
+            ) else {
+                continue;
             };
-            if next.produce(seat, site, &order).is_ok()
+            if next_game
+                .produce_order(&mut next, seat, site, &order)
+                .is_ok()
                 && next_game.finish_tactical(&mut next, activation).is_ok()
             {
-                *state = next;
-                *game = next_game;
-                return Ok(true);
+                plans.push((value, next, next_game));
             }
+        }
+        if let Some((_, next, next_game)) = plans.into_iter().max_by(|a, b| a.0.total_cmp(&b.0)) {
+            *state = next;
+            *game = next_game;
+            return Ok(true);
         }
         Ok(false)
     }
@@ -2409,19 +2529,18 @@ impl Bot {
                 {
                     for ((h, p), &o) in &state.planet_owners {
                         if *h == tile.position && o == seat {
-                            let pay = payment(state, seat, 1, false, &BTreeSet::new());
-                            candidates.push(Choice::WarfareProduction {
-                                system: *h,
-                                order: crate::production::Order {
-                                    hacan_hero: false,
-                                    ground_placements: Vec::new(),
-                                    units: [(Kind::Infantry, 2)].into(),
-                                    planet: Some(p.clone()),
-                                    pay_planets: pay.planets,
-                                    trade_goods: pay.goods,
-                                    xander: 0,
-                                },
-                            });
+                            let mut preview = state.clone();
+                            preview.active = Some((seat, *h));
+                            if let Some((order, _)) = economy::plan(
+                                &preview,
+                                seat,
+                                *h,
+                                p,
+                                true,
+                                self.biases(game, &preview, seat),
+                            ) {
+                                candidates.push(Choice::WarfareProduction { system: *h, order });
+                            }
                         }
                     }
                 }
@@ -2447,21 +2566,26 @@ impl Bot {
                 } else {
                     4
                 };
-                for alias in ["gd", "nm", "st", "sar", "lwd", "aida", "cv2", "cr2"]
-                    .into_iter()
-                    .chain(state.technology.catalog.cards.keys().map(String::as_str))
-                {
-                    if state.technology.available(seat, alias) {
-                        candidates.push(Choice::Technology {
-                            research: vec![ResearchOrder {
-                                technology: alias.into(),
-                                specialties: vec![],
-                                aida: false,
-                                tears: None,
-                                payment: payment(state, seat, cost, false, &BTreeSet::new()),
-                            }],
-                        });
-                    }
+                let bias = self.biases(game, state, seat);
+                let mut technologies: Vec<_> = state
+                    .technology
+                    .catalog
+                    .cards
+                    .keys()
+                    .filter(|alias| state.technology.available(seat, alias))
+                    .map(|alias| (style::technology_value(state, seat, alias, bias), alias))
+                    .collect();
+                technologies.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(b.1)));
+                for (_, alias) in technologies {
+                    candidates.push(Choice::Technology {
+                        research: vec![ResearchOrder {
+                            technology: alias.into(),
+                            specialties: vec![],
+                            aida: false,
+                            tears: None,
+                            payment: payment(state, seat, cost, false, &BTreeSet::new()),
+                        }],
+                    });
                 }
                 candidates.push(Choice::Technology { research: vec![] });
             }

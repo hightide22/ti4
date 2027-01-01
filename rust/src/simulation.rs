@@ -33,8 +33,27 @@ pub fn run_match_with_policy(
     max_rounds: u32,
     policy: Option<crate::neural::NeuralPolicy>,
 ) -> Result<MatchReport, String> {
+    run_match_with_policy_for_seat(
+        board, state, game, seed, max_steps, max_rounds, policy, None,
+    )
+}
+
+/// Restrict a policy to one seat for paired training against baseline opponents.
+pub fn run_match_with_policy_for_seat(
+    board: &Board,
+    state: &mut TacticalState,
+    game: &mut Game,
+    seed: u64,
+    max_steps: usize,
+    max_rounds: u32,
+    policy: Option<crate::neural::NeuralPolicy>,
+    seat: Option<usize>,
+) -> Result<MatchReport, String> {
     let start = Instant::now();
-    let mut bot = Bot::with_policy(policy);
+    let mut bot = match seat {
+        Some(seat) => Bot::with_policy_for_seat(policy, seat),
+        None => Bot::with_policy(policy),
+    };
     for steps in 0..max_steps {
         if let Some(winner) = game.winner {
             return Ok(MatchReport {

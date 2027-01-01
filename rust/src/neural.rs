@@ -3,7 +3,7 @@ use crate::{
     game::Game,
     tactical::{Seat, TacticalState},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
 
 pub const FEATURES: [&str; 14] = [
@@ -39,15 +39,39 @@ impl Game {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct NeuralPolicy {
     input_features: Vec<String>,
     traits: Vec<String>,
     hidden_size: usize,
     weights: Vec<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    faction_scope: Option<String>,
 }
 
 impl NeuralPolicy {
+    pub fn from_weights(weights: Vec<f64>) -> Result<Self, String> {
+        let policy = Self {
+            input_features: FEATURES.map(str::to_owned).to_vec(),
+            traits: TRAITS.map(str::to_owned).to_vec(),
+            hidden_size: 8,
+            weights,
+            faction_scope: None,
+        };
+        policy.validate()?;
+        Ok(policy)
+    }
+
+    pub fn weights(&self) -> &[f64] {
+        &self.weights
+    }
+
+    pub fn with_faction_scope(mut self, faction: &str) -> Result<Self, String> {
+        self.faction_scope = Some(faction.to_owned());
+        self.validate()?;
+        Ok(self)
+    }
+
     pub fn load(path: &Path) -> Result<Self, String> {
         let data = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
         let value: serde_json::Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
@@ -61,6 +85,10 @@ impl NeuralPolicy {
         if self.input_features.iter().map(String::as_str).ne(FEATURES)
             || self.traits.iter().map(String::as_str).ne(TRAITS)
             || self.hidden_size != 8
+            || self
+                .faction_scope
+                .as_deref()
+                .is_some_and(|f| !matches!(f, "sol" | "jolnar" | "letnev"))
             || self.weights.len() != WEIGHTS
             || self.weights.iter().any(|v| !v.is_finite() || v.abs() > 4.0)
         {
@@ -92,11 +120,13 @@ impl NeuralPolicy {
     }
 
     pub fn preferences(&self, game: &Game, state: &TacticalState, seat: Seat) -> [f64; 7] {
-        if !game
-            .players
-            .get(seat)
-            .is_some_and(|p| matches!(p.faction.as_str(), "sol" | "jolnar" | "letnev"))
-        {
+        if !game.players.get(seat).is_some_and(|p| {
+            matches!(p.faction.as_str(), "sol" | "jolnar" | "letnev")
+                && self
+                    .faction_scope
+                    .as_ref()
+                    .is_none_or(|scope| scope == &p.faction)
+        }) {
             return [0.0; 7];
         }
         self.predict(features(game, state, seat)).map(|v| v * 0.16)
@@ -176,6 +206,7 @@ mod tests {
             traits: TRAITS.map(str::to_owned).to_vec(),
             hidden_size: 8,
             weights,
+            faction_scope: None,
         };
         assert!(policy.validate().is_ok());
         let output = policy.predict([0.0; 14]);

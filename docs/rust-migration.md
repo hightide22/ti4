@@ -34,17 +34,25 @@ cargo run --release --locked --manifest-path rust/Cargo.toml --bin simulate -- -
 
 Use `--help` for limits and asset paths. A stalled match exits with a round and step diagnostic. Timing measures match execution after setup, excluding compilation and asset loading.
 
-The viewer loads `data/ai_neural_policy.json` when present. Use `--policy=PATH` to select another compatible file. The simulator uses the baseline by default and accepts the same option. The version-one network is used for strategy-card preferences for Sol, Jol-Nar and Letnev. The existing Python training scripts can still produce compatible files. Their training environment and planner differ from the Rust opponent, so their validation scores do not establish Rust playing strength.
+The viewer loads `data/ai_neural_policy.json` when present. Use `--policy=PATH` to select another compatible file. The simulator uses the baseline by default and accepts the same option. The version-one network influences draft, production, fleet and technology decisions for Sol, Jol-Nar and Letnev. Faction tendencies are also read from `data/ai_faction_profiles.json` when available. The existing Python training scripts can still produce compatible files. Their training environment and planner differ from the Rust opponent, so their validation scores do not establish Rust playing strength.
+
+To train against the Rust opponents, choose a new output file.
+
+```powershell
+cargo run --release --locked --manifest-path rust/Cargo.toml --bin train -- --faction=sol --output=reports/rust-sol-policy.json
+```
+
+The trainer rotates the target faction through seats, evaluates candidates on paired seeds and checks the winner against the initial policy on separate validation seeds. The output records whether validation improved. It never overwrites an existing file or installs the candidate automatically. Rust applies a trained candidate only to its target faction. Use `--help` for population, generation, seed and initial-policy options.
 
 ## Architecture and technical debt
 
 - `tactical`, `relocation`, `combat`, `fire` and `production` hold tactical state and rules.
 - `game` owns the lifecycle and shared state. Its `strategy` and `components` modules resolve card offers and component actions atomically.
 - `agenda`, `leaders`, `promissory`, `relics`, `technology`, `exploration` and `objectives` implement their respective effects. `resolution` provides the shared queue for decisions.
-- `bot` submits the same validated commands as the viewer. `simulation` drives complete headless games. `neural` reads the existing preference-network format.
+- `bot` submits the same validated commands as the viewer. Its economy module searches bounded purchases, its fleet module proposes multi-ship expeditions and its style module ranks research using faction preferences. `simulation` drives complete headless games. `neural` reads the existing preference-network format.
 - `catalog` reads the local component data. `save` handles versioned Rust snapshots and migrations. `viewer` and its forms own presentation and input.
 
-The former central controller contained strategy and component resolution alongside lifecycle code. Those sections now have separate modules. Some effect dispatch and viewer prompts still require coordinated changes across modules. Bot planning remains simpler than the Python planner, and the neural preference layer currently affects draft choices only. Python saves and Rust saves are separate formats.
+The former central controller contained strategy and component resolution alongside lifecycle code. Those sections now have separate modules. Some effect dispatch and viewer prompts still require coordinated changes across modules. Bot planning uses bounded heuristics and remains simpler than the Python planner. Python saves and Rust saves are separate formats.
 
 Thunder's Edge and Twilight's Fall are outside the current ruleset. Adding an expansion requires its own data, timing, state, interface and save-migration tests. The Fracture, breakthroughs, expedition and Galactic Events need dedicated support for Thunder's Edge.
 
