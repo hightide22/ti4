@@ -29,7 +29,7 @@ pub struct TurnOrder {
 
 impl TurnOrder {
     pub fn new(seats: usize, speaker: usize) -> Result<Self, &'static str> {
-        if !(3..=6).contains(&seats) || speaker >= seats {
+        if !(3..=8).contains(&seats) || speaker >= seats {
             return Err("Invalid player count or speaker");
         }
         Ok(Self {

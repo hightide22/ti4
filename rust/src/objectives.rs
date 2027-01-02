@@ -27,7 +27,7 @@ pub(crate) fn system(state: &TacticalState, unit: &Unit) -> Option<Hex> {
 
 pub(crate) fn adjacent(state: &TacticalState, a: Hex, b: Hex) -> bool {
     a == b
-        || a.neighbors().contains(&b)
+        || state.geometrically_adjacent(a, b)
         || match (state.terrain.get(&a), state.terrain.get(&b)) {
             (Some(x), Some(y)) => {
                 x.wormholes.iter().any(|w| y.wormholes.contains(w))
@@ -41,8 +41,7 @@ pub(crate) fn adjacent(state: &TacticalState, a: Hex, b: Hex) -> bool {
 /// Return the cost when the board requirement is satisfied. Unknown
 /// objectives are unavailable until their rules are implemented.
 pub fn requirement(alias: &str, state: &TacticalState, board: &Board, seat: Seat) -> Option<Cost> {
-    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-    homes.sort_by_key(|t| t.position);
+    let homes = board.homes();
     let home = homes.get(seat)?.position;
     let ghost_home = homes
         .iter()
@@ -170,7 +169,7 @@ pub fn requirement(alias: &str, state: &TacticalState, board: &Board, seat: Seat
             ships
                 .iter()
                 .filter_map(|u| system(state, u))
-                .filter(|h| *h != m && h.neighbors().contains(&m))
+                .filter(|h| *h != m && state.geometrically_adjacent(*h, m))
                 .collect::<BTreeSet<_>>()
                 .len()
                 >= 2

@@ -8,10 +8,12 @@ pub async fn choose(root: &Path, resources: &Path, smoke: bool) -> Option<(Board
     let mut count = 3usize;
     let mut seat = 0usize;
     let mut human = Some(0usize);
-    let mut picks: Vec<usize> = ["sol", "jolnar", "letnev", "hacan"]
-        .iter()
-        .map(|alias| factions.iter().position(|f| &f.alias == alias).unwrap())
-        .collect();
+    let mut picks: Vec<usize> = [
+        "sol", "jolnar", "letnev", "hacan", "xxcha", "saar", "sardakk", "l1z1x",
+    ]
+    .iter()
+    .map(|alias| factions.iter().position(|f| &f.alias == alias).unwrap())
+    .collect();
     let mut cursor = picks[0];
     let mut scroll = cursor.saturating_sub(8);
     let mut frames = 0;
@@ -21,8 +23,18 @@ pub async fn choose(root: &Path, resources: &Path, smoke: bool) -> Option<(Board
         if is_key_pressed(KeyCode::Escape) {
             return None;
         }
-        if is_key_pressed(KeyCode::Key3) || is_key_pressed(KeyCode::Key4) {
-            count = if is_key_pressed(KeyCode::Key3) { 3 } else { 4 };
+        let requested = [
+            (KeyCode::Key3, 3),
+            (KeyCode::Key4, 4),
+            (KeyCode::Key5, 5),
+            (KeyCode::Key6, 6),
+            (KeyCode::Key7, 7),
+            (KeyCode::Key8, 8),
+        ]
+        .into_iter()
+        .find_map(|(key, n)| is_key_pressed(key).then_some(n));
+        if let Some(n) = requested {
+            count = n;
             seat = seat.min(count - 1);
             human = human.map(|h| h.min(count - 1));
         }
@@ -87,10 +99,10 @@ pub async fn choose(root: &Path, resources: &Path, smoke: bool) -> Option<(Board
             }
         }
         if is_key_pressed(KeyCode::Enter) {
-            let map = root.join(if count == 3 {
-                "maps/three_player.json"
-            } else {
-                "maps/four_player.json"
+            let map = root.join(match count {
+                3 => "maps/three_player.json".into(),
+                4 => "maps/four_player.json".into(),
+                _ => format!("maps/{count}_player.json"),
             });
             let result = fs::read_to_string(map)
                 .map_err(|e| e.to_string())
@@ -153,7 +165,7 @@ pub async fn choose(root: &Path, resources: &Path, smoke: bool) -> Option<(Board
         }
         draw_text(&error, 32.0, screen_height() - 63.0, 18.0, ORANGE);
         draw_text(
-            "3/4: players | Tab: seat | H: mode | Y: human seat",
+            "3-8: players | Tab: seat | H: mode | Y: human seat",
             32.0,
             screen_height() - 49.0,
             18.0,

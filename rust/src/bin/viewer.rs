@@ -40,10 +40,7 @@ fn window_conf() -> Conf {
 }
 
 fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_path_buf()
+    ti4_core::paths::project_root()
 }
 
 fn point(hex: Hex) -> Vec2 {
@@ -512,8 +509,7 @@ async fn main() {
     };
     let mut bot = ti4_core::bot::Bot::with_policy(policy.clone());
     let mut sprites = BTreeMap::new();
-    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-    homes.sort_by_key(|t| t.position);
+    let homes = board.homes();
     for (seat, home) in homes.iter().enumerate() {
         let Some(color) = &home.unit_color else {
             continue;
@@ -603,6 +599,21 @@ async fn main() {
     let mut systems = BTreeMap::new();
     for tile in board.tiles() {
         if systems.contains_key(&tile.id) {
+            continue;
+        }
+        if !tile.hyperlanes.is_empty() {
+            let texture = load_texture(
+                &resources
+                    .join("tiles")
+                    .join(format!("{}_Hyperlane.png", tile.id))
+                    .to_string_lossy(),
+            )
+            .await
+            .ok();
+            if let Some(ref texture) = texture {
+                texture.set_filter(FilterMode::Linear);
+            }
+            systems.insert(tile.id.clone(), ("Hyperlane".into(), texture));
             continue;
         }
         let definition =
@@ -1053,6 +1064,7 @@ async fn main() {
         let screen = |h: Hex| origin + (point(h) - center) * zoom;
         let hover = board
             .tiles()
+            .filter(|t| t.hyperlanes.is_empty())
             .filter(|t| screen(t.position).distance(mouse) < zoom * 0.9)
             .min_by(|a, b| {
                 screen(a.position)
@@ -1078,6 +1090,8 @@ async fn main() {
             (KeyCode::Key4, 3),
             (KeyCode::Key5, 4),
             (KeyCode::Key6, 5),
+            (KeyCode::Key7, 6),
+            (KeyCode::Key8, 7),
         ] {
             if game.is_none()
                 && is_key_pressed(key)
@@ -2958,7 +2972,7 @@ async fn main() {
             if game.is_some() {
                 "A: activate | S: strategy"
             } else {
-                "1-6: seat | A: activate"
+                "1-8: seat | A: activate"
             },
             "M: move | C: cancel | V: cards | O: Dominus Orb",
             "L: land | P: production",
@@ -8739,7 +8753,9 @@ async fn main() {
                 let g = game
                     .as_mut()
                     .expect("Game smoke test requires a starting map");
-                for card in [1, 2, 3, 4, 5, 6] {
+                let count = g.players.len() as u8;
+                let cards = if count <= 4 { count * 2 } else { count };
+                for card in 1..=cards {
                     g.pick(card).expect("Draft failed");
                 }
                 play = play_ui::PlayUi::default();

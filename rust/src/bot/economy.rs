@@ -66,7 +66,7 @@ pub(super) fn plan(
         })
         .collect();
     let threat = state.units.values().filter(|u| u.owner != seat && u.kind.is_ship())
-        .filter(|u| matches!(u.location, Location::Space(h) if h == site || site.neighbors().contains(&h)))
+        .filter(|u| matches!(u.location, Location::Space(h) if h == site || state.geometrically_adjacent(site, h)))
         .count();
     let fleet = state
         .units

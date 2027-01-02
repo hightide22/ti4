@@ -345,8 +345,7 @@ impl FireWindow {
                 }
             }
         }
-        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-        homes.sort_by_key(|t| t.position);
+        let homes = board.homes();
         let mut order: Vec<_> = (0..seats).collect();
         order.sort_by(|&a, &b| {
             let angle = |i: usize| {

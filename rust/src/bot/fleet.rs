@@ -1,5 +1,5 @@
 //! Candidate multi-ship expeditions. Movement is validated by the game engine.
-use super::{BTreeSet, Board, Hex, Kind, Location, Seat, TacticalState};
+use super::{combat_odds, BTreeSet, Board, Hex, Kind, Location, Seat, TacticalState};
 
 pub(super) struct Plan {
     pub target: Hex,
@@ -116,7 +116,20 @@ pub(super) fn plans(state: &TacticalState, board: &Board, seat: Seat, bias: [f64
                 break;
             }
         }
-        if moves.len() < 2 || power * 2 < defense * 3 {
+        let attackers: Vec<_> = present
+            .iter()
+            .copied()
+            .chain(moves.iter().filter_map(|(id, _)| state.units.get(id)))
+            .collect();
+        let defenders: Vec<_> = state
+            .units
+            .values()
+            .filter(|u| {
+                u.owner != seat && u.kind.is_ship() && u.location == Location::Space(target)
+            })
+            .collect();
+        let odds = combat_odds::estimate(state, &attackers, &defenders, true);
+        if moves.len() < 2 || odds < 0.72 {
             continue;
         }
         let planet = state
@@ -146,7 +159,33 @@ pub(super) fn plans(state: &TacticalState, board: &Board, seat: Seat, bias: [f64
                     })
                     .map(|u| strength(state, u))
                     .sum();
-                (ground > 0 && ground * 2 >= defenders).then(|| (p.clone(), defenders))
+                let ground_attackers: Vec<_> = state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner == seat
+                            && state.is_ground_force(u)
+                            && moves.iter().any(|(id, pickup)| {
+                                pickup.contains(&u.id)
+                                    || u.location == (Location::Cargo { carrier: *id })
+                            })
+                    })
+                    .collect();
+                let ground_defenders: Vec<_> = state
+                    .units
+                    .values()
+                    .filter(|u| {
+                        u.owner != seat
+                            && state.is_ground_force(u)
+                            && u.location
+                                == (Location::Planet {
+                                    system: target,
+                                    planet: p.clone(),
+                                })
+                    })
+                    .collect();
+                (combat_odds::estimate(state, &ground_attackers, &ground_defenders, false) >= 0.72)
+                    .then(|| (p.clone(), defenders))
             })
             .min_by_key(|(_, defenders)| *defenders)
             .map(|(p, _)| p);
@@ -154,6 +193,7 @@ pub(super) fn plans(state: &TacticalState, board: &Board, seat: Seat, bias: [f64
             continue;
         }
         let score = f64::from(power - defense) * (1.0 + bias[3])
+            + odds * 10.0
             + if planet.is_some() {
                 20.0 * (1.0 + bias[2])
             } else {

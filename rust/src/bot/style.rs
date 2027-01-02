@@ -61,10 +61,7 @@ impl Profiles {
     }
 
     pub(super) fn from_project() -> Self {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .unwrap()
-            .join("data/ai_faction_profiles.json");
+        let path = crate::paths::project_root().join("data/ai_faction_profiles.json");
         if path.exists() {
             match Self::load(&path) {
                 Ok(profiles) => return profiles,

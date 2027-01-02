@@ -3874,8 +3874,7 @@ impl Game {
         if self.players[seat].faction == "nekro" {
             return true;
         }
-        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-        homes.sort_by_key(|t| t.position);
+        let homes = board.homes();
         let Some(home) = homes.get(seat) else {
             return false;
         };

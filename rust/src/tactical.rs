@@ -123,6 +123,9 @@ pub struct TacticalState {
     #[serde(with = "crate::serde_pairs")]
     pub terrain: BTreeMap<Hex, Terrain>,
     pub frontier: BTreeSet<Hex>,
+    /// System pairs connected by printed hyperlanes.
+    #[serde(default)]
+    pub hyperlane_links: BTreeSet<(Hex, Hex)>,
     #[serde(default)]
     pub home_systems: BTreeSet<Hex>,
     #[serde(default, with = "crate::serde_pairs")]
@@ -221,6 +224,7 @@ impl TacticalState {
             reserves,
             terrain: BTreeMap::new(),
             frontier: BTreeSet::new(),
+            hyperlane_links: BTreeSet::new(),
             home_systems: BTreeSet::new(),
             home_owners: BTreeMap::new(),
             planets: BTreeMap::new(),
@@ -247,6 +251,10 @@ impl TacticalState {
         }
     }
 
+    pub fn geometrically_adjacent(&self, a: Hex, b: Hex) -> bool {
+        a.neighbors().contains(&b) || self.hyperlane_links.contains(&(a.min(b), a.max(b)))
+    }
+
     pub(crate) fn active_at(&self, owner: Seat, target: Hex) -> bool {
         self.active == Some((owner, target))
     }
@@ -260,7 +268,7 @@ impl TacticalState {
         if self.active.is_some() {
             return Err("Finish the current activation first");
         }
-        if board.get(target).is_none() {
+        if board.get(target).is_none_or(|t| !t.hyperlanes.is_empty()) {
             return Err("Unknown system");
         }
         if self.tokens.get(&target).is_some_and(|s| s.contains(&owner)) {
@@ -549,8 +557,8 @@ impl TacticalState {
         if !unit.kind.is_ship()
             || unit.move_value == 0
             || origin == target
-            || board.get(origin).is_none()
-            || board.get(target).is_none()
+            || board.get(origin).is_none_or(|t| !t.hyperlanes.is_empty())
+            || board.get(target).is_none_or(|t| !t.hyperlanes.is_empty())
             || (!abilities.exit_activated
                 && !(self.effects.dominus_orb && self.active.is_some_and(|(s, _)| s == unit.owner))
                 && !(unit.kind == Kind::Flagship && self.nomad_hero_active.contains(&unit.owner))

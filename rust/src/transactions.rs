@@ -126,7 +126,7 @@ impl Game {
                 let near_mecatol = |systems: &BTreeSet<Hex>| {
                     systems.iter().any(|&h| {
                         h == mecatol
-                            || h.neighbors().contains(&mecatol)
+                            || state.geometrically_adjacent(h, mecatol)
                             || match (state.terrain.get(&h), state.terrain.get(&mecatol)) {
                                 (Some(x), Some(y)) => {
                                     state.wormholes_connected(&x.wormholes, &y.wormholes)
@@ -145,7 +145,7 @@ impl Game {
         let ghost = a == "ghost" || b == "ghost";
         first.iter().any(|h| {
             second.iter().any(|other| {
-                if h == other || h.neighbors().contains(other) {
+                if h == other || state.geometrically_adjacent(*h, *other) {
                     return true;
                 }
                 let holes = state.terrain.get(h).map(|t| &t.wormholes);

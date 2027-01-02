@@ -84,10 +84,10 @@ pub fn requirement(
             ship_systems
                 .iter()
                 .filter(|h| {
-                    h.neighbors().iter().any(|n| {
-                        state.terrain.get(n).is_some_and(|t| {
+                    state.terrain.iter().any(|(n, t)| {
+                        state.geometrically_adjacent(**h, *n) && {
                             t.asteroid || t.supernova || t.nebula || t.gravity_rift
-                        })
+                        }
                     })
                 })
                 .count()
@@ -113,9 +113,11 @@ pub fn requirement(
             planets.iter().any(|(p, _)| *p == h)
                 && ships.iter().filter(|u| system(state, u) == Some(h)).count() >= 3
         }),
-        "te" => ship_systems
-            .iter()
-            .any(|h| other_homes.iter().any(|p| h.neighbors().contains(p))),
+        "te" => ship_systems.iter().any(|h| {
+            other_homes
+                .iter()
+                .any(|p| state.geometrically_adjacent(*h, *p))
+        }),
         "dfat" => board.tiles().any(|t| {
             t.id.starts_with("82") && units.iter().any(|u| system(state, u) == Some(t.position))
         }),

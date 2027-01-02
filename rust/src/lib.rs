@@ -11,6 +11,7 @@ pub mod hex;
 pub mod leaders;
 pub mod neural;
 pub mod objectives;
+pub mod paths;
 pub mod production;
 pub mod production_effects;
 pub mod promissory;

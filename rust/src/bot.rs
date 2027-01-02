@@ -13,9 +13,60 @@ use crate::{
 };
 use std::collections::{BTreeSet, VecDeque};
 
+mod combat_odds;
 mod economy;
 mod fleet;
 mod style;
+
+fn expansion_value(
+    game: &Game,
+    state: &TacticalState,
+    seat: Seat,
+    target: Hex,
+    planet: &str,
+    bias: [f64; 7],
+) -> f64 {
+    let key = (target, planet.to_owned());
+    let resources = f64::from(*state.production.resources.get(&key).unwrap_or(&0));
+    let influence = f64::from(*state.production.influence.get(&key).unwrap_or(&0));
+    let info = state.planet_info.get(&key);
+    let objectives: BTreeSet<_> = game
+        .public
+        .iter()
+        .chain(game.players[seat].secrets.iter())
+        .map(|card| card.alias.as_str())
+        .collect();
+    let trait_bonus = info
+        .and_then(|i| i.trait_name.as_deref())
+        .map_or(0.0, |name| {
+            if objectives.contains("corner")
+                || objectives.contains("unify_colonies")
+                || (name == "CULTURAL" && objectives.contains("faa"))
+                || (name == "HAZARDOUS" && objectives.contains("mrm"))
+                || (name == "INDUSTRIAL" && objectives.contains("mp"))
+            {
+                1.5
+            } else {
+                0.0
+            }
+        });
+    let specialty = if state.technology.specialties.contains_key(&key)
+        && (objectives.contains("research_outposts") || objectives.contains("brain_trust"))
+    {
+        3.0
+    } else {
+        0.0
+    };
+    resources * (1.0 + bias[1])
+        + influence * (0.8 + bias[0] * 0.5)
+        + trait_bonus
+        + specialty
+        + if info.is_some_and(|i| i.legendary) {
+            2.0
+        } else {
+            0.0
+        }
+}
 
 fn claim_for_bot(
     game: &mut Game,
@@ -754,7 +805,8 @@ impl Bot {
                 let Some(path) = state.route(board, ship.id, target, &abilities, false) else {
                     continue;
                 };
-                if path.len() < 2 || strength(ship) * 2 < defense * 3 {
+                let space_odds = combat_odds::estimate(state, &[ship], &defenders, true);
+                if path.len() < 2 || space_odds < 0.72 {
                     continue;
                 }
                 if defense > 0 {
@@ -828,7 +880,31 @@ impl Bot {
                         })
                         .map(|u| strength(u))
                         .sum();
-                    if ground_strength * 2 >= defense {
+                    let ground_attackers: Vec<_> = state
+                        .units
+                        .values()
+                        .filter(|u| {
+                            u.owner == seat
+                                && (pickup.contains(&u.id)
+                                    || u.location == (Location::Cargo { carrier: ship.id }))
+                        })
+                        .collect();
+                    let ground_defenders: Vec<_> = state
+                        .units
+                        .values()
+                        .filter(|u| {
+                            u.owner != seat
+                                && state.is_ground_force(u)
+                                && u.location
+                                    == (Location::Planet {
+                                        system: target,
+                                        planet: planet.clone(),
+                                    })
+                        })
+                        .collect();
+                    if combat_odds::estimate(state, &ground_attackers, &ground_defenders, false)
+                        >= 0.72
+                    {
                         targets.push((
                             f64::from(ground_strength - defense) * (1.0 + bias[4])
                                 + 20.0 * (1.0 + bias[2]),
@@ -2638,7 +2714,7 @@ impl Bot {
         seat: Seat,
     ) -> Result<bool, &'static str> {
         let abilities = state.technology.movement(seat);
-        let targets: Vec<Hex> = state
+        let mut targets: Vec<Hex> = state
             .planets
             .iter()
             .filter(|(h, planets)| {
@@ -2652,6 +2728,28 @@ impl Bot {
             })
             .map(|(&h, _)| h)
             .collect();
+        let bias = self.biases(game, state, seat);
+        let target_value = |h: Hex| {
+            let value = state.planets[&h]
+                .iter()
+                .filter(|p| {
+                    !state.planet_owners.contains_key(&(h, (*p).clone()))
+                        && !state
+                            .planet_info
+                            .get(&(h, (*p).clone()))
+                            .is_some_and(|i| i.blocked)
+                })
+                .map(|p| expansion_value(game, state, seat, h, p, bias))
+                .sum::<f64>();
+            let threats = state.units.values().filter(|u| u.owner != seat && u.kind.is_ship()
+                && matches!(u.location, Location::Space(n) if state.geometrically_adjacent(h, n))).count();
+            value - (threats as f64 * 0.6).min(4.0)
+        };
+        targets.sort_by(|a, b| {
+            target_value(*b)
+                .total_cmp(&target_value(*a))
+                .then_with(|| a.cmp(b))
+        });
         'targets: for target in targets {
             for ship in state
                 .units
@@ -2674,10 +2772,10 @@ impl Bot {
                 for u in state
                     .units
                     .values()
-                    .filter(|u| u.owner == seat && u.kind == Kind::Infantry)
+                    .filter(|u| u.owner == seat && matches!(u.kind, Kind::Infantry | Kind::Mech))
                 {
                     if let Location::Planet { system, .. } = u.location {
-                        if capacity > 0
+                        if capacity >= u16::from(u.capacity_used)
                             && path.contains(&system)
                             && !state.tokens.get(&system).is_some_and(|t| t.contains(&seat))
                         {
@@ -2768,7 +2866,7 @@ impl Bot {
                         continue;
                     }
                 }
-                let planets: Vec<_> = next.planets[&target]
+                let mut planets: Vec<_> = next.planets[&target]
                     .iter()
                     .filter(|p| {
                         !next.planet_owners.contains_key(&(target, (*p).clone()))
@@ -2779,6 +2877,11 @@ impl Bot {
                     })
                     .cloned()
                     .collect();
+                planets.sort_by(|a, b| {
+                    expansion_value(&next_game, &next, seat, target, b, bias)
+                        .total_cmp(&expansion_value(&next_game, &next, seat, target, a, bias))
+                        .then_with(|| a.cmp(b))
+                });
                 for (planet, unit) in planets.iter().zip(cargo.iter()) {
                     let landed = match next_game.land(&mut next, &activation, planet, &[*unit]) {
                         Ok(true) => true,

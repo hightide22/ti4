@@ -50,8 +50,7 @@ pub fn decode(board: &Board, data: &str) -> Result<(Game, TacticalState), String
         .map(|t| t.position)
         .collect();
     if snapshot.tactical.home_owners.is_empty() {
-        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-        homes.sort_by_key(|t| t.position);
+        let homes = board.homes();
         for (seat, tile) in homes.into_iter().enumerate() {
             let home = if tile.faction.as_deref() == Some("ghost") {
                 board

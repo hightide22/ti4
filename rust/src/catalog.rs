@@ -74,8 +74,7 @@ pub fn load_players(board: &Board, resources: &Path) -> Result<Vec<(String, u8)>
             factions.insert(faction.alias, faction.commodities);
         }
     }
-    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-    homes.sort_by_key(|t| t.position);
+    let homes = board.homes();
     homes
         .into_iter()
         .map(|tile| {
@@ -307,8 +306,7 @@ pub fn migrate_combat_profiles(
 
 /// Seats are ordered by map coordinates. Unit IDs are deterministic for replay.
 pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, String> {
-    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-    homes.sort_by_key(|t| t.position);
+    let homes = board.homes();
     let mut state = TacticalState::new((0..homes.len()).map(|s| (s, 3)).collect());
     state.home_systems = board
         .tiles()
@@ -317,6 +315,17 @@ pub fn load_tactical(board: &Board, resources: &Path) -> Result<TacticalState, S
         .collect();
     let mut systems = BTreeMap::new();
     for tile in board.tiles() {
+        if !tile.hyperlanes.is_empty() {
+            continue;
+        }
+        for neighbor in board.neighbors(tile.position) {
+            if !tile.position.neighbors().contains(&neighbor.position) {
+                state.hyperlane_links.insert((
+                    tile.position.min(neighbor.position),
+                    tile.position.max(neighbor.position),
+                ));
+            }
+        }
         if !tile.id.chars().all(|c| c.is_ascii_alphanumeric()) {
             return Err("Invalid system ID".into());
         }

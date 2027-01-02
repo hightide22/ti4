@@ -10,9 +10,22 @@ Install Rust and a compatible linker, then run from the repository root.
 cargo run --release --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-viewer -- --setup
 ```
 
-Choose three or four players, assign factions and select hotseat or a human seat. To start directly on the default three-player map, omit `--setup`. To play against the computer as seat 1, use `--human=1`. A map path can be supplied before the options.
+Choose three to eight players with the number keys, assign factions and select hotseat or a human seat. To start directly on the default three-player map, omit `--setup`. To play against the computer as seat 1, use `--human=1`. A map path can be supplied before the options.
+
+The five- through eight-player maps use fixed base and Prophecy of Kings systems on standard Milty layouts. Hyperlanes connect systems along their printed paths and cannot be activated. The layout descriptions and generator are in `maps/standard_layouts.json` and `scripts/generate_standard_maps.py`.
 
 The viewer reads the assets in `assets/source/asyncti4/src/main/resources`. If they are absent, install the Python requirements and run `scripts/fetch_assets.py` as described in the main README.
+
+## Portable Windows build
+
+On Windows, with Rust and its linker installed, restore the pinned resources and build a new folder.
+
+```powershell
+python scripts/fetch_assets.py
+python scripts/build_rust_windows.py
+```
+
+Run `release/rust-windows/TI4/Play.cmd` to open setup. The folder also contains `ti4-viewer.exe`, `simulate.exe`, `train.exe`, the runtime assets and any required non-system DLLs. It can be moved to another Windows machine without installing Python or Rust. The builder refuses to overwrite an existing folder. Use `--output PATH` for another location and `--include-policy` to include the local neural policy. Use `TI4_ROOT` to override data discovery when needed.
 
 ## Controls
 
@@ -52,7 +65,7 @@ The trainer rotates the target faction through seats, evaluates candidates on pa
 - `bot` submits the same validated commands as the viewer. Its economy module searches bounded purchases, its fleet module proposes multi-ship expeditions and its style module ranks research using faction preferences. `simulation` drives complete headless games. `neural` reads the existing preference-network format.
 - `catalog` reads the local component data. `save` handles versioned Rust snapshots and migrations. `viewer` and its forms own presentation and input.
 
-The former central controller contained strategy and component resolution alongside lifecycle code. Those sections now have separate modules. Some effect dispatch and viewer prompts still require coordinated changes across modules. Bot planning uses bounded heuristics and remains simpler than the Python planner. Python saves and Rust saves are separate formats.
+The former central controller contained strategy and component resolution alongside lifecycle code. Those sections now have separate modules. Some effect dispatch and viewer prompts still require coordinated changes across modules. Bot planning uses bounded heuristics, values expansion targets by economy and objectives, and estimates combat odds with deterministic trials. The preview omits timing abilities, action cards and optional retreats. The Python planner still differs in its search and evaluation. Python saves and Rust saves are separate formats.
 
 Thunder's Edge and Twilight's Fall are outside the current ruleset. Adding an expansion requires its own data, timing, state, interface and save-migration tests. The Fracture, breakthroughs, expedition and Galactic Events need dedicated support for Thunder's Edge.
 
@@ -66,3 +79,17 @@ cargo run --locked --manifest-path rust/Cargo.toml --features viewer --bin ti4-v
 ```
 
 GUI smoke tests open the window, capture a frame in `previews/` and exit. The test suite also checks rules, save round trips and complete computer games with different faction combinations. Use equivalent scenarios and account for different opponent policies before comparing Python and Rust performance.
+
+## Catalog audit and benchmarks
+
+```powershell
+python scripts/audit_rust_rules.py
+python scripts/compare_rust_python.py --seeds 7 23 42 --rounds 1
+cargo run --release --locked --manifest-path rust/Cargo.toml --bin simulate -- --map=maps/8_player.json --seeds=7
+```
+
+The catalog audit checks identifiers for 122 action cards, 50 active agendas, 40 public objectives and 40 secret objectives in the pinned data. Identifier coverage does not verify every timing window, target or interaction. Regression tests cover many effects, but exhaustive rules equivalence remains unproven.
+
+The comparison runs fresh Python and release Rust processes with three factions and the same seed labels. It includes startup and asset loading. The implementations use different random streams, bots and rules, so the timings describe these workloads and cannot establish a universal speedup. The comparison script expects the release `simulate.exe` to have been built first.
+
+On the Windows development machine, seeds 7, 23 and 42 for one round gave median wall times of 3.204 seconds for Python and 0.050 seconds for Rust. Python took 88–95 decisions and Rust took 65–67 steps. These counts are not equivalent units of work.

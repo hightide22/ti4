@@ -13,6 +13,67 @@ pub struct MatchReport {
     pub elapsed_ms: u128,
 }
 
+#[derive(Debug, Serialize)]
+pub struct RoundReport {
+    pub seed: u64,
+    pub completed_rounds: u32,
+    pub steps: usize,
+    pub winner: Option<usize>,
+    pub elapsed_ms: u128,
+}
+
+/// Measure a fixed number of complete rounds using the normal bot and rules.
+pub fn run_rounds(
+    board: &Board,
+    state: &mut TacticalState,
+    game: &mut Game,
+    seed: u64,
+    rounds: u32,
+    max_steps: usize,
+) -> Result<RoundReport, String> {
+    let start = Instant::now();
+    let first = game.turns.round();
+    let mut bot = Bot::default();
+    for steps in 0..max_steps {
+        let completed = game.turns.round().saturating_sub(first);
+        if completed >= rounds || game.winner.is_some() {
+            return Ok(RoundReport {
+                seed,
+                completed_rounds: completed,
+                steps,
+                winner: game.winner,
+                elapsed_ms: start.elapsed().as_millis(),
+            });
+        }
+        let progressed = bot
+            .step(game, state, board, usize::MAX)
+            .map_err(|e| format!("Round {}, step {steps}: {e}", game.turns.round()))?;
+        if !progressed && game.winner.is_none() {
+            if game.pending_resolution().is_some()
+                || game.pending_mitosis().is_some()
+                || game.has_pending_discards()
+                || game.action_secret_window().is_some()
+            {
+                continue;
+            }
+            if game.turns.phase() != &Phase::Status {
+                return Err(format!(
+                    "Benchmark stalled in {:?}, step {steps}",
+                    game.turns.phase()
+                ));
+            }
+            if !game.status_started() {
+                game.finish_status(state).map_err(str::to_owned)?;
+            } else if game.pending_allocation().is_none() {
+                game.next_round(board, state).map_err(str::to_owned)?;
+            } else {
+                return Err(format!("Command allocation stalled at step {steps}"));
+            }
+        }
+    }
+    Err(format!("Benchmark exceeded {max_steps} steps"))
+}
+
 pub fn run_match(
     board: &Board,
     state: &mut TacticalState,

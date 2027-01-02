@@ -132,10 +132,7 @@ fn run() -> Result<(), String> {
     if train_seeds.iter().any(|s| validation_seeds.contains(s)) {
         return Err("Training and validation seeds must be disjoint".into());
     }
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .to_owned();
+    let root = ti4_core::paths::project_root();
     let resources = root.join("assets/source/asyncti4/src/main/resources");
     let base = Board::from_json(
         &fs::read_to_string(root.join("maps/four_player.json")).map_err(|e| e.to_string())?,

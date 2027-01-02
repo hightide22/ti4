@@ -1,6 +1,6 @@
 use crate::hex::Hex;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -13,6 +13,12 @@ pub struct Tile {
     pub faction: Option<String>,
     pub unit_color: Option<String>,
     pub color: Option<[u8; 3]>,
+    /// Clockwise seat number when the map specifies seating.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seat: Option<usize>,
+    /// Connected sides in Hex::neighbors order. Hyperlanes are not systems.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hyperlanes: Vec<[usize; 2]>,
 }
 
 #[derive(Deserialize)]
@@ -26,6 +32,8 @@ pub enum MapError {
     Json(serde_json::Error),
     Empty,
     DuplicatePosition(Hex),
+    InvalidHyperlane(Hex),
+    InvalidSeats,
 }
 
 impl fmt::Display for MapError {
@@ -34,6 +42,8 @@ impl fmt::Display for MapError {
             Self::Json(e) => write!(f, "Invalid map JSON: {e}"),
             Self::Empty => write!(f, "Map has no tiles"),
             Self::DuplicatePosition(p) => write!(f, "Duplicate tile at {}, {}", p.q, p.r),
+            Self::InvalidHyperlane(p) => write!(f, "Invalid hyperlane at {}, {}", p.q, p.r),
+            Self::InvalidSeats => write!(f, "Home seats must be unique and numbered from zero"),
         }
     }
 }
@@ -44,6 +54,7 @@ impl std::error::Error for MapError {}
 pub struct Board {
     tiles: BTreeMap<Hex, Tile>,
     setup: Option<String>,
+    adjacency: BTreeMap<Hex, Vec<Hex>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -64,14 +75,31 @@ impl Board {
         let mut tiles = BTreeMap::new();
         for tile in map.tiles {
             let position = tile.position;
+            if tile
+                .hyperlanes
+                .iter()
+                .any(|[a, b]| *a >= 6 || *b >= 6 || a == b)
+            {
+                return Err(MapError::InvalidHyperlane(position));
+            }
             if tiles.insert(position, tile).is_some() {
                 return Err(MapError::DuplicatePosition(position));
             }
         }
-        Ok(Self {
+        let homes: Vec<_> = tiles.values().filter(|t| t.faction.is_some()).collect();
+        if homes.iter().any(|t| t.seat.is_some())
+            && homes.iter().filter_map(|t| t.seat).collect::<BTreeSet<_>>()
+                != (0..homes.len()).collect()
+        {
+            return Err(MapError::InvalidSeats);
+        }
+        let mut board = Self {
             tiles,
             setup: map.setup,
-        })
+            adjacency: BTreeMap::new(),
+        };
+        board.rebuild_adjacency();
+        Ok(board)
     }
 
     pub fn starting_fleets(&self) -> bool {
@@ -88,12 +116,7 @@ impl Board {
     /// Replace the starter home systems while preserving their seat colors.
     pub fn with_factions(&self, factions: &[FactionSetup]) -> Result<Self, String> {
         let mut board = self.clone();
-        let seats: Vec<_> = board
-            .tiles
-            .values()
-            .filter(|t| t.faction.is_some())
-            .map(|t| t.position)
-            .collect();
+        let seats: Vec<_> = board.homes().into_iter().map(|t| t.position).collect();
         let unique: std::collections::BTreeSet<_> = factions.iter().map(|f| &f.alias).collect();
         if seats.len() != factions.len() || unique.len() != factions.len() {
             return Err("Choose a distinct faction for each seat".into());
@@ -146,9 +169,12 @@ impl Board {
                 faction: None,
                 unit_color: None,
                 color: gate_tile.color,
+                seat: None,
+                hyperlanes: Vec::new(),
             };
             board.tiles.insert(home, tile);
         }
+        board.rebuild_adjacency();
         Ok(board)
     }
 
@@ -160,7 +186,70 @@ impl Board {
         self.tiles.values()
     }
 
+    /// Legacy maps retain coordinate order when no seat numbers are provided.
+    pub fn homes(&self) -> Vec<&Tile> {
+        let mut homes: Vec<_> = self
+            .tiles
+            .values()
+            .filter(|t| t.faction.is_some())
+            .collect();
+        homes.sort_by_key(|t| (t.seat.unwrap_or(usize::MAX), t.position));
+        homes
+    }
+
+    /// Follow each printed connection independently, including chains of lanes.
     pub fn neighbors(&self, position: Hex) -> impl Iterator<Item = &Tile> {
-        position.neighbors().into_iter().filter_map(|p| self.get(p))
+        self.adjacency
+            .get(&position)
+            .into_iter()
+            .flatten()
+            .filter_map(|p| self.tiles.get(p))
+    }
+
+    fn rebuild_adjacency(&mut self) {
+        self.adjacency = self
+            .tiles
+            .values()
+            .filter(|t| t.hyperlanes.is_empty())
+            .map(|t| (t.position, self.connected_systems(t.position)))
+            .collect();
+    }
+
+    fn connected_systems(&self, position: Hex) -> Vec<Hex> {
+        let mut found = Vec::new();
+        let mut systems = BTreeSet::new();
+        let mut visited = BTreeSet::new();
+        let mut queue: Vec<_> = position
+            .neighbors()
+            .into_iter()
+            .enumerate()
+            .map(|(side, p)| (p, (side + 3) % 6))
+            .collect();
+        queue.reverse();
+        while let Some((p, entry)) = queue.pop() {
+            if p == position || !visited.insert((p, entry)) {
+                continue;
+            }
+            let Some(tile) = self.get(p) else { continue };
+            if tile.hyperlanes.is_empty() {
+                if systems.insert(p) {
+                    found.push(p);
+                }
+            } else {
+                for &[a, b] in &tile.hyperlanes {
+                    let exit = if a == entry {
+                        Some(b)
+                    } else if b == entry {
+                        Some(a)
+                    } else {
+                        None
+                    };
+                    if let Some(exit) = exit {
+                        queue.push((p.neighbors()[exit], (exit + 3) % 6));
+                    }
+                }
+            }
+        }
+        found
     }
 }

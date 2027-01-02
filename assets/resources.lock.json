@@ -3901,6 +3901,116 @@
       "path": "units/ylw_mf.png",
       "size": 6929,
       "sha": "a6e90b107f8706778097214190f5b7395739730c"
+    },
+    {
+      "path": "tiles/83a_Hyperlane.png",
+      "size": 134043,
+      "sha": "e761e2f7f740b94d37cf0236ee9f9cf6c5781332"
+    },
+    {
+      "path": "tiles/83b120_Hyperlane.png",
+      "size": 139683,
+      "sha": "5fff790ebcbd11a1266ac75ae59ba27b553e8f7a"
+    },
+    {
+      "path": "tiles/83b_Hyperlane.png",
+      "size": 140983,
+      "sha": "6c0039d8939ba930ea257c7e768b867920644827"
+    },
+    {
+      "path": "tiles/84a_Hyperlane.png",
+      "size": 133288,
+      "sha": "7c85459015cd41386de97907c6e3d930e9258cc6"
+    },
+    {
+      "path": "tiles/84b_Hyperlane.png",
+      "size": 139571,
+      "sha": "c2daf114437edfd701de2e732034274d14f6f005"
+    },
+    {
+      "path": "tiles/85a_Hyperlane.png",
+      "size": 133511,
+      "sha": "ec4044641f4f89690fe42fbd6c865366a628c573"
+    },
+    {
+      "path": "tiles/86a_Hyperlane.png",
+      "size": 132322,
+      "sha": "00a665f351a92203b6b2a7564aa4a441f3602e8a"
+    },
+    {
+      "path": "tiles/87a240_Hyperlane.png",
+      "size": 148002,
+      "sha": "fc6e201ce7a36467b468b35c63587a07c47cc51f"
+    },
+    {
+      "path": "tiles/87a60_Hyperlane.png",
+      "size": 148034,
+      "sha": "afb720f2591e8cf1209326d3aca4079e5173afa7"
+    },
+    {
+      "path": "tiles/87a_Hyperlane.png",
+      "size": 142026,
+      "sha": "a73012d1fefb8e41827d1b966217d9ebf76871c5"
+    },
+    {
+      "path": "tiles/88a_Hyperlane.png",
+      "size": 147176,
+      "sha": "5301f98e644e6f33f27696797cb9856cef780c62"
+    },
+    {
+      "path": "tiles/89b180_Hyperlane.png",
+      "size": 136456,
+      "sha": "5f55184f8b88291f3ac60c9c0921e95966f80100"
+    },
+    {
+      "path": "tiles/89b_Hyperlane.png",
+      "size": 136509,
+      "sha": "f5d184d828eb2160dda7c1ff84ce9f9e5d275f9b"
+    },
+    {
+      "path": "data/agendas/base.json",
+      "size": 23548,
+      "sha": "91e73d6bad613785514434b55590e9165e9a1ec6"
+    },
+    {
+      "path": "data/agendas/pok.json",
+      "size": 6341,
+      "sha": "341d76e9adf9d20e78109681e5bf63830358a13a"
+    },
+    {
+      "path": "data/explores/codex3.json",
+      "size": 2510,
+      "sha": "8d8fff39252d224a51d743623ff77037fa370fc3"
+    },
+    {
+      "path": "data/explores/explores.json",
+      "size": 26129,
+      "sha": "4ed9227e523d48bb71e6822e838d66313c394b69"
+    },
+    {
+      "path": "data/public_objectives/public_objectives.json",
+      "size": 20141,
+      "sha": "3ea60f3d211ce4251fed1cf363db2a45f9f4f82e"
+    },
+    {
+      "path": "data/relics/codexii.json",
+      "size": 1717,
+      "sha": "b0bb2a76017b79f54b9ac689ce3b1a52ea1724d2"
+    },
+    {
+      "path": "data/relics/pok.json",
+      "size": 6905,
+      "sha": "0c9f2130947327d18345ef37151804b72efdb0ac"
+    },
+    {
+      "path": "data/secret_objectives/secret_objectives.json",
+      "size": 41353,
+      "sha": "9fb9dd54fba6049cd7fe3c22b4aa374e7b2d5b6d"
+    },
+    {
+      "path": "data/units/keleres.json",
+      "size": 1340,
+      "sha": "a07e1b89856bb31149f7145d1d85fee0fe9dd0da"
     }
   ]
 }

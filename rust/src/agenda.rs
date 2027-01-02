@@ -334,8 +334,7 @@ impl State {
         number: u8,
     ) -> Result<(), &'static str> {
         let card = self.deck.pop().ok_or("No agenda available")?;
-        let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-        homes.sort_by_key(|t| t.position);
+        let homes = board.homes();
         if homes.len() != count {
             return Err("Invalid agenda seating");
         }
@@ -2458,8 +2457,7 @@ impl Game {
                 let seat = elected.ok_or("Missing elected player")?;
                 self.discard_actions(seat);
                 if seat == self.speaker {
-                    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-                    homes.sort_by_key(|t| t.position);
+                    let homes = board.homes();
                     let mut order: Vec<_> = (0..homes.len()).collect();
                     order.sort_by(|&a, &b| {
                         let angle = |i: usize| {
@@ -2565,8 +2563,7 @@ impl Game {
                 if outcome == "for" {
                     state.shared_research = true;
                 } else {
-                    let mut homes: Vec<_> = board.tiles().filter(|t| t.faction.is_some()).collect();
-                    homes.sort_by_key(|t| t.position);
+                    let homes = board.homes();
                     for (seat, home) in homes.into_iter().enumerate() {
                         if self.reinforcements(state, seat) > 0
                             && !state
